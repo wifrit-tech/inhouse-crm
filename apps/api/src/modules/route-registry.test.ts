@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import express from "express";
+import cookieParser from "cookie-parser";
+
+process.env.DATABASE_URL ??=
+  "postgresql://crm_app:test@127.0.0.1:5432/crm_test";
+process.env.JWT_ACCESS_SECRET ??=
+  "test-access-secret-with-at-least-32-characters";
+process.env.JWT_REFRESH_SECRET ??=
+  "test-refresh-secret-with-at-least-32-characters";
+process.env.JWT_PLATFORM_ACCESS_SECRET ??=
+  "test-platform-access-secret-with-at-least-32-characters";
+process.env.MFA_CHALLENGE_SECRET ??= "test-mfa-challenge-secret-32-characters";
+process.env.MFA_ENCRYPTION_KEY ??= "test-mfa-encryption-secret-32-characters";
+process.env.WEB_ORIGIN ??= "http://localhost:3000";
+process.env.SMTP_HOST ??= "localhost";
+process.env.SMTP_PORT ??= "1025";
+process.env.SMTP_SECURE ??= "false";
+process.env.SMTP_USER ??= "test@example.test";
+process.env.SMTP_PASS ??= "test";
+process.env.SMTP_SENDER_EMAIL ??= "test@example.test";
+process.env.SMTP_SENDER_NAME ??= "CRM Test";
+process.env.INTEGRATION_MOCK_SECRET ??=
+  "test-integration-mock-secret-at-least-32";
+
+type RouterLike = { stack?: RouteLayer[] };
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack?: Array<{ handle: unknown }>;
+  };
+  handle?: RouterLike;
+};
+
+const assertPermissionHandlersUseSharedResolver = (router: RouterLike) => {
+  for (const layer of router.stack ?? []) {
+    if (layer.route) {
+      for (const { handle } of layer.route.stack ?? []) {
+        if (!handle || typeof handle !== "function") continue;
+        const metadata = handle as { permission?: string; permissionResolver?: boolean };
+        if (metadata.permission)
+          assert.equal(metadata.permissionResolver, true, `permission ${metadata.permission} must use shared resolver`);
+      }
+    } else if (layer.handle?.stack) {
+      assertPermissionHandlersUseSharedResolver(layer.handle);
+    }
+  }
+};
+
+const routeRegistry = (router: RouterLike, prefix: string): string[] => {
+  const routes: string[] = [];
+  for (const layer of router.stack ?? []) {
+    if (layer.route) {
+      const path = `${prefix}/${layer.route.path}`
+        .replace(/\/+/g, "/")
+        .replace(/\/$/, "");
+      for (const [method, enabled] of Object.entries(layer.route.methods))
+        if (enabled) routes.push(`${method.toUpperCase()} ${path || "/"}`);
+    } else if (layer.handle?.stack) {
+      routes.push(...routeRegistry(layer.handle, prefix));
+    }
+  }
+  return routes.sort();
+};
+
+const { crmFollowUpRouter, crmLeadRouter } =
+  await import("./leads/crm-routes.js");
+const { integrationWebhookRouter } = await import("./integrations/routes.js");
+const { authRouter } = await import("./auth/routes.js");
+const { employeeDirectoryRouter } = await import("./employees/routes.js");
+const { admissionRouter, accountPaymentRouter } = await import("./admissions/routes.js");
+const { agentRouter } = await import("./agents/routes.js");
+const { agentStudentRouter } = await import("./agents/student-routes.js");
+const { collegeRouter } = await import("./colleges/routes.js");
+const { platformRouter } = await import("./platform/routes.js");
+const { rolesRouter } = await import("./roles/routes.js");
+const { lookupRouter } = await import("./lookups/routes.js");
+
+test("registered permission middleware is marked as using the shared resolver", () => {
+  for (const router of [
+    crmFollowUpRouter,
+    crmLeadRouter,
+    authRouter,
+    employeeDirectoryRouter,
+    admissionRouter,
+    accountPaymentRouter,
+    agentRouter,
+    agentStudentRouter,
+    collegeRouter,
+    rolesRouter,
+    lookupRouter,
+  ]) assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
+
+  assert.throws(() => assertPermissionHandlersUseSharedResolver({
+    stack: [{ route: {
+      path: "/unprotected",
+      methods: { get: true },
+      stack: [{ handle: Object.assign(() => undefined, { permission: "leads:read", permissionResolver: false }) }],
+    } }],
+  }), /must use shared resolver/);
+});
+
+test("leads routers expose the registered CRM handlers", () => {
+  assert.deepEqual(
+    [
+      ...routeRegistry(
+        crmLeadRouter as unknown as RouterLike,
+        "/api/crm/leads",
+      ),
+      ...routeRegistry(
+        crmFollowUpRouter as unknown as RouterLike,
+        "/api/crm/follow-ups",
+      ),
+    ].sort(),
+    [
+      "POST /api/crm/leads",
+      "GET /api/crm/leads",
+      "GET /api/crm/leads/stats",
+      "GET /api/crm/leads/:id",
+      "GET /api/crm/leads/export",
+      "GET /api/crm/leads/assignable-counsellors",
+      "PATCH /api/crm/leads/bulk/assign",
+      "PATCH /api/crm/leads/bulk/status",
+      "PATCH /api/crm/leads/:id",
+      "POST /api/crm/leads/:id/follow-ups",
+      "PATCH /api/crm/leads/:id/follow-ups/:followUpId",
+      "GET /api/crm/follow-ups",
+      "GET /api/crm/leads/:id/activities",
+      "POST /api/crm/leads/import",
+      "POST /api/crm/leads/import/analyze",
+      "POST /api/crm/leads/import/drafts/:jobId/confirm",
+      "PUT /api/crm/leads/import/drafts/:jobId/mapping",
+      "POST /api/crm/leads/import/drafts/:jobId/preview",
+      "GET /api/crm/leads/import/jobs",
+      "GET /api/crm/leads/import/jobs/:jobId",
+      "GET /api/crm/leads/import/reference-data",
+      "POST /api/crm/leads/register-student",
+      "POST /api/crm/leads/students/document",
+    ].sort(),
+  );
+});
+
+test("webhook handlers are registered separately from the leads routers", () => {
+  assert.deepEqual(
+    routeRegistry(
+      integrationWebhookRouter as unknown as RouterLike,
+      "/api/webhooks",
+    ),
+    [
+      "GET /api/webhooks/meta",
+      "GET /api/webhooks/whatsapp",
+      "POST /api/webhooks/google-leads",
+      "POST /api/webhooks/meta",
+      "POST /api/webhooks/mock/lead",
+      "POST /api/webhooks/website-leads",
+      "POST /api/webhooks/whatsapp",
+    ],
+  );
+});
+
+test("auth, employee, roles, and platform routers expose their API handlers", () => {
+  assert.deepEqual(routeRegistry(agentStudentRouter as unknown as RouterLike, "/api/organization/admissions/agent-students"), [
+    "GET /api/organization/admissions/agent-students/duplicate-review",
+    "GET /api/organization/admissions/agent-students",
+    "GET /api/organization/admissions/agent-students/import/batches",
+    "GET /api/organization/admissions/agent-students/import/batches/:batchId",
+    "GET /api/organization/admissions/agent-students/assignees",
+    "GET /api/organization/admissions/agent-students/:studentId",
+    "PATCH /api/organization/admissions/agent-students/:studentId",
+    "POST /api/organization/admissions/agent-students",
+    "POST /api/organization/admissions/agent-students/duplicate-review/:reviewId/attach",
+    "POST /api/organization/admissions/agent-students/duplicate-review/:reviewId/reject",
+    "POST /api/organization/admissions/agent-students/import",
+    "POST /api/organization/admissions/agent-students/:studentId/reassign",
+  ].sort());
+  assert.deepEqual(routeRegistry(authRouter as unknown as RouterLike, "/api/auth"), [
+    "DELETE /api/auth/sessions",
+    "DELETE /api/auth/sessions/:familyId",
+    "GET /api/auth/me",
+    "GET /api/auth/mfa",
+    "GET /api/auth/sessions",
+    "POST /api/auth/accept-invite",
+    "POST /api/auth/change-password",
+    "POST /api/auth/forgot-password",
+    "POST /api/auth/invite",
+    "POST /api/auth/login",
+    "POST /api/auth/logout",
+    "POST /api/auth/mfa/confirm",
+    "POST /api/auth/mfa/disable",
+    "POST /api/auth/mfa/setup",
+    "POST /api/auth/mfa/verify",
+    "POST /api/auth/refresh",
+    "POST /api/auth/reset-password",
+    "POST /api/auth/set-password",
+  ].sort());
+  assert.deepEqual(routeRegistry(employeeDirectoryRouter as unknown as RouterLike, "/api/organization/employees"), [
+    "GET /api/organization/employees",
+    "GET /api/organization/employees/admission-assignees",
+  ]);
+  assert.deepEqual(routeRegistry(admissionRouter as unknown as RouterLike, "/api/organization/admissions"), [
+    "GET /api/organization/admissions/applications",
+    "GET /api/organization/admissions/applications/:applicationId",
+    "GET /api/organization/admissions/applications/:applicationId/assignment-history",
+    "GET /api/organization/admissions/applications/:applicationId/documents/:documentId/file",
+    "GET /api/organization/admissions/applications/:applicationId/letter/file",
+    "GET /api/organization/admissions/colleges",
+    "GET /api/organization/admissions/colleges/:collegeId/access-history",
+    "GET /api/organization/admissions/colleges/:collegeId/applications",
+    "GET /api/organization/admissions/me",
+    "GET /api/organization/admissions/overview",
+    "PATCH /api/organization/admissions/applications/:applicationId/exam",
+    "PATCH /api/organization/admissions/applications/:applicationId/status",
+    "POST /api/organization/admissions/applications/:applicationId/assignment",
+    "POST /api/organization/admissions/applications/:applicationId/letter",
+    "POST /api/organization/admissions/applications/:applicationId/withdraw-and-replace",
+  ].sort());
+  assert.deepEqual(routeRegistry(agentRouter as unknown as RouterLike, "/api/organization/admissions/agents"), [
+    "GET /api/organization/admissions/agents",
+    "GET /api/organization/admissions/agents/reference-data",
+    "GET /api/organization/admissions/agents/:agentId/students",
+    "PATCH /api/organization/admissions/agents/:agentId",
+    "PATCH /api/organization/admissions/agents/:agentId/status",
+    "POST /api/organization/admissions/agents",
+  ].sort());
+  assert.deepEqual(routeRegistry(accountPaymentRouter as unknown as RouterLike, "/api/organization/payments"), [
+    "PATCH /api/organization/payments/:paymentId/verify",
+  ]);
+  assert.deepEqual(routeRegistry(collegeRouter as unknown as RouterLike, "/api/organization/colleges"), [
+    "DELETE /api/organization/colleges/:id/employees/:employeeId",
+    "GET /api/organization/colleges",
+    "GET /api/organization/colleges/:id",
+    "GET /api/organization/colleges/:id/employees",
+    "PATCH /api/organization/colleges/:id",
+    "PATCH /api/organization/colleges/:id/deactivate",
+    "POST /api/organization/colleges",
+    "POST /api/organization/colleges/:id/employees/:employeeId",
+  ].sort());
+  assert.deepEqual(routeRegistry(rolesRouter as unknown as RouterLike, "/api/roles"), [
+    "DELETE /api/roles/:id",
+    "GET /api/roles",
+    "PATCH /api/roles/:id",
+    "POST /api/roles",
+    "PUT /api/roles/:id/grants",
+    "PUT /api/roles/:id/users/:userId",
+  ].sort());
+  assert.deepEqual(routeRegistry(platformRouter as unknown as RouterLike, "/api/platform"), [
+    "GET /api/platform/organizations",
+    "PATCH /api/platform/organizations/:id/status",
+    "PATCH /api/platform/organizations/:id/workspace-type",
+    "POST /api/platform/auth/login",
+    "POST /api/platform/auth/logout",
+    "POST /api/platform/auth/refresh",
+    "POST /api/platform/organizations",
+  ].sort());
+});
+
+test("lookup routers expose lookup values and field binding handlers", () => {
+  assert.deepEqual(routeRegistry(lookupRouter as unknown as RouterLike, "/api/organization/lookups"), [
+    "DELETE /api/organization/lookups/field-bindings/:fieldKey",
+    "GET /api/organization/lookups",
+    "GET /api/organization/lookups/field-bindings",
+    "PATCH /api/organization/lookups/:id",
+    "PATCH /api/organization/lookups/:id/deactivate",
+    "POST /api/organization/lookups",
+    "PUT /api/organization/lookups/field-bindings/:fieldKey",
+  ].sort());
+});
+
+test("public auth validation and protected route authentication responses", async () => {
+  const app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+  app.use("/api/auth", authRouter);
+  app.use("/api/roles", rolesRouter);
+  app.use("/api/platform", platformRouter);
+  app.use("/api/organization/employees", employeeDirectoryRouter);
+  app.use("/api/organization/colleges", collegeRouter);
+  app.use("/api/organization/lookups", lookupRouter);
+  app.use("/api/crm/leads", crmLeadRouter);
+  const server = app.listen(0);
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}`;
+    const invalidLogin = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bad", password: "" }),
+    });
+    assert.equal(invalidLogin.status, 400);
+    assert.equal(
+      ((await invalidLogin.json()) as { error: string }).error,
+      "VALIDATION_ERROR",
+    );
+
+    const genericReset = await fetch(`${base}/api/auth/forgot-password`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bad" }),
+    });
+    assert.equal(genericReset.status, 202);
+
+    for (const path of [
+      "/api/auth/me",
+      "/api/roles",
+      "/api/platform/organizations",
+      "/api/organization/employees",
+      "/api/organization/lookups",
+      "/api/organization/lookups/field-bindings",
+      "/api/crm/leads",
+    ]) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 401, path);
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});

@@ -1,0 +1,119 @@
+# Changelog
+
+## 2026-12-18
+- Added a pure effective-permission resolver foundation for department defaults, custom-role baselines, Mode B, grants, and explicit denies. Tenant and lead permission middleware now use the shared scope resolver without changing database storage or enabling employee overrides. Added resolver precedence tests and a route-registry assertion for shared-resolver middleware metadata.
+
+## 2026-12-18
+- Allowed Org Admin to create, edit, and activate/deactivate Agent master records while preserving Admission `agents:manage` access and all existing Agent Student mutation restrictions. Agent master AuditLog metadata now includes actor role. No schema change or migration.
+
+## 2026-12-18
+- Added Agent Student CSV upload, organization-scoped import history, row errors, and manual duplicate review/attach/reject endpoints and pages. Matched rows are never auto-created or overwritten; Lead-only matches remain pending for a future policy decision. Add migration `20261219140000_agent_student_csv_review` before deployment. Prisma validation and web build pass; API build and automated tests remain blocked by the existing shared-package export issue and Node test-runner environment failure, respectively.
+
+## 2026-12-18
+- Added direct Agent Student intake and paginated list/detail APIs. Student creation shares the Lead registration payment helper, snapshots Agent values, rejects possible phone/email duplicates, and remains gated from applications until registration payment verification. Apply migration `20261219120000_admission_agent_students`.
+- Added assignee-scoped Agent Student visibility, verified-payment-gated status/remarks updates, manager-only reassignment, inactive-assignee flags, and assignment AuditLog events. Apply additive migration `20261219130000_agent_student_assignment_permissions`.
+- Added the tenant-scoped Admission Agent master and Agent List with `agents:manage`, organization RLS, audit logging, and soft deactivation. Apply migration `20261219110000_admission_agents` before API deployment.
+
+## 2026-12-18
+- Fixed the colleges dashboard build by resolving shared TypeScript exports and matching the React DOM dependency to React.
+- Repaired Admission read grants to `SELF` for existing Internal CRM organizations, including missing grants. Limited college assignment choices to active Admission employees, enforced a transaction-safe four-college cap, and displayed per-employee counts with disabled limit states. Kept `WITHDRAWN` restricted to the existing Admin-only, history-preserving withdraw-and-replace flow and added 403 responses for direct inaccessible college/application requests.
+
+## 2026-12-18
+- Routed Admission employee login/MFA and existing sessions to `/admission`, grouped backend-visible applications into one overview row per student, and added a per-application status action. Added routing, grouping, assignment-isolation, payment-eligibility, College A/B independence, and AuditLog tests.
+
+## 2026-12-17
+- Added the separate Admission portal, payment-gated student queue, private document and letter access, application status/exam updates, Org Admin assignment controls/history, student Updates, and in-app notifications. Added additive application/history schema migrations with tenant RLS and preserved processed preferences through withdraw-and-replace. Added admission and preference security tests.
+
+## 2026-12-17
+- Applied the additive student registration cancellation migration to local `crm_dev` without resetting the database; return duplicate country ISO-code conflicts as HTTP 409 and improve college list refresh, employee-load error handling, and panel close behavior.
+
+## 2026-12-17
+- Routed Internal CRM staff Students navigation to the scoped registration list; added search, pagination, IST registration timestamps, lead course display, and staff detail/document view. List, detail, and document APIs enforce organization and current counsellor assignment scope; added endpoint tests for filtering and reassignment.
+
+## 2026-12-17
+- Added `/dashboard/colleges` as the primary route for the existing college management screen; retained `/dashboard/internal-colleges`.
+- Routed the student portal's document upload through Multer memory storage into the existing authenticated Cloudinary upload stream; added a clear API startup check for Cloudinary configuration. Payment proofs, staff admission letters, and legacy local files remain unchanged.
+- Added college management dashboard controls for create, edit, inactive listing, deactivation, and Admission employee assignments using existing endpoints. College create/update can accept an active Country ID and derive the stored country name; duplicate organization/name/city pairs are rejected case-insensitively. No schema or migration change.
+
+## 2026-12-17
+- Added Step 1 student registration cancellation/restoration: scoped staff actions, required reason, verified-payment block, same-transaction account handling, audit metadata, and schema migration awaiting approval before application.
+- Moved new student-uploaded documents to private authenticated Cloudinary storage while retaining legacy LOCAL previews and unchanged payment-proof/admission-letter storage; added provider metadata, migration, signed inline previews, upload rollback cleanup, and safe handling for lead-import file keys.
+- Kept student document uploads on local storage, enforced a 200 KiB student-upload limit with server-side signature checks, and added tenant- and assignment-scoped inline image/PDF previews. Existing files remain available; payment proof and admission-letter upload limits are unchanged.
+
+## 2026-12-17
+- Unified CSV Lead Source resolution across legacy and dynamic imports: active organization-scoped IDs, codes, or names match case-insensitively in that precedence order, with row errors that include the supplied value and bounded allowed sources. Duplicate UPDATE now fills empty fields only and preserves source, campaign/referral details, assignee, and status; new lead attribution remains saved. Added source resolver and attribution regression tests plus a clearly synthetic reproduction fixture; no schema change.
+
+## 2026-12-17
+- Added lead-detail call result recording with all existing outcomes, required next-call scheduling, and transactional deduplication of pending Calls. Email/WhatsApp scheduling and the Follow-ups page are unchanged; no database schema changes.
+
+## 2026-12-16
+- Fixed Internal CRM lead creation assignment errors by limiting round-robin targets to counsellors, auto-assigning counsellor-created/imported leads to the creator with history, removing the separate student permission from assigned-counsellor registration/password delivery, showing registered student IDs, and enforcing student first-login password change with 72-hour temporary password expiry.
+- Fixed student password delivery authentication, restricted Internal CRM password setting to the assigned counsellor, added single-call SMTP email delivery and WhatsApp handoff, and generated short unique registration IDs for new students.
+- Restricted Internal CRM student registration to the assigned counsellor with `students:write`; admins and other roles are denied, already registered leads cannot be registered again, and lead lists now include the assignee display name.
+- Added scoped lead detail and counsellor-choice APIs, Internal CRM counsellor assignment-only visibility across lead queries and export, and formula-safe CSV lead export.
+- Fixed the detail page's malformed ID search and endless loading; added retryable errors, assignment history, call/follow-up UI, and permission-gated student registration with browser-only temporary passwords.
+- Restricted password setting to the assigned counsellor or an authorized student manager and kept password values out of API responses.
+- Added regression coverage for Internal CRM versus SaaS counsellor visibility.
+
+## 2026-12-15
+- Added per-organization lookup field bindings for fixed lookup-backed columns, with session-derived tenant scope, category-change mismatch counts, conditional value validation, management API, settings UI, and route/service/validation tests using the existing schema.
+- Added tenant-scoped lookup value listing, creation, editing, deactivation, read/manage permissions, transactional audit logging, and route/tenant coverage using the existing schema.
+- Applied the Foundation college and employee-college-access migration locally, and added INTERNAL-only college APIs with tenant-derived organization scope, role permissions, transactional audit logs, employee assignment controls, deactivation-only lifecycle, and route/input/tenant tests.
+
+## 2026-12-14
+- Extended CSV lead import header aliases and row validation, tightened typed lead field storage, preserved DOB/gender on duplicate updates unless empty, and excluded parent name, DOB, and address from audit snapshots.
+- Added Platform Admin workspace type display, create selection, and confirmed type changes using the existing platform endpoint.
+- Added a tenant-authenticated module guard backed by the organization's database workspace type, with no route or schema changes.
+- Filtered permission lists, role grants, user role assignments, seed grants, and request-time authorization by workspace module; existing CRM permission codes and SAAS scopes remain unchanged.
+
+## 2026-12-12
+- Added environment-based database selection for local development PostgreSQL and production Neon across API runtime and Prisma CLI.
+- Fixed lead CSV import to resolve normalized tenant reference names or compatible UUIDs, added scoped reference data download, clearer validation/date errors, and a text-only template while preserving row limits, duplicates, and partial success.
+- Aligned CSV parsing with exact template headers, removed UUID-only reference ID checks, and changed invalid optional field handling to clear the value and show a row warning.
+
+## 2026-12-11
+- Seed built-in role grants with one duplicate-skipping bulk insert, preserving existing tenant grant customizations.
+- Limited platform organization status to `ACTIVE` and `SUSPENDED`, removed organization delete/restore endpoints, and aligned the Prisma schema with the database enum.
+- Updated lead CSV imports to required master IDs, optional field validation, aliases, phone/email deduplication, row-level errors, and expanded lead attributes; added sample template and tests.
+
+## 2026-12-11
+- Added all supported lead source options to manual lead creation and editing.
+
+## 2026-12-10
+- Applied the pending session-grant and lead-assignment-cursor migrations; added custom role identity to login/profile/employee responses and visible in-app custom role names.
+- Fixed multipart CSV requests being parsed as JSON, counted row validation errors as failed, and made imports default to write mode with polling, visible row results, and an error state when no rows succeed.
+- Added a responsive lead details popup with permission-aware editing, inline updates, validation, save feedback, and unsaved-change confirmation.
+- Added tenant-serialized, permission-aware round-robin assignment for newly created leads, same-day CALL follow-ups in Asia/Kolkata, and in-app admin alerts when no eligible employee exists.
+- Applied tenant permissions to dashboard navigation, page access, employee directory, report statistics, MFA, and session management; added session permission and kept role checks grant-based.
+- Added the `security:mfa` role permission, gated MFA settings in the UI and API, and removed the requested sign-in/session cards from account security pages.
+- Added single-flight silent access-token refresh with one retry per request, refresh-token rotation, and explicit handling for invalid refresh sessions.
+- Secured CRM logout navigation and cached-page recovery with session checks, cross-tab logout signaling, route redirects, and no-store API responses.
+- Added a key-authenticated WEBSITE lead webhook with tenant-scoped ingestion, deduplication, rate limiting, and setup documentation.
+- Kept YouTube Lead Form handling on the existing Google webhook because its current payload has no YouTube discriminator.
+
+## 2026-12-09
+- Synchronized API project memory and documentation indexes with the current route areas; clarified that YouTube forms share the Google Leads integration.
+- Documented that YouTube lead form ads use the existing Google Leads webhook and GOOGLE connection, with the form ID supplied as `--externalAccountId`.
+- Added safe step and error-class diagnostics to the local Meta lead simulator.
+- Added authenticated Google Ads Lead Form ingestion, a local simulator, and safe test campaign marking.
+
+## 2026-12-05
+- Added a non-production integration connection seed CLI with tenant context and encrypted optional credentials.
+- Scoped external lead idempotency keys to platform, active provider account, and provider lead ID; added a pre-deploy guard for any legacy raw external lead IDs.
+- Added draft tenant-scoped external lead ingestion, integration connections, and a rate-limited, token-protected non-production mock webhook. The database migration remains unapplied pending review.
+
+## 2026-12-03
+- Added transactional follow-up cancellation and rescheduling for pending/missed follow-ups.
+- Consolidated Leads routes to 13 `/api/crm` endpoints and removed legacy `/api/leads` routes.
+- Added lead purpose and typed follow-up outcomes, unified statistics, LOST authorization/status rules, and import hardening.
+- Added migration `20261203100000_lead_purpose_typed_followups` and updated the Leads API contract documentation.
+
+## 2026-12-02
+- Backfilled `leads:import` and `leads:export` grants for existing organization administrators and sales managers so authorized import template requests no longer return 403.
+
+## 2026-12-01
+- Added a paginated, searchable organization employee directory for organization admins and sales managers.
+- Added lead notes, activity timeline filters, and follow-up scheduling, completion, and scoped listing endpoints.
+# 2026-12-02
+- Added tenant-scoped asynchronous CSV lead imports with validation, duplicate handling, dry-run mode, job status, and row error downloads.
+

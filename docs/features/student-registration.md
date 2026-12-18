@@ -1,0 +1,65 @@
+# Student registration management
+**Status:** In progress | **Last updated:** 2026-12-17 | **Owner area:** Student portal
+
+## 1. What it does
+The employee Students API lists registered students with registration timestamps and Active/Cancelled status. The Internal CRM Students page supports name, phone, and Student ID search, pagination, and a staff detail view. Registration time comes from `Student.createdAt` and is displayed in IST. Course is read from the linked Lead; missing values display as an em dash. Staff can cancel an unpaid registration with a required reason. Organization administrators can restore a cancelled registration. Cancellation preserves the student and all related records.
+
+## 2. Who can use it
+Only authenticated employees in an INTERNAL workspace may access the staff Students API. Organization administrators can manage students in their organization. Counsellors can view and cancel only students whose lead is assigned to them. Only organization administrators can restore registrations.
+
+## 3. Endpoints
+| Method | Path | Auth | CSRF | Purpose |
+|---|---|---|---|---|
+| GET | `/api/organization/students` | Organization admin or counsellor | No | List students in the caller's scope; optional `search`, `page`, `pageSize` query; pagination in `meta` |
+| GET | `/api/organization/students/:id` | Organization admin or assigned counsellor | No | Read a scoped staff student detail |
+| GET | `/api/organization/students/:studentId/documents/:documentId/file` | Organization admin or assigned counsellor | No | Preview a same-tenant document after current assignment authorization |
+| POST | `/api/organization/students/:studentId/cancel-registration` | Organization admin or assigned counsellor | Yes | Cancel an unpaid registration; requires a reason |
+| POST | `/api/organization/students/:studentId/restore-registration` | Organization admin | Yes | Restore a cancelled registration |
+
+## 4. Request / Response examples
+Cancel with `{ "reason": "Duplicate registration" }`. The API returns HTTP 409 if already cancelled or if a registration payment is verified. Restore takes no body.
+
+## 5. Business rules & edge cases
+- Registration time is `Student.createdAt`; the employee UI displays date and time in Asia/Kolkata.
+- The list response retains its prior fields and adds lead course and paginated `meta`; counsellor scope is applied before search and pagination.
+- Student detail and document preview use the current lead assignee, so reassignment immediately removes the prior counsellor's access.
+- Status is Active when `cancelledAt` is null and Cancelled otherwise.
+- Cancellation requires a trimmed, non-empty reason (maximum 1000 characters) and records timestamp, actor, and reason.
+- A verified REGISTRATION payment blocks cancellation. Accounts must handle it; this feature creates no refund.
+- Only a same-organization linked user whose role is STUDENT and whose account is ACTIVE is disabled by cancellation. A missing account is allowed; a staff account is never set to DISABLED.
+- Restore is organization-admin-only and re-enables the linked student account only when the matching cancellation audit event says that cancellation disabled it.
+- Cancellation and restoration do not delete or modify student, document, payment, or membership rows.
+- The student portal continues to use its separate `/student/portal` route and APIs.
+
+## 6. Error cases
+| Code | Message | What to do |
+|---|---|---|
+| `REGISTRATION_ALREADY_CANCELLED` | This student registration is already cancelled. | Refresh the Students list. |
+| `VERIFIED_REGISTRATION_PAYMENT` | This registration has a verified payment. Please ask Accounts to handle it before cancelling. | Ask Accounts to handle the verified payment. |
+| `REGISTRATION_NOT_CANCELLED` | This student registration is not cancelled. | Refresh the Students list. |
+
+## 7. Files involved
+- `apps/api/src/modules/student/staff-routes.ts`
+- `apps/api/src/modules/student/registration-cancellation.ts`
+- `apps/api/src/modules/student/registration-cancellation.test.ts`
+- `prisma/schema.prisma`
+- `prisma/migrations/20261217180000_student_registration_cancellation/migration.sql`
+
+## 8. Data / DB tables
+`Student` has nullable `cancelledAt`, `cancelledById`, and `cancelReason`. A database check requires all three to be null or all three to be populated with a non-empty reason. `cancelledById` references `User(id, organizationId)`. Migration `20261217180000_student_registration_cancellation` was applied to local `crm_dev` on 2026-12-17; it added the columns and constraints without resetting the database.
+
+## 9. Security notes
+- Organization scope comes from the authenticated session. Counsellor queries include the assigned lead predicate.
+- Cancellation uses a conditional update on `cancelledAt IS NULL`; student/account/audit writes occur in the same transaction.
+- Cancellation audit metadata records whether the operation disabled a linked student account; restore uses that record to decide whether to re-enable it.
+
+## 10. How to test
+1. Confirm `npx prisma migrate status` reports the migration applied to the intended development database.
+2. Test an organization admin, an assigned counsellor, an unassigned counsellor, another organization, and an unauthorized employee role.
+3. Cancel an unpaid student with a reason, attempt a second cancellation, and test a student with no user account or a linked staff account.
+4. Confirm a verified registration payment blocks cancellation, and confirm restore works only for an organization admin.
+5. Confirm student, document, payment, and membership rows remain present.
+6. As two counsellors, verify list search/page, detail, and document preview boundaries before and after reassignment.
+
+## 11. Change history
+- 2026-12-17: Applied the additive cancellation migration to local `crm_dev`; staff cancellation/restoration actions now match the database schema.

@@ -1,0 +1,545 @@
+import { Router, type Request, type RequestHandler } from "express";
+import { z } from "zod";
+import type { AuthRequest } from "../../middleware/require-auth.js";
+import { withTenant } from "../../middleware/with-tenant.js";
+import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
+import { ApiError } from "../../lib/errors.js";
+import { sendResponse } from "../../lib/response.js";
+import { parseSingleFile, storeStudentFile } from "./upload.js";
+import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
+import { canStaffViewStudentDocument } from "./student-access.js";
+import {
+  cancelStudentRegistrationInTransaction,
+  restoreStudentRegistrationInTransaction,
+} from "./registration-cancellation.js";
+import {
+  internalCollegeCreateSchema,
+  createCollege,
+} from "../colleges/service.js";
+
+export const studentStaffRouter = Router();
+const asyncRoute =
+  (fn: RequestHandler): RequestHandler =>
+  (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+const auth = (req: Request) => (req as AuthRequest).auth!;
+const allowed = async (req: Request) => {
+  if ((req as AuthRequest).workspaceType !== "INTERNAL")
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "Student features are only available in Internal CRM.",
+    );
+  const a = auth(req);
+  const user = await tenantPrisma.user.findFirst({
+    where: { id: a.userId, organizationId: a.organizationId },
+    select: { role: true },
+  });
+  if (!user || !["CRM_ORGANIZATION_ADMIN", "COUNSELLOR"].includes(user.role))
+    throw new ApiError(403, "FORBIDDEN", "You cannot access student records.");
+  return { ...a, role: user.role };
+};
+const studentWhere = (
+  organizationId: string,
+  userId: string,
+  role: string,
+  id?: string,
+) => ({
+  organizationId,
+  ...(id ? { id } : {}),
+  ...(role === "COUNSELLOR" ? { lead: { assignedToId: userId } } : {}),
+});
+const listQuerySchema = z
+  .object({
+    search: z.string().trim().max(200).optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+export const countryCreateConflict = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  error.code === "P2002"
+    ? new ApiError(409, "CONFLICT", "This country already exists")
+    : null;
+
+studentStaffRouter.get(
+  "/",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    const query = listQuerySchema.safeParse(req.query);
+    if (!query.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Provide valid search and pagination values.",
+      );
+    const { search, page, pageSize } = query.data;
+    const where = {
+      ...studentWhere(a.organizationId, a.userId, a.role),
+      ...(search
+        ? {
+            OR: [
+              { fullName: { contains: search, mode: "insensitive" as const } },
+              { phone: { contains: search } },
+              {
+                registrationId: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      tenantPrisma.student.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        select: {
+          id: true,
+          fullName: true,
+          registrationId: true,
+          email: true,
+          phone: true,
+          createdAt: true,
+          cancelledAt: true,
+          lead: {
+            select: {
+              course: true,
+              assignedTo: { select: { id: true, name: true } },
+            },
+          },
+        },
+      }),
+      tenantPrisma.student.count({ where }),
+    ]);
+    const students = rows.map(({ cancelledAt, ...student }) => ({
+      ...student,
+      status: cancelledAt ? "Cancelled" : "Active",
+    }));
+    res
+      .status(200)
+      .json({
+        success: true,
+        statusCode: 200,
+        message: "Students retrieved successfully.",
+        data: students,
+        meta: {
+          page,
+          pageSize,
+          total,
+          totalPages: Math.ceil(total / pageSize),
+        },
+      });
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/cancel-registration",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    const body = z
+      .object({ reason: z.string().trim().min(1).max(1000) })
+      .strict()
+      .safeParse(req.body);
+    if (!body.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Enter a reason to cancel this registration.",
+      );
+    const result = await tenantTransaction(a.organizationId, (tx) =>
+      cancelStudentRegistrationInTransaction(
+        tx,
+        a,
+        String(req.params.studentId),
+        body.data.reason,
+      ),
+    );
+    sendResponse(res, 200, "Student registration cancelled.", result);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/restore-registration",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    const result = await tenantTransaction(a.organizationId, (tx) =>
+      restoreStudentRegistrationInTransaction(
+        tx,
+        a,
+        String(req.params.studentId),
+      ),
+    );
+    sendResponse(res, 200, "Student registration restored.", result);
+  }),
+);
+studentStaffRouter.get(
+  "/countries",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Only an organization admin can manage countries.",
+      );
+    const countries = await tenantPrisma.country.findMany({
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        isoCode: true,
+        phoneCode: true,
+        isActive: true,
+      },
+    });
+    sendResponse(res, 200, "Countries retrieved successfully.", countries);
+  }),
+);
+studentStaffRouter.post(
+  "/countries",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Only an organization admin can manage countries.",
+      );
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        isoCode: z
+          .string()
+          .trim()
+          .min(2)
+          .max(3)
+          .transform((v) => v.toUpperCase()),
+        phoneCode: z.string().trim().max(12).optional().nullable(),
+      })
+      .strict()
+      .safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Provide a country name and ISO code.",
+      );
+    try {
+      const country = await tenantPrisma.country.create({ data: parsed.data });
+      sendResponse(res, 201, "Country created successfully.", country);
+    } catch (error) {
+      const conflict = countryCreateConflict(error);
+      if (conflict) throw conflict;
+      throw error;
+    }
+  }),
+);
+studentStaffRouter.get(
+  "/colleges",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Only an organization admin can manage colleges.",
+      );
+    const colleges = await tenantPrisma.college.findMany({
+      where: { organizationId: a.organizationId, isActive: true },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        country: true,
+        countryId: true,
+      },
+    });
+    sendResponse(res, 200, "Colleges retrieved successfully.", colleges);
+  }),
+);
+studentStaffRouter.post(
+  "/colleges",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Only an organization admin can manage colleges.",
+      );
+    const parsed = internalCollegeCreateSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Provide valid college details.",
+      );
+    const college = await createCollege(a.organizationId, parsed.data, {
+      actorUserId: a.userId,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent") ?? undefined,
+    });
+    sendResponse(res, 201, "College created successfully.", college);
+  }),
+);
+studentStaffRouter.get(
+  "/:id",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    const student = await tenantPrisma.student.findFirst({
+      where: studentWhere(
+        a.organizationId,
+        a.userId,
+        a.role,
+        String(req.params.id),
+      ),
+      select: {
+        id: true,
+        fullName: true,
+        registrationId: true,
+        email: true,
+        phone: true,
+        createdAt: true,
+        lead: { select: { course: true } },
+        firstName: true,
+        middleName: true,
+        lastName: true,
+        gender: true,
+        dob: true,
+        address: true,
+        district: true,
+        pinCode: true,
+        hsPassYear: true,
+        hsMarks: true,
+        neetScore: true,
+        branch: { select: { branchName: true } },
+        user: { select: { email: true } },
+        documents: {
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            fileName: true,
+            version: true,
+            createdAt: true,
+            rejectReason: true,
+            docType: { select: { code: true, label: true, isRequired: true } },
+            status: { select: { code: true, label: true } },
+          },
+        },
+      },
+    });
+    if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
+    sendResponse(res, 200, "Student retrieved successfully.", student);
+  }),
+);
+studentStaffRouter.patch(
+  "/:studentId/documents/:documentId/review",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "COUNSELLOR")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Only the assigned counsellor can review documents.",
+      );
+    const body = z
+      .object({
+        decision: z.enum(["VERIFIED", "REJECTED"]),
+        reason: z.string().trim().max(1000).optional(),
+      })
+      .safeParse(req.body);
+    if (
+      !body.success ||
+      (body.data.decision === "REJECTED" && !body.data.reason)
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Provide a reason when rejecting a document.",
+      );
+    const result = await tenantTransaction(a.organizationId, async (tx) => {
+      const student = await tx.student.findFirst({
+        where: studentWhere(
+          a.organizationId,
+          a.userId,
+          a.role,
+          String(req.params.studentId),
+        ),
+        select: { id: true },
+      });
+      if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
+      const doc = await tx.studentDocument.findFirst({
+        where: {
+          id: String(req.params.documentId),
+          organizationId: a.organizationId,
+          studentId: student.id,
+        },
+        select: { id: true },
+      });
+      if (!doc) throw new ApiError(404, "NOT_FOUND", "Document not found.");
+      const status = await tx.lookupValue.findFirst({
+        where: {
+          organizationId: a.organizationId,
+          category: "student_document_status",
+          code: body.data.decision,
+        },
+        select: { id: true },
+      });
+      if (!status)
+        throw new ApiError(
+          500,
+          "CONFIGURATION_ERROR",
+          "Document statuses are not configured.",
+        );
+      return tx.studentDocument.update({
+        where: { id: doc.id, organizationId: a.organizationId },
+        data: {
+          statusId: status.id,
+          reviewedById: a.userId,
+          reviewedAt: new Date(),
+          rejectReason:
+            body.data.decision === "REJECTED" ? body.data.reason!.trim() : null,
+          remarks:
+            body.data.decision === "REJECTED" ? body.data.reason!.trim() : null,
+        },
+        select: {
+          id: true,
+          status: { select: { label: true } },
+          rejectReason: true,
+          reviewedAt: true,
+        },
+      });
+    });
+    sendResponse(res, 200, "Document review saved.", result);
+  }),
+);
+studentStaffRouter.get(
+  "/:studentId/documents/:documentId/file",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    const studentId = String(req.params.studentId);
+    const file = await tenantPrisma.studentDocument.findFirst({
+      where: {
+        id: String(req.params.documentId),
+        organizationId: a.organizationId,
+        studentId,
+        student: studentWhere(a.organizationId, a.userId, a.role),
+      },
+      select: {
+        storageProvider: true,
+        fileKey: true,
+        cloudinaryPublicId: true,
+        cloudinaryResourceType: true,
+        cloudinaryFormat: true,
+        student: {
+          select: {
+            id: true,
+            organizationId: true,
+            lead: { select: { assignedToId: true } },
+          },
+        },
+      },
+    });
+    if (
+      !file ||
+      !canStaffViewStudentDocument(
+        { ...a, studentId },
+        {
+          id: file.student.id,
+          organizationId: file.student.organizationId,
+          assignedCounsellorId: file.student.lead?.assignedToId ?? null,
+        },
+      )
+    )
+      throw new ApiError(404, "NOT_FOUND", "File not found.");
+    await sendStudentDocumentPreview(res, file);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/admission-letter",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await allowed(req);
+    if (a.role !== "COUNSELLOR" && a.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "You cannot upload an admission letter.",
+      );
+    const upload = await parseSingleFile(req);
+    const result = await tenantTransaction(a.organizationId, async (tx) => {
+      const student = await tx.student.findFirst({
+        where: studentWhere(
+          a.organizationId,
+          a.userId,
+          a.role,
+          String(req.params.studentId),
+        ),
+        select: { id: true },
+      });
+      if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
+      const type = await tx.lookupValue.findFirst({
+        where: {
+          organizationId: a.organizationId,
+          category: "student_document_type",
+          code: "ADMISSION_LETTER",
+        },
+        select: { id: true },
+      });
+      if (!type)
+        throw new ApiError(
+          500,
+          "CONFIGURATION_ERROR",
+          "Admission letter document type is not configured.",
+        );
+      const previous = await tx.studentDocument.findFirst({
+        where: {
+          organizationId: a.organizationId,
+          studentId: student.id,
+          docTypeId: type.id,
+          kind: "UPLOAD",
+        },
+        orderBy: { version: "desc" },
+        select: { version: true },
+      });
+      const fileKey = await storeStudentFile({
+        organizationId: a.organizationId,
+        studentId: student.id,
+        folder: "documents",
+        fileName: upload.fileName,
+        file: upload.file,
+      });
+      return tx.studentDocument.create({
+        data: {
+          organizationId: a.organizationId,
+          studentId: student.id,
+          docTypeId: type.id,
+          kind: "UPLOAD",
+          version: (previous?.version ?? 0) + 1,
+          fileKey,
+          fileName: upload.fileName,
+          mimeType: upload.mimeType,
+          uploadedById: a.userId,
+        },
+        select: { id: true, fileName: true },
+      });
+    });
+    sendResponse(res, 201, "Admission letter uploaded.", result);
+  }),
+);

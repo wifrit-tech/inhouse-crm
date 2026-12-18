@@ -1,0 +1,354 @@
+import { Router, type Request, type RequestHandler } from "express";
+import {
+  bulkAssignLeadsSchema,
+  bulkUpdateLeadStatusSchema,
+  createCrmLeadSchema,
+  createLeadFollowUpSchema,
+  leadIdParamSchema,
+  listLeadActivitiesQuerySchema,
+  listLeadFollowUpsQuerySchema,
+  listLeadsQuerySchema,
+  leadStatsQuerySchema,
+  leadFollowUpActionSchema,
+  updateLeadSchema,
+} from "@crm/shared";
+import type { AuthRequest } from "../../middleware/require-auth.js";
+import {
+  assertMarkLostPermission,
+  hasLeadPermission,
+  withLeadPermission,
+} from "./auth.js";
+import { crmLeadImportRouter } from "./import-routes.js";
+import * as service from "./service.js";
+import {
+  leadErrorHandler,
+  LeadApiError,
+  sendLeadFailure,
+  sendLeadSuccess,
+} from "./http.js";
+
+export const crmLeadRouter = Router();
+
+const asyncRoute = (handler: RequestHandler): RequestHandler =>
+  (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+
+const parse = <T>(
+  schema: {
+    safeParse(
+      value: unknown,
+    ):
+      | { success: true; data: T }
+      | {
+          success: false;
+          error: { issues: Array<{ path: PropertyKey[]; message: string }> };
+        };
+  },
+  value: unknown,
+): T => {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  throw new LeadApiError(
+    400,
+    "VALIDATION_ERROR",
+    "Validation failed",
+    result.error.issues.map((issue) => ({
+      field: issue.path.map(String).join(".") || "request",
+      message: issue.message,
+    })),
+  );
+};
+
+const actor = (req: Request) => {
+  const auth = (req as AuthRequest).auth!;
+  return {
+    organizationId: auth.organizationId,
+    userId: auth.userId,
+    workspaceType: (req as AuthRequest).workspaceType ?? null,
+    scope: req.recordScope ?? "NONE",
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent")?.slice(0, 500),
+  } as const;
+};
+
+export const leadListResponse = <T>(result: {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+}) => ({
+  success: true,
+  message: "Leads fetched successfully",
+  data: result.items,
+  meta: {
+    page: result.page,
+    limit: result.limit,
+    total: result.total,
+    totalPages: Math.ceil(result.total / result.limit),
+  },
+});
+
+const id = (value: unknown) =>
+  parse(leadIdParamSchema, { id: String(value) }).id;
+
+const parseStats = (value: unknown) => {
+  const result = leadStatsQuerySchema.safeParse(value);
+  if (result.success) return result.data;
+  const errors = result.error.issues.map((issue) => ({
+    field: issue.path.map(String).join(".") || "request",
+    message: issue.message,
+  }));
+  if (
+    result.error.issues.some((issue) =>
+      ["dateFrom", "dateTo"].includes(String(issue.path[0])),
+    )
+  )
+    throw new LeadApiError(
+      400,
+      "INVALID_DATE_RANGE",
+      "Date filters must be valid and no more than 366 days apart",
+      errors,
+    );
+  throw new LeadApiError(400, "VALIDATION_ERROR", "Validation failed", errors);
+};
+
+const followUpResponse = (
+  item: Awaited<ReturnType<typeof service.scheduleLeadFollowUp>>,
+) => ({
+  id: item.id,
+  leadId: item.leadId,
+  type: item.type,
+  callOutcome: item.callOutcome,
+  outcomeReason: item.outcomeReason,
+  notes: item.notes,
+  scheduledAt: item.scheduledAt,
+  status: item.status,
+  isOverdue: item.isOverdue,
+  employee: item.employee,
+  createdBy: item.createdBy,
+  suggestMarkLost: item.suggestMarkLost,
+});
+
+// Static endpoints are kept ahead of /:id so they cannot be treated as lead IDs.
+crmLeadRouter.get(
+  "/stats",
+  withLeadPermission("reports:read"),
+  asyncRoute(async (req, res) => {
+    const result = await service.getLeadStats(actor(req), parseStats(req.query));
+    sendLeadSuccess(res, 200, "Lead statistics fetched successfully", result);
+  }),
+);
+
+crmLeadRouter.patch(
+  "/bulk/assign",
+  withLeadPermission("leads:assign"),
+  asyncRoute(async (req, res) => {
+    const input = parse(bulkAssignLeadsSchema, req.body);
+    const result = await service.bulkAssignLeads(actor(req), input);
+    sendLeadSuccess(
+      res,
+      200,
+      `${result.succeeded.length} of ${input.leadIds.length} leads assigned`,
+      result,
+    );
+  }),
+);
+
+crmLeadRouter.patch(
+  "/bulk/status",
+  withLeadPermission("leads:update"),
+  asyncRoute(async (req, res) => {
+    const input = parse(bulkUpdateLeadStatusSchema, req.body);
+    const result = await service.bulkUpdateLeadStatus(actor(req), input);
+    sendLeadSuccess(
+      res,
+      200,
+      `${result.succeeded.length} of ${input.leadIds.length} leads updated`,
+      result,
+    );
+  }),
+);
+
+crmLeadRouter.post(
+  "/",
+  withLeadPermission("leads:create"),
+  asyncRoute(async (req, res) => {
+    const input = parse(createCrmLeadSchema, req.body);
+    if (input.status !== "NEW")
+      throw new LeadApiError(
+        400,
+        "VALIDATION_ERROR",
+        "New leads must start in NEW status",
+        [{ field: "status", message: "New leads must start in NEW status" }],
+      );
+    const item = await service.createLead(actor(req), input);
+    sendLeadSuccess(res, 201, "Lead created successfully", item);
+  }),
+);
+
+crmLeadRouter.get(
+  "/",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadsQuerySchema, req.query);
+    const result = await service.listLeads(actor(req), query);
+    res.status(200).json(leadListResponse(result));
+  }),
+);
+
+crmLeadRouter.use("/", crmLeadImportRouter);
+
+crmLeadRouter.get(
+  "/export",
+  withLeadPermission("leads:export"),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadsQuerySchema, req.query);
+    const csv = await service.exportLeads(actor(req), query);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="leads.csv"');
+    res.send(csv);
+  }),
+);
+
+crmLeadRouter.get(
+  "/assignable-counsellors",
+  withLeadPermission("leads:assign"),
+  asyncRoute(async (req, res) => {
+    const counsellors = await service.listAssignableCounsellors(actor(req));
+    sendLeadSuccess(res, 200, "Assignable counsellors fetched successfully", counsellors);
+  }),
+);
+
+crmLeadRouter.get(
+  "/:id",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const lead = await service.getLead(actor(req), id(req.params.id));
+    sendLeadSuccess(res, 200, "Lead fetched successfully", lead);
+  }),
+);
+
+crmLeadRouter.patch(
+  "/:id/follow-ups/:followUpId",
+  withLeadPermission("leads:update"),
+  asyncRoute(async (req, res) => {
+    const input = parse(leadFollowUpActionSchema, req.body);
+    if ((input.action === "RESCHEDULE" && input.scheduledAt.getTime() <= Date.now()) ||
+        (input.action === "COMPLETE" && input.nextScheduledAt && input.nextScheduledAt.getTime() <= Date.now()))
+      throw new LeadApiError(400, "INVALID_FOLLOW_UP_DATE", "Follow-up date must be in the future", [
+        { field: input.action === "RESCHEDULE" ? "scheduledAt" : "nextScheduledAt", message: "Follow-up date must be in the future" },
+      ]);
+    if (input.action === "COMPLETE" && input.callOutcome === "LEAD_DECLINE") {
+      const auth = (req as AuthRequest).auth!;
+      assertMarkLostPermission(
+        await hasLeadPermission(
+          auth.organizationId,
+          auth.userId,
+          "leads:mark-lost",
+          (req as AuthRequest).workspaceType,
+        ),
+      );
+    }
+    const item = await service.handleLeadFollowUpAction(
+      actor(req),
+      id(req.params.id),
+      id(req.params.followUpId),
+      input,
+    );
+    const messages = { COMPLETE: "Follow-up marked as completed", RESCHEDULE: "Follow-up rescheduled", CANCEL: "Follow-up cancelled" };
+    sendLeadSuccess(res, 200, messages[input.action], item);
+  }),
+);
+
+crmLeadRouter.post(
+  "/:id/follow-ups",
+  withLeadPermission("leads:update"),
+  asyncRoute(async (req, res) => {
+    const input = parse(createLeadFollowUpSchema, req.body);
+    if (input.scheduledAt.getTime() <= Date.now())
+      throw new LeadApiError(400, "INVALID_FOLLOW_UP_DATE", "Follow-up date must be in the future", [
+        { field: "scheduledAt", message: "Follow-up date must be in the future" },
+      ]);
+    if (input.callOutcome === "LEAD_DECLINE") {
+      const auth = (req as AuthRequest).auth!;
+      assertMarkLostPermission(
+        await hasLeadPermission(
+          auth.organizationId,
+          auth.userId,
+          "leads:mark-lost",
+          (req as AuthRequest).workspaceType,
+        ),
+      );
+    }
+    const item = await service.scheduleLeadFollowUp(
+      actor(req),
+      id(req.params.id),
+      input,
+    );
+    sendLeadSuccess(res, 201, "Follow-up scheduled successfully", followUpResponse(item));
+  }),
+);
+
+crmLeadRouter.get(
+  "/:id/activities",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadActivitiesQuerySchema, req.query);
+    const result = await service.listLeadActivities(actor(req), id(req.params.id), query);
+    sendLeadSuccess(res, 200, "Lead activities fetched successfully", result);
+  }),
+);
+
+crmLeadRouter.patch(
+  "/:id",
+  withLeadPermission("leads:update"),
+  asyncRoute(async (req, res) => {
+    const input = parse(updateLeadSchema, req.body);
+    if (input.status === "LOST") {
+      const auth = (req as AuthRequest).auth!;
+      const lostScope = await hasLeadPermission(
+        auth.organizationId,
+        auth.userId,
+        "leads:mark-lost",
+        (req as AuthRequest).workspaceType,
+      );
+      assertMarkLostPermission(lostScope);
+    }
+    const item = await service.updateLead(actor(req), id(req.params.id), input);
+    sendLeadSuccess(res, 200, "Lead updated successfully", item);
+  }),
+);
+
+crmLeadRouter.use((_req, res) =>
+  sendLeadFailure(res, 404, {
+    success: false,
+    message: "Lead route not found",
+    code: "NOT_FOUND",
+  }),
+);
+crmLeadRouter.use(leadErrorHandler);
+
+export const crmFollowUpRouter = Router();
+crmFollowUpRouter.get(
+  "/",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadFollowUpsQuerySchema, req.query);
+    const result = await service.listLeadFollowUps(actor(req), query);
+    sendLeadSuccess(
+      res,
+      200,
+      result.items.length ? "Follow-ups fetched successfully" : "No follow-ups found",
+      result,
+    );
+  }),
+);
+crmFollowUpRouter.use((_req, res) =>
+  sendLeadFailure(res, 404, {
+    success: false,
+    message: "Follow-up route not found",
+    code: "NOT_FOUND",
+  }),
+);
+crmFollowUpRouter.use(leadErrorHandler);

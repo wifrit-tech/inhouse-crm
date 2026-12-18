@@ -1,0 +1,1859 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../apps/api/src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PLATFORM_SUPER_ADMIN
+  CRM_ORGANIZATION_ADMIN
+  SALES_MANAGER
+  SALES_REPRESENTATIVE
+  CRM_ANALYST
+  SUPPORT_AGENT
+  COUNSELLOR
+  ACCOUNTS
+  ADMISSION
+  BATCH
+  STUDENT
+}
+
+enum AccountStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WorkspaceType {
+  SAAS
+  INTERNAL
+}
+
+enum GrantScope {
+  ALL
+  TEAM
+  SELF
+  NONE
+}
+
+enum AuthTokenType {
+  INVITATION
+  PASSWORD_RESET
+}
+
+enum LeadPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum LeadLifecycleStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  FOLLOW_UP
+  INVALID
+  CONVERTED
+  LOST
+}
+
+enum LeadSourceKind {
+  MANUAL
+  WEBSITE
+  ADS
+  WHATSAPP
+  META_ADS
+  REFERRAL
+  OTHER
+}
+
+enum LeadPurpose {
+  COURSE_ENQUIRY
+  ADMISSION
+  FEES_PRICING
+  DEMO_REQUEST
+  CALLBACK_REQUEST
+  OTHER
+}
+
+enum FollowUpType {
+  CALL
+  EMAIL
+  WHATSAPP
+  MEETING
+  SECOND_CALL
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+  MISSED
+}
+
+enum CallOutcome {
+  CALL_PICKUP
+  SWITCH_OFF
+  NOT_REACHABLE
+  NOT_ANSWERING
+  NUMBER_DOES_NOT_EXIST
+  INCOMING_NOT_AVAILABLE
+  LEAD_DECLINE
+  OTHER
+}
+
+enum LeadActivityType {
+  CREATED
+  UPDATED
+  STATUS_CHANGED
+  ASSIGNED
+  REASSIGNED
+  NOTE_ADDED
+  FOLLOW_UP_SET
+  MARKED_LOST
+}
+
+enum LeadAssignmentType {
+  MANUAL
+  ROUND_ROBIN
+  AUTO_TRANSFER
+}
+
+enum IntegrationPlatform {
+  META
+  GOOGLE
+  INSTAGRAM
+  WHATSAPP
+  GOOGLE_ADS
+  LINKEDIN
+  WEBSITE
+  PARTNER
+}
+
+enum MetaWebhookEventStatus {
+  PENDING
+  PROCESSING
+  RETRY
+  SUCCEEDED
+  IGNORED
+  FAILED
+}
+
+enum SyncStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  SUCCEEDED
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+  FAILED
+  IGNORED
+}
+
+enum CallType {
+  INBOUND
+  OUTBOUND
+  MISSED
+}
+
+enum RecordingStatus {
+  PENDING
+  AVAILABLE
+  FAILED
+  DELETED
+}
+
+enum DocumentKind {
+  UPLOAD
+  SCAN
+  TRANSLATION
+}
+
+enum StudentDocumentStorageProvider {
+  LOCAL
+  CLOUDINARY
+}
+
+enum PaymentStage {
+  REGISTRATION
+  REMAINING
+}
+
+enum PaymentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum AgentStudentImportBatchStatus {
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+}
+
+enum AgentStudentImportRowStatus {
+  IMPORTED
+  REVIEW
+  INVALID
+  FAILED
+}
+
+enum AgentStudentDuplicateMatchType {
+  PHONE
+  EMAIL
+  AMBIGUOUS
+}
+
+enum AgentStudentDuplicateReviewStatus {
+  PENDING
+  ATTACHED
+  REJECTED
+}
+
+enum MovementType {
+  RECEIVED
+  DISPATCHED
+  RECEIVED_MAIN
+  HANDOVER
+}
+
+model Organization {
+  id                                    String                                @id @default(cuid())
+  name                                  String
+  slug                                  String                                @unique
+  status                                OrganizationStatus                    @default(ACTIVE)
+  workspaceType                         WorkspaceType                         @default(SAAS)
+  createdAt                             DateTime                              @default(now())
+  updatedAt                             DateTime                              @updatedAt
+  users                                 User[]
+  teamMembers                           TeamMember[]
+  leads                                 Lead[]
+  contacts                              Contact[]
+  companies                             Company[]
+  deals                                 Deal[]
+  tasks                                 Task[]
+  auditLogs                             AuditLog[]
+  roleGrants                            RoleGrant[]
+  customRoles                           CustomRole[]
+  branches                              Branch[]
+  colleges                              College[]
+  employeeCollegeAccess                 EmployeeCollegeAccess[]
+  employeeCollegeAccessHistory          EmployeeCollegeAccessHistory[]
+  branchUsers                           BranchUser[]
+  sources                               LeadSource[]
+  campaigns                             LeadCampaign[]
+  leadStatuses                          LeadStatus[]
+  integrations                          IntegrationAccount[]
+  integrationConnections                IntegrationConnection[]
+  pipelines                             SalesPipeline[]
+  automationRules                       AutomationRule[]
+  callLogs                              CallLog[]
+  integrationSyncLogs                   IntegrationSyncLog[]
+  leadImportJobs                        LeadImportJob[]
+  notifications                         Notification[]
+  webhookEvents                         WebhookEvent[]
+  leadAssignmentCursor                  LeadAssignmentCursor?
+  youTubers                             YouTuber[]
+  lookupValues                          LookupValue[]
+  fieldBindings                         FieldBinding[]
+  students                              Student[]
+  agents                                Agent[]
+  agentStudentImportBatches             AgentStudentImportBatch[]
+  agentStudentImportRows                AgentStudentImportRow[]
+  agentStudentDuplicateReviews           AgentStudentDuplicateReview[]
+  studentDocuments                      StudentDocument[]
+  payments                              Payment[]
+  paymentProofs                         PaymentProof[]
+  paymentVerifications                  PaymentVerification[]
+  paymentLedgers                        PaymentLedger[]
+  studentUpdates                        StudentUpdate[]
+  collegeApplications                   CollegeApplication[]
+  collegeApplicationHistories           CollegeApplicationHistory[]
+  collegeApplicationAssignmentHistories CollegeApplicationAssignmentHistory[]
+  documentMovements                     DocumentMovement[]
+  batches                               Batch[]
+  batchStudents                         BatchStudent[]
+
+  @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
+}
+
+model LeadAssignmentCursor {
+  organizationId     String       @id
+  lastAssignedUserId String?
+  updatedAt          DateTime     @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model PlatformAdmin {
+  id           String             @id @default(cuid())
+  email        String             @unique
+  name         String
+  passwordHash String
+  status       AccountStatus      @default(ACTIVE)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  sessions     PlatformSession[]
+  auditLogs    PlatformAuditLog[]
+}
+
+model PlatformAuditLog {
+  id                   String        @id @default(cuid())
+  platformAdminId      String
+  action               String
+  targetOrganizationId String?
+  metadata             Json?
+  ipAddress            String?
+  userAgent            String?
+  createdAt            DateTime      @default(now())
+  platformAdmin        PlatformAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Restrict)
+
+  @@index([platformAdminId, createdAt])
+  @@index([action, createdAt])
+}
+
+model PlatformSession {
+  id              String        @id @default(cuid())
+  platformAdminId String
+  platformAdmin   PlatformAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Cascade)
+  tokenHash       String        @unique
+  familyId        String
+  expiresAt       DateTime
+  createdAt       DateTime      @default(now())
+  revokedAt       DateTime?
+  replacedBy      String?
+  userAgent       String?
+  ipAddress       String?
+
+  @@index([platformAdminId, revokedAt])
+  @@index([familyId, revokedAt])
+}
+
+model User {
+  id                                        String                                @id @default(cuid())
+  organizationId                            String
+  organization                              Organization                          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email                                     String                                @unique
+  name                                      String
+  phone                                     String?
+  passwordHash                              String?
+  passwordSetAt                             DateTime?
+  mustChangePassword                        Boolean                               @default(true)
+  role                                      Role                                  @default(SALES_REPRESENTATIVE)
+  customRoleId                              String?
+  customRole                                CustomRole?                           @relation(fields: [customRoleId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  status                                    AccountStatus                         @default(INVITED)
+  managerId                                 String?
+  manager                                   User?                                 @relation("UserReportsTo", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  reportees                                 User[]                                @relation("UserReportsTo")
+  createdAt                                 DateTime                              @default(now())
+  updatedAt                                 DateTime                              @updatedAt
+  refreshTokens                             RefreshToken[]
+  authTokens                                AuthToken[]
+  mfaFactor                                 MfaFactor?
+  recoveryCodes                             MfaRecoveryCode[]
+  teamLinks                                 TeamMember[]
+  leads                                     Lead[]                                @relation("LeadOwner")
+  createdLeads                              Lead[]                                @relation("LeadCreator")
+  contacts                                  Contact[]                             @relation("ContactOwner")
+  companies                                 Company[]                             @relation("CompanyOwner")
+  deals                                     Deal[]                                @relation("DealOwner")
+  tasks                                     Task[]                                @relation("TaskOwner")
+  auditLogs                                 AuditLog[]
+  branchLinks                               BranchUser[]
+  collegeAccess                             EmployeeCollegeAccess[]               @relation("EmployeeCollegeAccessEmployee")
+  collegeAccessHistory                      EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryEmployee")
+  collegeAccessHistoryActors                EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryActor")
+  assignedLeads                             Lead[]                                @relation("LeadAssignee")
+  assignmentFromLeadHistory                 LeadAssignment[]                      @relation("LeadAssignmentFromEmployee")
+  assignmentEmployees                       LeadAssignment[]                      @relation("LeadAssignmentEmployee")
+  assignmentActors                          LeadAssignment[]                      @relation("LeadAssignmentActor")
+  historyActors                             LeadBranchHistory[]                   @relation("LeadBranchHistoryActor")
+  activityActors                            LeadActivity[]                        @relation("LeadActivityActor")
+  noteAuthors                               LeadNote[]                            @relation("LeadNoteAuthor")
+  followUpEmployees                         LeadFollowUp[]                        @relation("LeadFollowUpEmployee")
+  followUpsCreated                          LeadFollowUp[]                        @relation("LeadFollowUpCreator")
+  callLogEmployees                          CallLog[]                             @relation("CallLogEmployee")
+  recordingEmployees                        CallRecording[]                       @relation("CallRecordingEmployee")
+  createdLeadImports                        LeadImportJob[]                       @relation("LeadImportCreator")
+  createdAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportUploader")
+  assignedAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportDefaultAssignee")
+  resolvedAgentStudentReviews                AgentStudentDuplicateReview[]         @relation("AgentStudentDuplicateReviewResolver")
+  notifications                             Notification[]
+  integrationConnectionsOwned               IntegrationConnection[]               @relation("IntegrationConnectionDefaultOwner")
+  integrationConnectionsAssigned            IntegrationConnection[]               @relation("IntegrationConnectionDefaultAssignee")
+  studentProfile                            Student?                              @relation("StudentUser")
+  cancelledStudentRegistrations             Student[]                             @relation("StudentRegistrationCancelledBy")
+  agentAdmissionStudents                    Student[]                             @relation("AgentStudentAdmissionAssignee")
+  agentAssignmentCancellationActors          Student[]                             @relation("AgentStudentAssignmentCancelledBy")
+  reviewedStudentDocuments                  StudentDocument[]                     @relation("StudentDocumentReviewedBy")
+  uploadedStudentDocuments                  StudentDocument[]                     @relation("StudentDocumentUploadedBy")
+  verifiedPayments                          Payment[]                             @relation("PaymentVerifiedBy")
+  uploadedPaymentProofs                     PaymentProof[]                        @relation("PaymentProofUploader")
+  paymentVerifications                      PaymentVerification[]                 @relation("PaymentVerificationDecider")
+  createdStudentUpdates                     StudentUpdate[]                       @relation("StudentUpdateCreator")
+  assignedCollegeApplications               CollegeApplication[]                  @relation("CollegeApplicationAssignee")
+  collegeApplicationHistoryActors           CollegeApplicationHistory[]           @relation("CollegeApplicationHistoryActor")
+  assignedFromCollegeApplicationHistory     CollegeApplicationAssignmentHistory[] @relation("CollegeApplicationAssignmentPreviousEmployee")
+  assignedToCollegeApplicationHistory       CollegeApplicationAssignmentHistory[] @relation("CollegeApplicationAssignmentNewEmployee")
+  collegeApplicationAssignmentHistoryActors CollegeApplicationAssignmentHistory[] @relation("CollegeApplicationAssignmentActor")
+  handedDocumentMovements                   DocumentMovement[]                    @relation("DocumentMovementHandedBy")
+  receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
+  cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
+
+  @@unique([id, organizationId])
+  @@index([organizationId, role])
+  @@index([organizationId, status])
+  @@index([organizationId, customRoleId])
+  @@index([organizationId, managerId])
+}
+
+model CustomRole {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  code           String
+  description    String?
+  active         Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  users          User[]
+  grants         CustomRoleGrant[]
+
+  @@unique([organizationId, code])
+  @@unique([organizationId, name])
+  @@unique([id, organizationId])
+  @@index([organizationId, active])
+}
+
+model CustomRoleGrant {
+  id           String     @id @default(cuid())
+  customRoleId String
+  permission   String
+  scope        GrantScope
+  customRole   CustomRole @relation(fields: [customRoleId], references: [id], onDelete: Cascade)
+
+  @@unique([customRoleId, permission])
+  @@index([customRoleId])
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  familyId   String
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+  replacedBy String?
+  userAgent  String?
+  ipAddress  String?
+
+  @@index([userId, revokedAt])
+  @@index([familyId, revokedAt])
+}
+
+model AuthToken {
+  id        String        @id @default(cuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@index([userId, type, expiresAt])
+}
+
+model MfaFactor {
+  userId       String    @id
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secretCipher String
+  confirmedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, usedAt])
+}
+
+model Team {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  members        TeamMember[]
+
+  @@unique([organizationId, name])
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model TeamMember {
+  teamId         String
+  userId         String
+  organizationId String
+  team           Team         @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  user           User         @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+}
+
+model RoleGrant {
+  id             String       @id @default(cuid())
+  organizationId String
+  role           Role
+  permission     String
+  scope          GrantScope
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, role, permission])
+  @@index([organizationId, permission])
+}
+
+model Lead {
+  id                  String                  @id @default(cuid())
+  organizationId      String
+  organization        Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerId             String
+  owner               User                    @relation("LeadOwner", fields: [ownerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdById         String?
+  createdBy           User?                   @relation("LeadCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  name                String                  @default("")
+  email               String?
+  normalizedEmail     String?
+  companyName         String?
+  normalizedPhone     String?
+  course              String?
+  purpose             LeadPurpose             @default(OTHER)
+  purposeNote         String?                 @db.VarChar(500)
+  source              LeadSourceKind?
+  campaign            String?
+  lifecycleStatus     LeadLifecycleStatus     @default(NEW)
+  nextFollowUpAt      DateTime?
+  lostAt              DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  countryId           String?
+  stateId             String?
+  branchId            String?
+  city                String?
+  pincode             String?
+  phone               String?
+  alternatePhone      String?
+  parentName          String?
+  dateOfBirth         DateTime?               @db.Date
+  gender              String?
+  neetScore           Int?
+  hsScore             Decimal?                @db.Decimal(5, 2)
+  hsPassYear          Int?
+  address             String?
+  enquiryDate         DateTime?
+  sourceId            String?
+  campaignId          String?
+  statusId            String?
+  priority            LeadPriority            @default(MEDIUM)
+  qualificationStatus String?
+  lostReason          String?
+  assignedToId        String?                 @map("assignedEmployeeId")
+  assignedTo          User?                   @relation("LeadAssignee", fields: [assignedToId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  deletedAt           DateTime?
+  country             Country?                @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  state               State?                  @relation(fields: [stateId, countryId], references: [id, countryId], onDelete: Restrict)
+  branch              Branch?                 @relation(fields: [branchId, organizationId, stateId], references: [id, organizationId, stateId], onDelete: Restrict)
+  sourceRecord        LeadSource?             @relation(fields: [sourceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  campaignRecord      LeadCampaign?           @relation(fields: [campaignId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  leadStatus          LeadStatus?             @relation(fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  assignments         LeadAssignment[]
+  branchHistory       LeadBranchHistory[]
+  activities          LeadActivity[]
+  notes               LeadNote[]
+  followUps           LeadFollowUp[]
+  documents           LeadDocument[]
+  externalReferences  ExternalLeadReference[]
+  callLogs            CallLog[]
+  callRecordings      CallRecording[]
+  contact             Contact?
+  youTuberId          String?
+  youTuber            YouTuber?               @relation(fields: [youTuberId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  studentProfiles     Student[]
+  agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportLead")
+  agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewLead")
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, normalizedPhone])
+  @@unique([organizationId, normalizedPhone], map: "Lead_active_organization_normalizedPhone_key", where: raw("\"deletedAt\" IS NULL AND \"normalizedPhone\" IS NOT NULL AND \"normalizedPhone\" <> ''"))
+  @@unique([organizationId, normalizedEmail])
+  @@index([organizationId, ownerId])
+  @@index([organizationId, branchId, assignedToId], map: "Lead_organizationId_branchId_assignedEmployeeId_idx")
+  @@index([organizationId, phone])
+  @@index([organizationId, lifecycleStatus])
+  @@index([organizationId, assignedToId], map: "Lead_organizationId_assignedEmployeeId_idx")
+  @@index([organizationId, source], map: "Lead_organizationId_source_idx")
+  @@index([organizationId, assignedToId, lifecycleStatus], map: "Lead_organizationId_assignedEmployeeId_lifecycleStatus_idx")
+  @@index([organizationId, createdAt])
+  @@index([organizationId, nextFollowUpAt])
+  @@index([organizationId, youTuberId])
+}
+
+model Contact {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerId        String
+  owner          User         @relation("ContactOwner", fields: [ownerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  name           String
+  email          String?
+  phone          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  leadId         String?      @unique
+  lead           Lead?        @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  deals          Deal[]
+
+  @@unique([id, organizationId])
+  @@unique([leadId, organizationId])
+  @@index([organizationId, ownerId])
+}
+
+model Company {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerId        String
+  owner          User         @relation("CompanyOwner", fields: [ownerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  name           String
+  website        String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, ownerId])
+}
+
+model Deal {
+  id             String         @id @default(cuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerId        String
+  owner          User           @relation("DealOwner", fields: [ownerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  title          String
+  amount         Decimal        @db.Decimal(12, 2)
+  stage          String         @default("qualification")
+  expectedClose  DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  contactId      String?
+  branchId       String?
+  pipelineId     String?
+  stageId        String?
+  contact        Contact?       @relation(fields: [contactId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  branch         Branch?        @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  pipeline       SalesPipeline? @relation(fields: [pipelineId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  dealStage      DealStage?     @relation(fields: [stageId, pipelineId], references: [id, pipelineId], onDelete: Restrict)
+  activities     DealActivity[]
+
+  @@index([organizationId, ownerId])
+  @@index([organizationId, branchId, pipelineId, stageId])
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerId        String
+  owner          User         @relation("TaskOwner", fields: [ownerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  title          String
+  dueAt          DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, ownerId])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorUserId    String?
+  actor          User?        @relation(fields: [actorUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  action         String
+  recordType     String?
+  recordId       String?
+  metadata       Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, action, createdAt])
+}
+
+model Country {
+  id        String    @id @default(cuid())
+  name      String
+  isoCode   String    @unique
+  phoneCode String?
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  states    State[]
+  leads     Lead[]
+  colleges  College[]
+  agents    Agent[]
+  agentStudentCountrySnapshots Student[] @relation("AgentStudentCountrySnapshot")
+}
+
+model State {
+  id        String    @id @default(cuid())
+  countryId String
+  name      String
+  stateCode String
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  country   Country   @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  branches  Branch[]
+  leads     Lead[]
+  students  Student[]
+
+  @@unique([countryId, stateCode])
+  @@unique([id, countryId])
+  @@index([countryId])
+}
+
+model Branch {
+  id                     String                  @id @default(cuid())
+  organizationId         String
+  stateId                String
+  branchName             String
+  branchCode             String
+  address                String?
+  city                   String?
+  pincode                String?
+  contactNumber          String?
+  email                  String?
+  isActive               Boolean                 @default(true)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  state                  State                   @relation(fields: [stateId], references: [id], onDelete: Restrict)
+  users                  BranchUser[]
+  leads                  Lead[]
+  deals                  Deal[]
+  assignments            LeadAssignment[]
+  historyPrevious        LeadBranchHistory[]     @relation("LeadBranchHistoryPreviousBranch")
+  historyNew             LeadBranchHistory[]     @relation("LeadBranchHistoryNewBranch")
+  callLogs               CallLog[]
+  callRecordings         CallRecording[]
+  integrationConnections IntegrationConnection[]
+  students               Student[]
+  documentMovementsFrom  DocumentMovement[]      @relation("DocumentMovementFromBranch")
+  documentMovementsTo    DocumentMovement[]      @relation("DocumentMovementToBranch")
+
+  @@unique([organizationId, branchCode])
+  @@unique([id, organizationId])
+  @@unique([id, organizationId, stateId])
+  @@index([organizationId, stateId])
+}
+
+model College {
+  id                    String                         @id @default(cuid())
+  organizationId        String
+  name                  String
+  code                  String?
+  city                  String
+  country               String
+  countryId             String?
+  isActive              Boolean                        @default(true)
+  createdAt             DateTime                       @default(now())
+  updatedAt             DateTime                       @updatedAt
+  organization          Organization                   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  countryMaster         Country?                       @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  employeeAccess        EmployeeCollegeAccess[]
+  employeeAccessHistory EmployeeCollegeAccessHistory[]
+  applications          CollegeApplication[]
+  agents                Agent[]
+  agentStudentCollegeSnapshots Student[] @relation("AgentStudentCollegeSnapshot")
+
+  @@unique([id, organizationId], map: "College_id_organizationId_key")
+  @@unique([organizationId, name], map: "College_organizationId_name_key")
+  @@index([organizationId, isActive], map: "College_organizationId_isActive_idx")
+}
+
+model Agent {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  company        String
+  handledBy      String
+  countryId      String?
+  collegeId      String?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  country        Country?     @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  college        College?     @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  students       Student[]    @relation("StudentAgent")
+  importBatches  AgentStudentImportBatch[]
+  importRows     AgentStudentImportRow[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, isActive, name])
+}
+
+model AgentStudentImportBatch {
+  id                String                       @id @default(cuid())
+  organizationId    String
+  sourceFileName    String
+  status            AgentStudentImportBatchStatus @default(COMPLETED)
+  totalRows         Int                          @default(0)
+  importedCount     Int                          @default(0)
+  reviewCount       Int                          @default(0)
+  invalidCount      Int                          @default(0)
+  failedCount       Int                          @default(0)
+  uploadedById      String
+  defaultAgentId    String
+  defaultAssigneeId String
+  createdAt         DateTime                     @default(now())
+  organization      Organization                 @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  uploader          User                         @relation("AgentStudentImportUploader", fields: [uploadedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  defaultAssignee   User                         @relation("AgentStudentImportDefaultAssignee", fields: [defaultAssigneeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  defaultAgent      Agent                        @relation(fields: [defaultAgentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  rows              AgentStudentImportRow[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, uploadedById, createdAt])
+}
+
+model AgentStudentImportRow {
+  id               String                      @id @default(cuid())
+  organizationId   String
+  batchId          String
+  rowNumber        Int
+  rawValues        Json
+  normalizedPhone  String?
+  normalizedEmail  String?
+  status           AgentStudentImportRowStatus
+  errorText        String?
+  createdStudentId String?
+  matchedLeadId    String?
+  agentId          String?
+  createdAt        DateTime                    @default(now())
+  organization     Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  batch            AgentStudentImportBatch    @relation(fields: [batchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  agent            Agent?                      @relation(fields: [agentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdStudent   Student?                    @relation("AgentStudentImportCreatedStudent", fields: [createdStudentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  matchedLead      Lead?                        @relation("AgentStudentImportLead", fields: [matchedLeadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  duplicateReviews AgentStudentDuplicateReview[]
+
+  @@unique([batchId, rowNumber])
+  @@unique([id, organizationId])
+  @@index([organizationId, status, createdAt])
+}
+
+model AgentStudentDuplicateReview {
+  id               String                            @id @default(cuid())
+  organizationId   String
+  rowId            String
+  matchedStudentId String?
+  matchedLeadId    String?
+  matchType        AgentStudentDuplicateMatchType
+  status           AgentStudentDuplicateReviewStatus @default(PENDING)
+  resolvedById     String?
+  resolvedAt       DateTime?
+  createdAt        DateTime                          @default(now())
+  organization     Organization                      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  row              AgentStudentImportRow             @relation(fields: [rowId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  matchedStudent   Student?                           @relation("AgentStudentDuplicateReviewStudent", fields: [matchedStudentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  matchedLead      Lead?                              @relation("AgentStudentDuplicateReviewLead", fields: [matchedLeadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  resolvedBy       User?                              @relation("AgentStudentDuplicateReviewResolver", fields: [resolvedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([rowId, matchedStudentId, matchedLeadId, matchType])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, resolvedById, resolvedAt])
+}
+
+model BranchUser {
+  id             String       @id @default(cuid())
+  organizationId String
+  branchId       String
+  userId         String
+  createdAt      DateTime     @default(now())
+  branch         Branch       @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  user           User         @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, userId])
+  @@index([organizationId, userId])
+}
+
+model EmployeeCollegeAccess {
+  organizationId String
+  employeeId     String
+  collegeId      String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee       User         @relation("EmployeeCollegeAccessEmployee", fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  college        College      @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@id([organizationId, employeeId, collegeId])
+  @@index([organizationId, collegeId], map: "EmployeeCollegeAccess_organizationId_collegeId_idx")
+}
+
+model EmployeeCollegeAccessHistory {
+  id             String       @id @default(cuid())
+  organizationId String
+  employeeId     String
+  collegeId      String
+  changedById    String?
+  action         String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee       User         @relation("EmployeeCollegeAccessHistoryEmployee", fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  college        College      @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  changedBy      User?        @relation("EmployeeCollegeAccessHistoryActor", fields: [changedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, collegeId, createdAt])
+  @@index([organizationId, employeeId, createdAt])
+}
+
+model LeadSource {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  code           String
+  isActive       Boolean      @default(true)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads          Lead[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, code])
+}
+
+model LeadCampaign {
+  id                 String       @id @default(cuid())
+  organizationId     String
+  name               String
+  externalCampaignId String?
+  isActive           Boolean      @default(true)
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads              Lead[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, externalCampaignId])
+}
+
+model LeadStatus {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  code           String
+  isClosed       Boolean      @default(false)
+  sortOrder      Int          @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads          Lead[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, code])
+}
+
+model LeadAssignment {
+  id             String             @id @default(cuid())
+  leadId         String
+  organizationId String
+  branchId       String?
+  fromEmployeeId String?
+  toEmployeeId   String?            @map("employeeId")
+  assignedById   String?            @map("assignedBy")
+  assignmentType LeadAssignmentType
+  createdAt      DateTime           @default(now()) @map("assignedAt")
+  unassignedAt   DateTime?
+  reason         String?            @map("assignmentReason")
+  fromEmployee   User?              @relation("LeadAssignmentFromEmployee", fields: [fromEmployeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  toEmployee     User?              @relation("LeadAssignmentEmployee", fields: [toEmployeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  assigner       User?              @relation("LeadAssignmentActor", fields: [assignedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  branch         Branch?            @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead               @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, branchId, toEmployeeId, createdAt])
+  @@index([leadId, createdAt])
+}
+
+model LeadBranchHistory {
+  id               String   @id @default(cuid())
+  leadId           String
+  organizationId   String
+  previousBranchId String?
+  newBranchId      String?
+  previousStateId  String?
+  newStateId       String?
+  changedBy        String?
+  changedAt        DateTime @default(now())
+  reason           String?
+  previousBranch   Branch?  @relation("LeadBranchHistoryPreviousBranch", fields: [previousBranchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  newBranch        Branch?  @relation("LeadBranchHistoryNewBranch", fields: [newBranchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  actor            User?    @relation("LeadBranchHistoryActor", fields: [changedBy, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead             Lead     @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([leadId, changedAt])
+  @@index([organizationId, leadId, changedAt])
+}
+
+model LeadActivity {
+  id             String           @id @default(cuid())
+  leadId         String
+  organizationId String
+  actorId        String?          @map("actorUserId")
+  type           LeadActivityType
+  metadata       Json?            @map("payload")
+  createdAt      DateTime         @default(now())
+  actor          User?            @relation("LeadActivityActor", fields: [actorId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead             @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([leadId, createdAt])
+  @@index([organizationId, leadId, createdAt])
+}
+
+model LeadNote {
+  id             String   @id @default(cuid())
+  leadId         String
+  organizationId String
+  authorId       String?  @map("authorUserId")
+  content        String   @map("body")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  author         User?    @relation("LeadNoteAuthor", fields: [authorId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead     @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([leadId, createdAt])
+  @@index([organizationId, leadId, createdAt])
+}
+
+model LeadFollowUp {
+  id             String         @id @default(cuid())
+  leadId         String
+  organizationId String
+  employeeId     String?
+  scheduledAt    DateTime       @map("dueAt")
+  type           FollowUpType
+  callOutcome    CallOutcome?
+  outcomeReason  String?        @db.VarChar(500)
+  notes          String?        @db.VarChar(2000)
+  status         FollowUpStatus @default(PENDING)
+  outcome        String?
+  completedAt    DateTime?
+  createdById    String?
+  createdBy      User?          @relation("LeadFollowUpCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee       User?          @relation("LeadFollowUpEmployee", fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead           @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, employeeId, scheduledAt])
+}
+
+model LeadDocument {
+  id                 String   @id @default(cuid())
+  leadId             String
+  organizationId     String
+  cloudinaryPublicId String
+  secureUrl          String
+  resourceType       String
+  format             String?
+  mimeType           String?
+  fileSize           Int?
+  createdAt          DateTime @default(now())
+  lead               Lead     @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, cloudinaryPublicId])
+}
+
+model LeadImportJob {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdBy      String?
+  sourceFileName String
+  status         SyncStatus      @default(PENDING)
+  options        Json            @default("{}")
+  totalRows      Int             @default(0)
+  createdCount   Int             @default(0)
+  updatedCount   Int             @default(0)
+  skippedCount   Int             @default(0)
+  failedCount    Int             @default(0)
+  createdAt      DateTime        @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  completedAt    DateTime?
+  creator        User?           @relation("LeadImportCreator", fields: [createdBy, organizationId], references: [id, organizationId], onDelete: Restrict)
+  rows           LeadImportRow[]
+
+  @@index([organizationId, createdAt])
+}
+
+model LeadImportRow {
+  id           String        @id @default(cuid())
+  jobId        String
+  rowNumber    Int
+  payload      Json
+  status       SyncStatus    @default(PENDING)
+  errorDetails String?
+  job          LeadImportJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId, rowNumber])
+}
+
+model IntegrationAccount {
+  id                     String                  @id @default(cuid())
+  organizationId         String
+  platform               IntegrationPlatform
+  externalAccountId      String
+  name                   String?
+  isActive               Boolean                 @default(true)
+  organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  credentials            IntegrationCredential[]
+  webhookEvents          WebhookEvent[]
+  syncLogs               IntegrationSyncLog[]
+  externalLeadReferences ExternalLeadReference[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, platform, externalAccountId])
+}
+
+model IntegrationConnection {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  platform             IntegrationPlatform
+  externalAccountId    String
+  secretEncrypted      String?
+  accessTokenEncrypted String?
+  defaultOwnerId       String
+  defaultAssignedToId  String?
+  defaultBranchId      String?
+  active               Boolean             @default(true)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  defaultOwner         User                @relation("IntegrationConnectionDefaultOwner", fields: [defaultOwnerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  defaultAssignedTo    User?               @relation("IntegrationConnectionDefaultAssignee", fields: [defaultAssignedToId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  defaultBranch        Branch?             @relation(fields: [defaultBranchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  metaWebhookEvents    MetaWebhookEvent[]
+
+  @@unique([id, organizationId])
+  @@unique([platform, externalAccountId])
+  @@index([organizationId, active])
+}
+
+model MetaWebhookEvent {
+  id              String                 @id @default(cuid())
+  organizationId  String
+  connectionId    String
+  externalEventId String
+  status          MetaWebhookEventStatus @default(PENDING)
+  retryCount      Int                    @default(0)
+  nextRetryAt     DateTime?
+  lastErrorCode   String?                @db.VarChar(80)
+  receivedAt      DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  processedAt     DateTime?
+  leaseExpiresAt  DateTime?
+  leaseToken      String?                @db.Uuid
+  connection      IntegrationConnection  @relation(fields: [connectionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, connectionId, externalEventId])
+  @@index([organizationId, status, nextRetryAt, receivedAt], map: "MetaWebhookEvent_org_status_retry_idx")
+  @@index([organizationId, status, leaseExpiresAt], map: "MetaWebhookEvent_org_status_lease_idx")
+}
+
+model IntegrationCredential {
+  id                   String             @id @default(cuid())
+  integrationAccountId String
+  secretCipher         String
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  account              IntegrationAccount @relation(fields: [integrationAccountId], references: [id], onDelete: Restrict)
+}
+
+model WebhookEvent {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  integrationAccountId String?
+  externalEventId      String
+  payload              Json
+  receivedAt           DateTime            @default(now())
+  processedAt          DateTime?
+  status               SyncStatus          @default(PENDING)
+  errorDetails         String?
+  integrationAccount   IntegrationAccount? @relation(fields: [integrationAccountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, externalEventId])
+}
+
+model IntegrationSyncLog {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  integrationAccountId String?
+  status               SyncStatus          @default(PENDING)
+  startedAt            DateTime            @default(now())
+  completedAt          DateTime?
+  errorDetails         String?
+  integrationAccount   IntegrationAccount? @relation(fields: [integrationAccountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, startedAt])
+}
+
+model ExternalLeadReference {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  leadId               String
+  integrationAccountId String?
+  platform             IntegrationPlatform
+  externalLeadId       String
+  campaignExternalId   String?
+  adExternalId         String?
+  formExternalId       String?
+  integrationAccount   IntegrationAccount? @relation(fields: [integrationAccountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead                 Lead                @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, platform, externalLeadId])
+}
+
+model CallLog {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  branchId       String?
+  leadId         String?
+  employeeId     String?
+  provider       String
+  providerCallId String?
+  callType       CallType
+  phoneNumber    String
+  callStatus     String
+  callOutcome    String?
+  duration       Int?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  createdAt      DateTime        @default(now())
+  branch         Branch?         @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead?           @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee       User?           @relation("CallLogEmployee", fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  recordings     CallRecording[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, provider, providerCallId])
+  @@index([organizationId, branchId, employeeId, startedAt])
+}
+
+model CallRecording {
+  id                  String          @id @default(cuid())
+  organizationId      String
+  branchId            String?
+  leadId              String?
+  callLogId           String
+  employeeId          String?
+  providerRecordingId String?
+  cloudinaryPublicId  String
+  secureUrl           String
+  recordingUrl        String?
+  resourceType        String
+  format              String?
+  mimeType            String?
+  fileSize            Int?
+  duration            Int?
+  recordingStatus     RecordingStatus @default(PENDING)
+  uploadedAt          DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  branch              Branch?         @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead                Lead?           @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  callLog             CallLog         @relation(fields: [callLogId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee            User?           @relation("CallRecordingEmployee", fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, cloudinaryPublicId])
+  @@unique([organizationId, providerRecordingId])
+}
+
+model SalesPipeline {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  isDefault      Boolean      @default(false)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  stages         DealStage[]
+  deals          Deal[]
+
+  @@unique([organizationId, name])
+  @@unique([id, organizationId])
+}
+
+model DealStage {
+  id         String        @id @default(cuid())
+  pipelineId String
+  name       String
+  code       String
+  sortOrder  Int
+  pipeline   SalesPipeline @relation(fields: [pipelineId], references: [id], onDelete: Restrict)
+  deals      Deal[]
+
+  @@unique([pipelineId, code])
+  @@unique([id, pipelineId])
+}
+
+model DealActivity {
+  id          String   @id @default(cuid())
+  dealId      String
+  actorUserId String?
+  type        String
+  payload     Json?
+  createdAt   DateTime @default(now())
+  deal        Deal     @relation(fields: [dealId], references: [id], onDelete: Restrict)
+
+  @@index([dealId, createdAt])
+}
+
+model AutomationRule {
+  id             String                @id @default(cuid())
+  organizationId String
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  name           String
+  trigger        String
+  configuration  Json
+  isActive       Boolean               @default(true)
+  createdAt      DateTime              @default(now())
+  executions     AutomationExecution[]
+
+  @@unique([id, organizationId])
+}
+
+model AutomationExecution {
+  id             String          @id @default(cuid())
+  ruleId         String
+  organizationId String
+  status         SyncStatus      @default(PENDING)
+  startedAt      DateTime        @default(now())
+  completedAt    DateTime?
+  errorDetails   String?
+  rule           AutomationRule  @relation(fields: [ruleId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  logs           AutomationLog[]
+
+  @@index([organizationId, startedAt])
+}
+
+model AutomationLog {
+  id          String              @id @default(cuid())
+  executionId String
+  level       String
+  message     String
+  metadata    Json?
+  createdAt   DateTime            @default(now())
+  execution   AutomationExecution @relation(fields: [executionId], references: [id], onDelete: Restrict)
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  userId         String?
+  user           User?        @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  type           String
+  payload        Json
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, userId, readAt])
+}
+
+model YouTuber {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  phone          String?
+  email          String?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads          Lead[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([organizationId, isActive])
+}
+
+model LookupValue {
+  id                                 String                @id @default(cuid())
+  organizationId                     String
+  category                           String
+  code                               String
+  label                              String
+  sortOrder                          Int                   @default(0)
+  isActive                           Boolean               @default(true)
+  systemKey                          String?
+  behavior                           String?
+  isSystem                           Boolean               @default(false)
+  isRequired                         Boolean               @default(false)
+  createdAt                          DateTime              @default(now())
+  updatedAt                          DateTime              @updatedAt
+  organization                       Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  studentStatuses                    Student[]             @relation("StudentStatus")
+  studentTicketStatuses              Student[]             @relation("StudentTicketStatus")
+  studentDocumentTypes               StudentDocument[]     @relation("StudentDocumentDocType")
+  studentDocumentStatuses            StudentDocument[]     @relation("StudentDocumentStatus")
+  studentDocumentTranslationStatuses StudentDocument[]     @relation("StudentDocumentTranslationStatus")
+  applicationStatuses                CollegeApplication[]  @relation("CollegeApplicationStatus")
+  applicationExamTypes               CollegeApplication[]  @relation("CollegeApplicationExamType")
+  applicationExamModes               CollegeApplication[]  @relation("CollegeApplicationExamMode")
+  applicationExamStatuses            CollegeApplication[]  @relation("CollegeApplicationExamStatus")
+  applicationInvitationStatuses      CollegeApplication[]  @relation("CollegeApplicationInvitationStatus")
+  applicationVisaStatuses            CollegeApplication[]  @relation("CollegeApplicationVisaStatus")
+  documentMovementDocTypes           DocumentMovement[]    @relation("DocumentMovementDocType")
+  documentMovementConditions         DocumentMovement[]    @relation("DocumentMovementCondition")
+  batchStatuses                      Batch[]               @relation("BatchStatus")
+  batchStudentStatuses               BatchStudent[]        @relation("BatchStudentStatus")
+  paymentStatusValues                Payment[]             @relation("PaymentStatusLookup")
+  paymentStageValues                 Payment[]             @relation("PaymentStageLookup")
+  paymentVerificationDecisions       PaymentVerification[] @relation("PaymentVerificationDecision")
+  paymentLedgerStages                PaymentLedger[]       @relation("PaymentLedgerStage")
+  studentUpdateTypes                 StudentUpdate[]       @relation("StudentUpdateType")
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, category, code])
+  @@index([organizationId, category, isActive, sortOrder])
+}
+
+model FieldBinding {
+  id             String       @id @default(cuid())
+  organizationId String
+  fieldKey       String
+  category       String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([organizationId, fieldKey])
+  @@index([organizationId, category])
+}
+
+model Student {
+  id                    String               @id @default(cuid())
+  organizationId        String
+  leadId                String?
+  userId                String?
+  branchId              String
+  stateId               String
+  fullName              String
+  firstName             String?
+  middleName            String?
+  lastName              String?
+  photoFileKey          String?
+  fatherName            String?
+  fatherMobile          String?
+  motherName            String?
+  motherMobile          String?
+  district              String?
+  pinCode               String?
+  hsPassYear            Int?
+  hsMarks               Decimal?             @db.Decimal(6, 2)
+  neetScore             Int?
+  declarationAcceptedAt DateTime?
+  dob                   DateTime?            @db.Date
+  gender                String?
+  phone                 String
+  email                 String?
+  address               String?
+  registrationNo        String
+  registrationId        String
+  statusId              String?
+  cancelledAt           DateTime?
+  cancelledById         String?
+  cancelReason          String?
+  registrationFee       Decimal?             @db.Decimal(12, 2)
+  remainingFee          Decimal?             @db.Decimal(12, 2)
+  airline               String?
+  flightNumber          String?
+  fromAirport           String?
+  toAirport             String?
+  departureAt           DateTime?
+  ticketRef             String?
+  ticketFileKey         String?
+  ticketStatusId        String?
+  agentId               String?
+  agentAdmissionAssigneeId String?
+  agentHandledBySnapshot String?
+  agentCountryIdSnapshot String?
+  agentCollegeIdSnapshot String?
+  agentAssignmentCancelledAt DateTime?
+  agentAssignmentCancelledById String?
+  agentAssignmentCancelReason String?
+  agentAdmissionRemarks String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead                  Lead?                @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  user                  User?                @relation("StudentUser", fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  branch                Branch               @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  state                 State                @relation(fields: [stateId], references: [id], onDelete: Restrict)
+  status                LookupValue?         @relation("StudentStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  cancelledBy           User?                @relation("StudentRegistrationCancelledBy", fields: [cancelledById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  ticketStatus          LookupValue?         @relation("StudentTicketStatus", fields: [ticketStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  agent                 Agent?               @relation("StudentAgent", fields: [agentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  agentAdmissionAssignee User?                @relation("AgentStudentAdmissionAssignee", fields: [agentAdmissionAssigneeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  agentAssignmentCancelledBy User?            @relation("AgentStudentAssignmentCancelledBy", fields: [agentAssignmentCancelledById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  agentCountrySnapshot  Country?             @relation("AgentStudentCountrySnapshot", fields: [agentCountryIdSnapshot], references: [id], onDelete: Restrict)
+  agentCollegeSnapshot  College?             @relation("AgentStudentCollegeSnapshot", fields: [agentCollegeIdSnapshot, organizationId], references: [id, organizationId], onDelete: Restrict)
+  documents             StudentDocument[]
+  payments              Payment[]
+  paymentLedgers        PaymentLedger[]
+  studentUpdates        StudentUpdate[]
+  applications          CollegeApplication[]
+  movements             DocumentMovement[]
+  batchLinks            BatchStudent[]
+  agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewStudent")
+  agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportCreatedStudent")
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, leadId])
+  @@unique([userId, organizationId])
+  @@unique([organizationId, registrationNo])
+  @@unique([organizationId, registrationId])
+  @@index([organizationId, userId])
+  @@index([organizationId, branchId])
+  @@index([organizationId, statusId])
+  @@index([organizationId, agentId, agentAssignmentCancelledAt])
+  @@index([organizationId, agentAdmissionAssigneeId, agentAssignmentCancelledAt])
+}
+
+model StudentDocument {
+  id                     String                         @id @default(cuid())
+  organizationId         String
+  studentId              String
+  docTypeId              String?
+  kind                   DocumentKind
+  version                Int
+  fileKey                String?
+  storageProvider        StudentDocumentStorageProvider @default(LOCAL)
+  cloudinaryPublicId     String?
+  cloudinaryResourceType String?
+  cloudinaryFormat       String?
+  sizeBytes              Int?
+  checksum               String?
+  fileName               String
+  mimeType               String
+  statusId               String?
+  translationStatusId    String?
+  reviewedById           String?
+  reviewedAt             DateTime?
+  remarks                String?
+  rejectReason           String?
+  uploadedById           String?
+  createdAt              DateTime                       @default(now())
+  updatedAt              DateTime                       @updatedAt
+  organization           Organization                   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student                Student                        @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  docType                LookupValue?                   @relation("StudentDocumentDocType", fields: [docTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  status                 LookupValue?                   @relation("StudentDocumentStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  translationStatus      LookupValue?                   @relation("StudentDocumentTranslationStatus", fields: [translationStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  reviewedBy             User?                          @relation("StudentDocumentReviewedBy", fields: [reviewedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  uploadedBy             User?                          @relation("StudentDocumentUploadedBy", fields: [uploadedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, studentId, docTypeId, kind, version], map: "StudentDocument_organizationId_studentId_docTypeId_kind_version")
+  @@index([organizationId, studentId, statusId])
+}
+
+model Payment {
+  id              String                @id @default(cuid())
+  organizationId  String
+  studentId       String
+  stage           PaymentStage
+  amount          Decimal               @db.Decimal(12, 2)
+  paidOn          DateTime?
+  utr             String?
+  proofFileKey    String
+  attemptNo       Int
+  status          PaymentStatus         @default(PENDING)
+  verifiedById    String?
+  verifiedAt      DateTime?
+  remarks         String?
+  amountDue       Decimal?              @db.Decimal(12, 2)
+  amountPaid      Decimal?              @db.Decimal(12, 2)
+  rejectionReason String?
+  statusLookupId  String?
+  stageLookupId   String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student         Student               @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  verifiedBy      User?                 @relation("PaymentVerifiedBy", fields: [verifiedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  statusLookup    LookupValue?          @relation("PaymentStatusLookup", fields: [statusLookupId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  stageLookup     LookupValue?          @relation("PaymentStageLookup", fields: [stageLookupId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  proofs          PaymentProof[]
+  verifications   PaymentVerification[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, studentId, stage, attemptNo])
+  @@index([organizationId, studentId, status])
+  @@index([organizationId, status])
+  @@index([organizationId, stage])
+}
+
+// Accounts payments and student updates: additive tables and relations.
+model PaymentProof {
+  id             String       @id @default(cuid())
+  organizationId String
+  paymentId      String
+  storageKey     String
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  uploadedById   String
+  uploadedAt     DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  payment        Payment      @relation(fields: [paymentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  uploadedBy     User         @relation("PaymentProofUploader", fields: [uploadedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId])
+  @@index([organizationId, paymentId])
+}
+
+model PaymentVerification {
+  id             String       @id @default(cuid())
+  organizationId String
+  paymentId      String
+  decisionId     String
+  utr            String?
+  remarks        String?
+  decidedById    String
+  decidedAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  payment        Payment      @relation(fields: [paymentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  decidedBy      User         @relation("PaymentVerificationDecider", fields: [decidedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  decision       LookupValue  @relation("PaymentVerificationDecision", fields: [decisionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId])
+  @@index([organizationId, paymentId, decidedAt])
+}
+
+model PaymentLedger {
+  id             String       @id @default(cuid())
+  organizationId String
+  studentId      String
+  stageId        String
+  totalDue       Decimal      @db.Decimal(12, 2)
+  totalPaid      Decimal      @db.Decimal(12, 2)
+  outstanding    Decimal      @db.Decimal(12, 2)
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  stage          LookupValue  @relation("PaymentLedgerStage", fields: [stageId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, studentId, stageId])
+  @@index([organizationId])
+}
+
+model StudentUpdate {
+  id               String              @id @default(cuid())
+  organizationId   String
+  studentId        String
+  applicationId    String?
+  typeId           String
+  title            String
+  message          String
+  fileRef          String?
+  visibleToStudent Boolean             @default(true)
+  createdById      String
+  createdAt        DateTime            @default(now())
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student          Student             @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  application      CollegeApplication? @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy        User                @relation("StudentUpdateCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  type             LookupValue         @relation("StudentUpdateType", fields: [typeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId])
+  @@index([organizationId, studentId, createdAt(sort: Desc)])
+}
+
+model CollegeApplication {
+  id                 String                                @id @default(cuid())
+  organizationId     String
+  studentId          String
+  collegeId          String
+  preference         Int
+  withdrawnAt        DateTime?
+  assignedToId       String?
+  statusId           String?
+  letterFileKey      String?
+  letterReceivedAt   DateTime?
+  examTypeId         String?
+  examAt             DateTime?
+  examModeId         String?
+  examStatusId       String?
+  examResult         String?
+  invitationStatusId String?
+  invitationFileKey  String?
+  visaStatusId       String?
+  visaFileKey        String?
+  remarks            String?
+  createdAt          DateTime                              @default(now())
+  updatedAt          DateTime                              @updatedAt
+  organization       Organization                          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student            Student                               @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  college            College                               @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  assignedTo         User?                                 @relation("CollegeApplicationAssignee", fields: [assignedToId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  status             LookupValue?                          @relation("CollegeApplicationStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  examType           LookupValue?                          @relation("CollegeApplicationExamType", fields: [examTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  examMode           LookupValue?                          @relation("CollegeApplicationExamMode", fields: [examModeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  examStatus         LookupValue?                          @relation("CollegeApplicationExamStatus", fields: [examStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  invitationStatus   LookupValue?                          @relation("CollegeApplicationInvitationStatus", fields: [invitationStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  visaStatus         LookupValue?                          @relation("CollegeApplicationVisaStatus", fields: [visaStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  histories          CollegeApplicationHistory[]
+  studentUpdates     StudentUpdate[]
+  assignmentHistory  CollegeApplicationAssignmentHistory[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
+  @@unique([organizationId, studentId, preference], map: "CollegeApplication_organizationId_studentId_preference_key", where: raw("\"withdrawnAt\" IS NULL"))
+  @@index([organizationId, assignedToId, statusId])
+}
+
+model CollegeApplicationHistory {
+  id              String             @id @default(cuid())
+  organizationId  String
+  applicationId   String
+  changedById     String
+  eventType       String
+  previousValue   String?
+  newValue        String?
+  studentMessage  String?
+  internalRemarks String?
+  createdAt       DateTime           @default(now())
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  application     CollegeApplication @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  changedBy       User               @relation("CollegeApplicationHistoryActor", fields: [changedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, applicationId, createdAt])
+  @@index([organizationId, eventType, createdAt])
+}
+
+model CollegeApplicationAssignmentHistory {
+  id                 String             @id @default(cuid())
+  organizationId     String
+  applicationId      String
+  previousAssigneeId String?
+  newAssigneeId      String?
+  changedById        String?
+  createdAt          DateTime           @default(now())
+  organization       Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  application        CollegeApplication @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  previousAssignee   User?              @relation("CollegeApplicationAssignmentPreviousEmployee", fields: [previousAssigneeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  newAssignee        User?              @relation("CollegeApplicationAssignmentNewEmployee", fields: [newAssigneeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  changedBy          User?              @relation("CollegeApplicationAssignmentActor", fields: [changedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, applicationId, createdAt])
+  @@index([organizationId, newAssigneeId, createdAt])
+}
+
+model DocumentMovement {
+  id             String       @id @default(cuid())
+  organizationId String
+  studentId      String
+  docTypeId      String?
+  movementType   MovementType
+  fromBranchId   String?
+  toBranchId     String?
+  courierNo      String?
+  conditionId    String?
+  handedById     String?
+  receivedById   String?
+  batchId        String?
+  remarks        String?
+  movedAt        DateTime
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  docType        LookupValue? @relation("DocumentMovementDocType", fields: [docTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  condition      LookupValue? @relation("DocumentMovementCondition", fields: [conditionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  fromBranch     Branch?      @relation("DocumentMovementFromBranch", fields: [fromBranchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  toBranch       Branch?      @relation("DocumentMovementToBranch", fields: [toBranchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  handedBy       User?        @relation("DocumentMovementHandedBy", fields: [handedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  receivedBy     User?        @relation("DocumentMovementReceivedBy", fields: [receivedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  batch          Batch?       @relation(fields: [batchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, studentId, movedAt])
+  @@index([organizationId, batchId])
+}
+
+model Batch {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String
+  destination    String
+  departureDate  DateTime
+  capacity       Int
+  statusId       String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  status         LookupValue?       @relation("BatchStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  students       BatchStudent[]
+  movements      DocumentMovement[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([organizationId, departureDate, statusId])
+}
+
+model BatchStudent {
+  id             String       @id @default(cuid())
+  organizationId String
+  batchId        String
+  studentId      String
+  statusId       String?
+  cancelReason   String?
+  cancelledAt    DateTime?
+  cancelledById  String?
+  departedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  batch          Batch        @relation(fields: [batchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  status         LookupValue? @relation("BatchStudentStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  cancelledBy    User?        @relation("BatchStudentCancelledBy", fields: [cancelledById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, batchId, studentId])
+  @@index([organizationId, studentId, statusId])
+}

@@ -1,0 +1,881 @@
+﻿import bcrypt from "bcrypt";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Role } from "../../generated/prisma/enums.js";
+import { prisma, runWithTenant, tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
+import {
+  accessToken,
+  newRefreshToken,
+  refreshExpiresAt,
+  tokenHash,
+  verifyChallenge,
+  env,
+} from "../../lib/tokens.js";
+import {
+  decryptSecret,
+  recoveryCode,
+  recoveryHash,
+  verifyTotp,
+} from "../../lib/mfa.js";
+import { writeAudit } from "../../lib/audit.js";
+import { sendAuthEmail, sendNotificationBestEffort } from "../../lib/email.js";
+const HASH_ROUNDS = 12;
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
+  "not-a-real-user-password",
+  HASH_ROUNDS,
+);
+export type RequestMeta = {
+  ipAddress?: string;
+  userAgent?: string;
+  actorUserId?: string;
+};
+const issueSession = async (
+  user: { id: string; organizationId: string; role: string },
+  meta: RequestMeta,
+  familyId = randomUUID(),
+) => {
+  const raw = newRefreshToken();
+  await prisma.refreshToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: tokenHash(raw),
+      familyId,
+      expiresAt: refreshExpiresAt(),
+      userAgent: meta.userAgent,
+      ipAddress: meta.ipAddress,
+    },
+  });
+  return {
+    accessToken: accessToken({
+      userId: user.id,
+      organizationId: user.organizationId,
+      role: user.role,
+      sessionId: familyId,
+    }),
+    refreshToken: raw,
+    expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+  };
+};
+
+const responseRole = (role: string) =>
+  role === "CRM_ORGANIZATION_ADMIN" ? "organization_admin" : role.toLowerCase();
+
+const organizationForAuth = async (
+  userId: string | null,
+  email: string | null,
+) => {
+  const rows = await prisma.$queryRaw<Array<{ organizationId: string }>>`
+    SELECT public.crm_auth_user_organization(${userId}, ${email}) AS "organizationId"
+  `;
+  return rows[0]?.organizationId;
+};
+
+const findUserByEmailForAuth = async (email: string) => {
+  const organizationId = await organizationForAuth(null, email);
+  if (!organizationId) return null;
+  return tenantTransaction(organizationId, (tx) =>
+    tx.user.findUnique({
+      where: { email },
+      include: {
+        organization: { select: { status: true, workspaceType: true } },
+        customRole: { select: { id: true, name: true, code: true, active: true } },
+        studentProfile: { select: { id: true } },
+      },
+    }),
+  );
+};
+
+const findUserByIdForAuth = async (userId: string) => {
+  const organizationId = await organizationForAuth(userId, null);
+  if (!organizationId) return null;
+  return tenantTransaction(organizationId, (tx) =>
+    tx.user.findUnique({
+      where: { id: userId },
+      include: {
+        organization: { select: { workspaceType: true } },
+        customRole: { select: { id: true, name: true, code: true, active: true } },
+      },
+    }),
+  );
+};
+
+const findUserWithOrganizationForAuth = async (userId: string) => {
+  const organizationId = await organizationForAuth(userId, null);
+  if (!organizationId) return null;
+  return tenantTransaction(organizationId, (tx) =>
+    tx.user.findUnique({
+      where: { id: userId },
+      include: {
+        organization: { select: { status: true } },
+        customRole: { select: { id: true, name: true, code: true, active: true } },
+      },
+    }),
+  );
+};
+
+export async function login(
+  email: string,
+  password: string,
+  meta: RequestMeta,
+) {
+  const user = await findUserByEmailForAuth(email);
+  const passwordOk = await bcrypt.compare(
+    password,
+    user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+  );
+  if (
+    !user ||
+    user.status !== "ACTIVE" ||
+    !user.passwordHash ||
+    user.organization.status !== "ACTIVE"
+  )
+    throw new Error("USER_NOT_FOUND");
+  if (!passwordOk) throw new Error("INVALID_PASSWORD");
+
+  // A user linked to a student profile is always a student account, never
+  // staff, even if it was created with a staff role earlier.
+  if (user.studentProfile && (user.role !== "STUDENT" || user.customRoleId)) {
+    await tenantTransaction(user.organizationId, (tx) =>
+      tx.user.update({
+        where: { id: user.id },
+        data: { role: "STUDENT", customRoleId: null },
+      }),
+    );
+    user.role = "STUDENT";
+    user.customRoleId = null;
+  }
+
+  // Check if password needs to be changed on first login (counsellor-mandated only)
+  // Staff logins are unaffected by 72h expiry
+  const internalStudent =
+    user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT";
+  const mustChange =
+    user.mustChangePassword &&
+    (internalStudent || user.organization.workspaceType !== "INTERNAL");
+  const passwordAge = mustChange && user.passwordSetAt
+    ? new Date().getTime() - user.passwordSetAt.getTime()
+    : Infinity;
+  const SEVENTY_TWO_HOURS_MS = 72 * 60 * 60 * 1000;
+
+  if (mustChange && passwordAge > SEVENTY_TWO_HOURS_MS) {
+    // Password expired (72 hours since counsellor-set temporary password); force reset
+    throw new Error("PASSWORD_EXPIRED: Temporary password has expired. Please set a new password.");
+  }
+
+  const passwordNeedsChange = mustChange || !user.passwordSetAt;
+
+  if (passwordNeedsChange) {
+    // Password change required (first login or counsellor-mandated change)
+    // Frontend should detect this and show "Change password" screen
+    // Login allowed but user must change password before accessing other features
+  }
+
+  const factor = await prisma.mfaFactor.findUnique({
+    where: { userId: user.id },
+  });
+  if (factor?.confirmedAt)
+    return { mfaRequired: true as const, userId: user.id };
+  const session = await issueSession(user, meta);
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: user.id,
+    action: "auth.login",
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
+  await sendNotificationBestEffort(
+    user.email,
+    "New Organization Login Detected",
+    `Hello ${user.name},\n\nA login to your CRM organization account was detected on ${new Date().toISOString()}.\nIP address: ${meta.ipAddress ?? "Unavailable"}\nBrowser/device: ${meta.userAgent ?? "Unavailable"}\n\nIf you did not perform this login, contact your organization administrator.`,
+  );
+  return {
+    ...session,
+    mfaRequired: false as const,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: responseRole(user.role),
+      ...(user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT"
+        ? { studentPortal: true, mustChangePassword: passwordNeedsChange }
+        : {}),
+      customRole: user.customRole?.active
+        ? { id: user.customRole.id, name: user.customRole.name, code: user.customRole.code }
+        : null,
+    },
+  };
+}
+
+export async function verifyMfa(
+  challenge: string,
+  code: string,
+  meta: RequestMeta,
+) {
+  const claims = verifyChallenge(challenge);
+  if (claims.purpose !== "mfa") throw new Error("INVALID_MFA_CHALLENGE");
+  const user = await findUserByIdForAuth(claims.userId);
+  const factor = await prisma.mfaFactor.findUnique({
+    where: { userId: claims.userId },
+  });
+  if (!user || user.status !== "ACTIVE" || !factor?.confirmedAt)
+    throw new Error("INVALID_MFA_CHALLENGE");
+  let accepted = verifyTotp(decryptSecret(factor.secretCipher), code);
+  if (!accepted) {
+    const recovery = await prisma.mfaRecoveryCode.findFirst({
+      where: { userId: user.id, usedAt: null, codeHash: recoveryHash(code) },
+    });
+    if (recovery)
+      accepted =
+        (
+          await prisma.mfaRecoveryCode.updateMany({
+            where: { id: recovery.id, usedAt: null },
+            data: { usedAt: new Date() },
+          })
+        ).count === 1;
+  }
+  if (!accepted) throw new Error("INVALID_MFA_CODE");
+  const session = await issueSession(user, meta);
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: user.id,
+    action: "auth.mfa_login",
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
+  await sendNotificationBestEffort(
+    user.email,
+    "New Organization Login Detected",
+    `Hello ${user.name},\n\nA login to your CRM organization account was detected on ${new Date().toISOString()}.\nIP address: ${meta.ipAddress ?? "Unavailable"}\nBrowser/device: ${meta.userAgent ?? "Unavailable"}\n\nIf you did not perform this login, contact your organization administrator.`,
+  );
+  return {
+    ...session,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: responseRole(user.role),
+      ...(user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT"
+        ? { studentPortal: true, mustChangePassword: user.mustChangePassword }
+        : {}),
+      customRole: user.customRole?.active
+        ? { id: user.customRole.id, name: user.customRole.name, code: user.customRole.code }
+        : null,
+    },
+  };
+}
+
+export async function changeOwnStudentPassword(
+  userId: string,
+  organizationId: string,
+  currentPassword: string,
+  newPassword: string,
+  meta: RequestMeta,
+) {
+  return runWithTenant(organizationId, async () => {
+    const user = await tenantPrisma.user.findFirst({
+      where: { id: userId, organizationId, status: "ACTIVE" },
+      select: {
+        role: true,
+        passwordHash: true,
+        mustChangePassword: true,
+        studentProfile: { select: { id: true } },
+        organization: { select: { workspaceType: true } },
+      },
+    });
+    if (!user || user.organization.workspaceType !== "INTERNAL" || user.role !== "STUDENT" || !user.studentProfile || !user.mustChangePassword)
+      throw new Error("FORBIDDEN");
+    if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash)))
+      throw new Error("INVALID_PASSWORD");
+    const passwordHash = await bcrypt.hash(newPassword, HASH_ROUNDS);
+    await tenantTransaction(organizationId, (tx) =>
+      tx.user.update({
+        where: { id: userId },
+        data: { passwordHash, passwordSetAt: new Date(), mustChangePassword: false },
+      }),
+    );
+    await writeAudit({
+      organizationId,
+      actorUserId: userId,
+      action: "auth.student_password_changed",
+      recordType: "User",
+      recordId: userId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return { success: true };
+  });
+}
+
+export async function rotate(raw: string | undefined, meta: RequestMeta) {
+  if (!raw) throw new Error("INVALID_REFRESH_TOKEN");
+  const row = await prisma.refreshToken.findUnique({
+    where: { tokenHash: tokenHash(raw) },
+  });
+  if (!row) throw new Error("INVALID_REFRESH_TOKEN");
+  const user = await findUserWithOrganizationForAuth(row.userId);
+  if (!user) throw new Error("INVALID_REFRESH_TOKEN");
+  if (row.revokedAt || row.expiresAt <= new Date()) {
+    await prisma.refreshToken.updateMany({
+      where: { familyId: row.familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    throw new Error("INVALID_REFRESH_TOKEN");
+  }
+  if (user.status !== "ACTIVE" || user.organization.status !== "ACTIVE") {
+    await prisma.refreshToken.updateMany({
+      where: { familyId: row.familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    throw new Error("INVALID_REFRESH_TOKEN");
+  }
+  const nextRaw = newRefreshToken();
+  const nextId = randomUUID();
+  const rotated = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.refreshToken.updateMany({
+      where: { id: row.id, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date(), replacedBy: nextId },
+    });
+    if (claimed.count !== 1) return false;
+    await tx.refreshToken.create({
+      data: {
+        id: nextId,
+        userId: row.userId,
+        tokenHash: tokenHash(nextRaw),
+        familyId: row.familyId,
+        expiresAt: refreshExpiresAt(),
+        userAgent: meta.userAgent,
+        ipAddress: meta.ipAddress,
+      },
+    });
+    return true;
+  });
+  if (!rotated) {
+    await prisma.refreshToken.updateMany({
+      where: { familyId: row.familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    throw new Error("INVALID_REFRESH_TOKEN");
+  }
+  return {
+    accessToken: accessToken({
+      userId: user.id,
+      organizationId: user.organizationId,
+      role: user.role,
+      sessionId: row.familyId,
+    }),
+    refreshToken: nextRaw,
+  };
+}
+
+export async function logout(raw?: string) {
+  if (!raw) return;
+  const row = await prisma.refreshToken.findUnique({
+    where: { tokenHash: tokenHash(raw) },
+  });
+  if (!row) return;
+  const user = await findUserByIdForAuth(row.userId);
+  if (!user) return;
+  await prisma.refreshToken.updateMany({
+    where: { familyId: row.familyId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: row.userId,
+    action: "auth.logout",
+    ipAddress: row.ipAddress ?? undefined,
+    userAgent: row.userAgent ?? undefined,
+  });
+}
+
+export async function revokeAllSessions(userId: string) {
+  const user = await tenantPrisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { organizationId: true },
+  });
+  await prisma.refreshToken.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: userId,
+    action: "auth.sessions_revoked",
+    recordType: "User",
+    recordId: userId,
+  });
+}
+
+export async function revokeSession(userId: string, familyId: string) {
+  const family = await prisma.refreshToken.findFirst({
+    where: { userId, familyId },
+    select: { id: true },
+  });
+  if (!family) return false;
+  await prisma.refreshToken.updateMany({
+    where: { userId, familyId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  const user = await tenantPrisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { organizationId: true },
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: userId,
+    action: "auth.session_revoked",
+    recordType: "Session",
+    recordId: familyId,
+  });
+  return true;
+}
+
+export async function invite(
+  organizationId: string,
+  email: string,
+  role: Role | undefined,
+  meta: RequestMeta,
+  customRoleId?: string,
+) {
+  const normalized = email.trim().toLowerCase();
+  let user = await tenantPrisma.user.findUnique({
+    where: { email: normalized },
+  });
+  if (user && user.organizationId !== organizationId)
+    throw new Error("EMAIL_IN_USE");
+  if (user?.status === "ACTIVE") throw new Error("USER_EXISTS");
+  if (customRoleId) {
+    const customRole = await tenantPrisma.customRole.findFirst({
+      where: { id: customRoleId, organizationId, active: true },
+    });
+    if (!customRole) throw new Error("INVALID_ROLE");
+  }
+  if (!user)
+    user = await tenantPrisma.user.create({
+      data: {
+        organizationId,
+        email: normalized,
+        name: normalized.split("@")[0]!,
+        role: role ?? "SALES_REPRESENTATIVE",
+        customRoleId,
+        status: "INVITED",
+      },
+    });
+  else
+    user = await tenantPrisma.user.update({
+      where: { id: user.id },
+      data: {
+        ...(role ? { role } : {}),
+        ...(customRoleId ? { customRoleId } : {}),
+        status: "INVITED",
+      },
+    });
+  const raw = newRefreshToken();
+  await prisma.$transaction(async (tx) => {
+    await tx.authToken.updateMany({
+      where: { userId: user.id, type: "INVITATION", usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    await tx.authToken.create({
+      data: {
+        userId: user.id,
+        type: "INVITATION",
+        tokenHash: tokenHash(raw),
+        expiresAt: new Date(Date.now() + 7 * 86400_000),
+      },
+    });
+  });
+  await writeAudit({
+    organizationId,
+    actorUserId: meta.actorUserId,
+    action: "user.invited",
+    recordType: "User",
+    recordId: user.id,
+    metadata: { role },
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
+  const url = `${env.FRONTEND_URL}/accept-invite?token=${encodeURIComponent(raw)}`;
+  await sendNotificationBestEffort(
+    user.email,
+    "Your CRM invitation",
+    `Hello ${user.name},\n\nYou are invited to join your CRM organization. Accept the invitation and create your password here:\n${url}\n\nThis invitation expires in 7 days.`,
+  );
+  return { userId: user.id };
+}
+
+export async function acceptInvite(
+  raw: string,
+  password: string,
+  meta: RequestMeta,
+) {
+  const token = await prisma.authToken.findUnique({
+    where: { tokenHash: tokenHash(raw) },
+  });
+  const user = token
+    ? await findUserWithOrganizationForAuth(token.userId)
+    : null;
+  if (
+    !token ||
+    !user ||
+    token.type !== "INVITATION" ||
+    token.usedAt ||
+    token.expiresAt <= new Date() ||
+    user.status !== "INVITED" ||
+    user.organization.status !== "ACTIVE"
+  )
+    throw new Error("INVALID_LINK");
+  const passwordHash = await bcrypt.hash(password, HASH_ROUNDS);
+  await tenantTransaction(user.organizationId, async (tx) => {
+    const used = await tx.authToken.updateMany({
+      where: { id: token.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
+    if (used.count !== 1) throw new Error("INVALID_LINK");
+    await tx.user.update({
+      where: { id: token.userId, organizationId: user.organizationId },
+      data: {
+        passwordHash,
+        status: "ACTIVE",
+        mustChangePassword: false,
+        passwordSetAt: new Date(),
+      },
+    });
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: token.userId,
+    action: "auth.invite_accepted",
+    recordType: "User",
+    recordId: token.userId,
+  });
+  const session = await issueSession(user, meta);
+  return {
+    ...session,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: responseRole(user.role),
+      customRole: user.customRole?.active
+        ? { id: user.customRole.id, name: user.customRole.name, code: user.customRole.code }
+        : null,
+    },
+  };
+}
+
+export async function requestPasswordReset(email: string) {
+  const user = await findUserByEmailForAuth(email);
+  if (!user || user.status !== "ACTIVE") return;
+  const raw = newRefreshToken();
+  await prisma.$transaction(async (tx) => {
+    await tx.authToken.updateMany({
+      where: { userId: user.id, type: "PASSWORD_RESET", usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    await tx.authToken.create({
+      data: {
+        userId: user.id,
+        type: "PASSWORD_RESET",
+        tokenHash: tokenHash(raw),
+        expiresAt: new Date(Date.now() + 30 * 60_000),
+      },
+    });
+  });
+  const url = `${env.FRONTEND_URL}/reset-password?token=${encodeURIComponent(raw)}`;
+  await sendNotificationBestEffort(
+    user.email,
+    "Reset your CRM password",
+    `Reset your password: ${url}`,
+  );
+}
+
+export async function resetPassword(raw: string, password: string) {
+  const token = await prisma.authToken.findUnique({
+    where: { tokenHash: tokenHash(raw) },
+  });
+  const user = token ? await findUserByIdForAuth(token.userId) : null;
+  if (
+    !token ||
+    !user ||
+    token.type !== "PASSWORD_RESET" ||
+    token.usedAt ||
+    token.expiresAt <= new Date() ||
+    user.status !== "ACTIVE"
+  )
+    throw new Error("INVALID_LINK");
+  const passwordHash = await bcrypt.hash(password, HASH_ROUNDS);
+  await tenantTransaction(user.organizationId, async (tx) => {
+    const used = await tx.authToken.updateMany({
+      where: { id: token.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
+    if (used.count !== 1) throw new Error("INVALID_LINK");
+    await tx.user.update({
+      where: { id: token.userId, organizationId: user.organizationId },
+      data: { passwordHash },
+    });
+    await tx.refreshToken.updateMany({
+      where: { userId: token.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await tx.authToken.updateMany({
+      where: { userId: token.userId, type: "PASSWORD_RESET", usedAt: null },
+      data: { usedAt: new Date() },
+    });
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: token.userId,
+    action: "auth.password_reset",
+    recordType: "User",
+    recordId: token.userId,
+  });
+}
+
+export async function startMfa(userId: string) {
+  const { newTotpSecret, encryptSecret, totpUri } =
+    await import("../../lib/mfa.js");
+  const user = await tenantPrisma.user.findUniqueOrThrow({
+    where: { id: userId },
+  });
+  const existing = await prisma.mfaFactor.findUnique({ where: { userId } });
+  if (existing?.confirmedAt) throw new Error("MFA_ALREADY_ENABLED");
+  const secret = newTotpSecret();
+  await prisma.mfaFactor.upsert({
+    where: { userId },
+    update: { secretCipher: encryptSecret(secret), confirmedAt: null },
+    create: { userId, secretCipher: encryptSecret(secret) },
+  });
+  return { secret, uri: totpUri(user.email, secret) };
+}
+
+export async function confirmMfa(userId: string, code: string) {
+  const factor = await prisma.mfaFactor.findUnique({ where: { userId } });
+  if (
+    !factor ||
+    factor.confirmedAt ||
+    !verifyTotp(decryptSecret(factor.secretCipher), code)
+  )
+    throw new Error("INVALID_MFA_CODE");
+  const codes = Array.from({ length: 10 }, recoveryCode);
+  await prisma.$transaction(async (tx) => {
+    const confirmed = await tx.mfaFactor.updateMany({
+      where: { userId, confirmedAt: null },
+      data: { confirmedAt: new Date() },
+    });
+    if (confirmed.count !== 1) throw new Error("MFA_ALREADY_ENABLED");
+    await tx.mfaRecoveryCode.deleteMany({ where: { userId } });
+    await tx.mfaRecoveryCode.createMany({
+      data: codes.map((code) => ({ userId, codeHash: recoveryHash(code) })),
+    });
+  });
+  const user = await tenantPrisma.user.findUniqueOrThrow({
+    where: { id: userId },
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: userId,
+    action: "auth.mfa_enabled",
+    recordType: "User",
+    recordId: userId,
+  });
+  return codes;
+}
+
+export async function mfaStatus(userId: string) {
+  const factor = await prisma.mfaFactor.findUnique({ where: { userId } });
+  return { enabled: Boolean(factor?.confirmedAt) };
+}
+
+export async function setPassword(
+  leadId: string,
+  newPassword: string,
+  meta: RequestMeta,
+  actorUserId: string,
+  actorOrganizationId: string,
+  sendByEmail = false,
+) {
+  return runWithTenant(actorOrganizationId, async () => {
+    const passwordHash = await bcrypt.hash(newPassword, HASH_ROUNDS);
+    const resolved = await tenantTransaction(actorOrganizationId, async (tx) => {
+      const lead = await tx.lead.findFirst({
+        where: { id: leadId, organizationId: actorOrganizationId, deletedAt: null },
+        select: {
+          id: true,
+          assignedToId: true,
+          email: true,
+          name: true,
+          organization: { select: { status: true, workspaceType: true } },
+        },
+      });
+      if (!lead || lead.organization.status !== "ACTIVE") throw new Error("USER_NOT_FOUND");
+
+      const actor = await tx.user.findFirst({
+        where: { id: actorUserId, organizationId: actorOrganizationId, status: "ACTIVE" },
+        select: {
+          role: true,
+          customRole: {
+            select: {
+              active: true,
+              grants: { where: { permission: "students:write" }, select: { scope: true }, take: 1 },
+            },
+          },
+        },
+      });
+      const assigned = lead.assignedToId === actorUserId;
+      if (!actor) throw new Error("FORBIDDEN: You are not assigned to this student's lead");
+
+      let studentsGrant = null as { scope: string } | null;
+      if (lead.organization.workspaceType !== "INTERNAL") {
+        studentsGrant = actor.customRole?.active
+          ? actor.customRole.grants[0] ?? null
+          : await tx.roleGrant.findUnique({
+              where: {
+                organizationId_role_permission: {
+                  organizationId: actorOrganizationId,
+                  role: actor.role,
+                  permission: "students:write",
+                },
+              },
+              select: { scope: true },
+            });
+      }
+      const canManageStudents =
+        actor.role === "CRM_ORGANIZATION_ADMIN" || Boolean(studentsGrant && studentsGrant.scope !== "NONE");
+      if (
+        lead.organization.workspaceType === "INTERNAL"
+          ? actor.role !== "COUNSELLOR" || !assigned
+          : !assigned && !canManageStudents
+      ) throw new Error("FORBIDDEN: You are not assigned to this student's lead");
+
+      const student = await tx.student.findFirst({
+        where: { leadId, organizationId: actorOrganizationId },
+        select: { id: true, userId: true, email: true, fullName: true },
+      });
+      if (!student) throw new Error("USER_NOT_FOUND");
+
+      const email = (student.email?.trim() || lead.email?.trim() || "").toLowerCase();
+      const validEmail = z.string().email().safeParse(email);
+      if (!validEmail.success) throw new Error("The student's email address is invalid.");
+
+      let studentUser = student.userId
+        ? await tx.user.findFirst({
+            where: { id: student.userId, organizationId: actorOrganizationId },
+            select: { id: true, email: true, role: true, studentProfile: { select: { id: true } } },
+          })
+        : null;
+      if (student.userId && !studentUser) throw new Error("USER_NOT_FOUND");
+      if (studentUser && (studentUser.role !== "STUDENT" || studentUser.studentProfile?.id !== student.id))
+        throw new Error("STUDENT_ACCOUNT_CONFLICT");
+
+      if (!studentUser) {
+        const existingUser = await tx.user.findFirst({
+          where: { organizationId: actorOrganizationId, email: { equals: validEmail.data, mode: "insensitive" } },
+          select: { id: true, email: true, role: true, studentProfile: { select: { id: true } } },
+        });
+        if (existingUser?.role !== undefined && (existingUser.role !== "STUDENT" || existingUser.studentProfile))
+          throw new Error("STUDENT_ACCOUNT_CONFLICT");
+        studentUser = existingUser ?? await tx.user.create({
+          data: {
+            organizationId: actorOrganizationId,
+            email: validEmail.data,
+            name: student.fullName || lead.name,
+            role: "STUDENT",
+            status: "ACTIVE",
+            passwordHash,
+            passwordSetAt: new Date(),
+            mustChangePassword: true,
+          },
+          select: { id: true, email: true, role: true, studentProfile: { select: { id: true } } },
+        });
+        await tx.student.update({
+          where: { id_organizationId: { id: student.id, organizationId: actorOrganizationId } },
+          data: { userId: studentUser.id },
+        });
+      } else {
+        await tx.user.update({
+          where: { id: studentUser.id },
+          data: { passwordHash, passwordSetAt: new Date(), mustChangePassword: true },
+        });
+      }
+
+      return { studentUserId: studentUser.id, studentEmail: studentUser.email, assigned };
+    });
+
+    await writeAudit({
+      organizationId: actorOrganizationId,
+      actorUserId,
+      action: "auth.password_set",
+      recordType: "User",
+      recordId: resolved.studentUserId,
+      metadata: { setByCounsellor: resolved.assigned },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    if (sendByEmail) {
+      const portalUrl = `${env.FRONTEND_URL}/student/portal`;
+      const delivery = await sendAuthEmail(
+        resolved.studentEmail,
+        "Student portal login details",
+        `Your student portal account is ready.\n\nPortal login link: ${portalUrl}\nLogin ID: ${resolved.studentEmail}\nTemporary password: ${newPassword}\n\nYou must set a new password after your first login.`,
+      );
+      const accepted = delivery.accepted.some((recipient) =>
+        recipient.toLowerCase() === resolved.studentEmail.toLowerCase(),
+      );
+      if (!accepted) throw new Error("SMTP did not accept the student's email address.");
+    }
+
+    return {
+      success: true,
+      message: sendByEmail ? "Login email sent successfully" : "Password set successfully",
+      loginId: resolved.studentEmail,
+    };
+  });
+}
+
+export async function disableMfa(
+  userId: string,
+  password: string,
+  code: string,
+) {
+  const user = await tenantPrisma.user.findUnique({ where: { id: userId } });
+  const factor = await prisma.mfaFactor.findUnique({ where: { userId } });
+  if (
+    !user?.passwordHash ||
+    !(await bcrypt.compare(password, user.passwordHash)) ||
+    !factor?.confirmedAt
+  )
+    throw new Error("INVALID_MFA_PROOF");
+  let accepted = verifyTotp(decryptSecret(factor.secretCipher), code);
+  if (!accepted) {
+    const recovery = await prisma.mfaRecoveryCode.findFirst({
+      where: { userId, usedAt: null, codeHash: recoveryHash(code) },
+    });
+    if (recovery)
+      accepted =
+        (
+          await prisma.mfaRecoveryCode.updateMany({
+            where: { id: recovery.id, usedAt: null },
+            data: { usedAt: new Date() },
+          })
+        ).count === 1;
+  }
+  if (!accepted) throw new Error("INVALID_MFA_PROOF");
+  await prisma.$transaction(async (tx) => {
+    await tx.mfaRecoveryCode.deleteMany({ where: { userId } });
+    await tx.mfaFactor.deleteMany({ where: { userId } });
+    await tx.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actorUserId: userId,
+    action: "auth.mfa_disabled",
+    recordType: "User",
+    recordId: userId,
+  });
+}

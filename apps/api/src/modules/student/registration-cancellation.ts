@@ -1,0 +1,158 @@
+import type { Prisma } from "../../generated/prisma/client.js";
+import { ApiError } from "../../lib/errors.js";
+
+export type StudentRegistrationActor = {
+  organizationId: string;
+  userId: string;
+  role: string;
+};
+
+const assertStaffRole = (role: string) => {
+  if (role !== "CRM_ORGANIZATION_ADMIN" && role !== "COUNSELLOR") {
+    throw new ApiError(403, "FORBIDDEN", "You cannot manage student registrations.");
+  }
+};
+
+const studentScope = (actor: StudentRegistrationActor, studentId: string) => ({
+  id: studentId,
+  organizationId: actor.organizationId,
+  ...(actor.role === "COUNSELLOR" ? { lead: { assignedToId: actor.userId } } : {}),
+});
+
+export const cancelStudentRegistrationInTransaction = async (
+  tx: Prisma.TransactionClient,
+  actor: StudentRegistrationActor,
+  studentId: string,
+  reason: string,
+) => {
+  assertStaffRole(actor.role);
+  const student = await tx.student.findFirst({
+    where: studentScope(actor, studentId),
+    select: { id: true, organizationId: true, userId: true, cancelledAt: true },
+  });
+  if (!student) throw new ApiError(404, "NOT_FOUND", "Student registration not found.");
+  if (student.cancelledAt) throw new ApiError(409, "REGISTRATION_ALREADY_CANCELLED", "This student registration is already cancelled.");
+
+  const verifiedRegistrationPayment = await tx.payment.findFirst({
+    where: {
+      organizationId: actor.organizationId,
+      studentId: student.id,
+      stage: "REGISTRATION",
+      status: "VERIFIED",
+    },
+    select: { id: true },
+  });
+  if (verifiedRegistrationPayment) {
+    throw new ApiError(409, "VERIFIED_REGISTRATION_PAYMENT", "This registration has a verified payment. Please ask Accounts to handle it before cancelling.");
+  }
+
+  const cancelledAt = new Date();
+  const updated = await tx.student.updateMany({
+    where: {
+      id: student.id,
+      organizationId: actor.organizationId,
+      cancelledAt: null,
+    },
+    data: {
+      cancelledAt,
+      cancelledById: actor.userId,
+      cancelReason: reason.trim(),
+    },
+  });
+  if (updated.count !== 1) throw new ApiError(409, "REGISTRATION_ALREADY_CANCELLED", "This student registration is already cancelled.");
+
+  let accountDisabled = false;
+  if (student.userId) {
+    const disabled = await tx.user.updateMany({
+      where: {
+        id: student.userId,
+        organizationId: actor.organizationId,
+        role: "STUDENT",
+        status: "ACTIVE",
+      },
+      data: { status: "DISABLED" },
+    });
+    accountDisabled = disabled.count === 1;
+  }
+
+  await tx.auditLog.create({
+    data: {
+      organizationId: actor.organizationId,
+      actorUserId: actor.userId,
+      action: "student.registration_cancelled",
+      recordType: "Student",
+      recordId: student.id,
+      metadata: {
+        reason: reason.trim(),
+        cancelledAt: cancelledAt.toISOString(),
+        accountDisabledByCancellation: accountDisabled,
+      },
+      createdAt: cancelledAt,
+    },
+  });
+
+  return { studentId: student.id, status: "Cancelled", cancelledAt };
+};
+
+export const restoreStudentRegistrationInTransaction = async (
+  tx: Prisma.TransactionClient,
+  actor: StudentRegistrationActor,
+  studentId: string,
+) => {
+  if (actor.role !== "CRM_ORGANIZATION_ADMIN") {
+    throw new ApiError(403, "FORBIDDEN", "Only an organization administrator can restore a student registration.");
+  }
+  const student = await tx.student.findFirst({
+    where: { id: studentId, organizationId: actor.organizationId },
+    select: { id: true, userId: true, cancelledAt: true },
+  });
+  if (!student) throw new ApiError(404, "NOT_FOUND", "Student registration not found.");
+  if (!student.cancelledAt) throw new ApiError(409, "REGISTRATION_NOT_CANCELLED", "This student registration is not cancelled.");
+
+  const cancellationAudit = await tx.auditLog.findFirst({
+    where: {
+      organizationId: actor.organizationId,
+      action: "student.registration_cancelled",
+      recordType: "Student",
+      recordId: student.id,
+      metadata: { path: ["cancelledAt"], equals: student.cancelledAt.toISOString() },
+    },
+    select: { metadata: true },
+  });
+  const auditMetadata = cancellationAudit?.metadata as { accountDisabledByCancellation?: unknown } | null;
+  let accountReenabled = false;
+  if (student.userId && auditMetadata?.accountDisabledByCancellation === true) {
+    const enabled = await tx.user.updateMany({
+      where: {
+        id: student.userId,
+        organizationId: actor.organizationId,
+        role: "STUDENT",
+        status: "DISABLED",
+      },
+      data: { status: "ACTIVE" },
+    });
+    accountReenabled = enabled.count === 1;
+  }
+
+  const restored = await tx.student.updateMany({
+    where: {
+      id: student.id,
+      organizationId: actor.organizationId,
+      cancelledAt: student.cancelledAt,
+    },
+    data: { cancelledAt: null, cancelledById: null, cancelReason: null },
+  });
+  if (restored.count !== 1) throw new ApiError(409, "REGISTRATION_STATE_CHANGED", "The student registration changed. Refresh and try again.");
+
+  await tx.auditLog.create({
+    data: {
+      organizationId: actor.organizationId,
+      actorUserId: actor.userId,
+      action: "student.registration_restored",
+      recordType: "Student",
+      recordId: student.id,
+      metadata: { accountReenabled },
+    },
+  });
+  return { studentId: student.id, status: "Active", accountReenabled };
+};

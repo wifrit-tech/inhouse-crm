@@ -1,0 +1,295 @@
+import { Router, type Request, type RequestHandler } from "express";
+import { z } from "zod";
+import type { AuthRequest } from "../../middleware/require-auth.js";
+import { withTenant } from "../../middleware/with-tenant.js";
+import { ApiError } from "../../lib/errors.js";
+import { sendResponse } from "../../lib/response.js";
+import * as service from "./service.js";
+import {
+  getParsedStudentDocument,
+  parseSingleFile,
+  parseStudentDocumentUpload,
+} from "./upload.js";
+import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
+import { tenantPrisma } from "../../lib/prisma.js";
+import { registrationLetterPdf } from "./registration-letter.js";
+
+export const studentRouter = Router();
+
+const asyncRoute =
+  (handler: RequestHandler): RequestHandler =>
+  (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+
+const actor = (req: Request) => {
+  const auth = (req as AuthRequest).auth!;
+  return { organizationId: auth.organizationId, userId: auth.userId };
+};
+const requireInternalWorkspace = (req: Request) => {
+  if ((req as AuthRequest).workspaceType === "SAAS") throw new ApiError(403, "FORBIDDEN", "Student features are only available in Internal CRM.");
+};
+
+const preferencesSchema = z.object({
+  collegeIds: z.array(z.string().trim().min(1)).min(1).max(2),
+});
+const profileSchema = z
+  .object({
+    firstName: z.string().trim().min(1).max(120),
+    middleName: z.string().trim().max(120).optional().nullable(),
+    lastName: z.string().trim().min(1).max(120),
+    gender: z.string().trim().min(1).max(40),
+    dob: z.string().date(),
+    fatherName: z.string().trim().min(1).max(160),
+    fatherMobile: z.string().trim().max(40).optional().nullable(),
+    motherName: z.string().trim().max(160).optional().nullable(),
+    motherMobile: z.string().trim().max(40).optional().nullable(),
+    address: z.string().trim().min(1).max(1000),
+    district: z.string().trim().min(1).max(120),
+    pinCode: z.string().trim().min(1).max(20),
+    stateId: z.string().trim().min(1),
+    hsPassYear: z
+      .union([
+        z.null(),
+        z
+          .string()
+          .regex(/^\d{4}$/, "Enter a four-digit year")
+          .transform(Number)
+          .refine(
+            (year) => year >= 1990 && year <= new Date().getFullYear(),
+            "Year must be from 1990 through the current year",
+          ),
+      ])
+      .optional(),
+    hsMarks: z
+      .union([
+        z.null(),
+        z
+          .string()
+          .regex(
+            /^(?:100(?:\.0{1,2})?|(?:0|[1-9]\d?)(?:\.\d{1,2})?)$/,
+            "Enter a percentage from 0 to 100 with up to 2 decimal places",
+          )
+          .transform(Number),
+      ])
+      .optional(),
+    neetScore: z
+      .union([
+        z.null(),
+        z
+          .string()
+          .regex(/^\d{1,3}$/, "Enter a whole number from 0 to 720")
+          .transform(Number)
+          .refine((score) => score <= 720, "NEET score must be from 0 to 720"),
+      ])
+      .optional(),
+    declarationAccepted: z.literal(true),
+    collegeIds: z.array(z.string().trim().min(1)).min(1).max(2),
+    countryIds: z.array(z.string().trim().min(1)).min(1).max(2),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (new Set(value.collegeIds).size !== value.collegeIds.length)
+      context.addIssue({
+        code: "custom",
+        path: ["collegeIds", 1],
+        message: "First and second college choices must differ.",
+      });
+  });
+
+studentRouter.get(
+  "/me",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const portal = await service.getStudentPortal(organizationId, userId);
+    const data =
+      (req as AuthRequest).workspaceType === "INTERNAL"
+        ? { ...portal, workspaceType: "INTERNAL" as const }
+        : portal;
+    sendResponse(
+      res,
+      200,
+      data.isStudent
+        ? "Student portal loaded successfully."
+        : "This page is for students. Sign in with a student account.",
+      data,
+    );
+  }),
+);
+
+studentRouter.get(
+  "/me/registration-letter",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const student = await tenantPrisma.student.findFirst({
+      where: { organizationId, userId },
+      select: {
+        fullName: true,
+        registrationId: true,
+        createdAt: true,
+        email: true,
+        branch: { select: { branchName: true } },
+        applications: {
+          where: { preference: 1 },
+          select: { college: { select: { name: true, country: true } } },
+        },
+        user: { select: { email: true } },
+      },
+    });
+    if (!student)
+      throw new ApiError(404, "NOT_FOUND", "Student profile was not found.");
+    const college = student.applications[0]?.college;
+    const pdf = registrationLetterPdf([
+      `Student: ${student.fullName}`,
+      `Registration ID: ${student.registrationId}`,
+      `Login email: ${student.email ?? student.user?.email ?? "—"}`,
+      `Branch: ${student.branch.branchName}`,
+      `First choice: ${college ? `${college.name}, ${college.country}` : "—"}`,
+      `Registered: ${student.createdAt.toISOString().slice(0, 10)}`,
+    ]);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="registration-${student.registrationId.replace(/[^a-zA-Z0-9-]/g, "")}.pdf"`,
+    );
+    res.send(pdf);
+  }),
+);
+
+studentRouter.put(
+  "/me/preferences",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = preferencesSchema.safeParse(req.body);
+    if (
+      parsed.success &&
+      parsed.data.collegeIds.length !== 2 &&
+      (req as AuthRequest).workspaceType !== "INTERNAL"
+    ) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Choose two different colleges for your preferences.",
+      );
+    }
+    if (!parsed.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Choose one or two different colleges for your preferences.",
+      );
+    const { organizationId, userId } = actor(req);
+    const preferences = await service.savePreferences(
+      organizationId,
+      userId,
+      parsed.data.collegeIds,
+    );
+    sendResponse(
+      res,
+      200,
+      "College preferences saved successfully.",
+      preferences,
+    );
+  }),
+);
+
+studentRouter.put(
+  "/me/profile",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = profileSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Complete the required profile fields and declaration.",
+        parsed.error.issues.map((issue) => ({
+          field: issue.path.map(String).join("."),
+          message: issue.message,
+        })),
+      );
+    const { organizationId, userId } = actor(req);
+    const data = await service.saveStudentProfile(
+      organizationId,
+      userId,
+      parsed.data,
+    );
+    sendResponse(res, 200, "Student profile saved successfully.", data);
+  }),
+);
+
+studentRouter.post(
+  "/me/documents",
+  withTenant(),
+  parseStudentDocumentUpload,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const upload = getParsedStudentDocument(req);
+    const { organizationId, userId } = actor(req);
+    const document = await service.addStudentDocument(
+      organizationId,
+      userId,
+      upload,
+    );
+    sendResponse(res, 201, "Document uploaded successfully.", document);
+  }),
+);
+
+studentRouter.post(
+  "/me/payments/proof",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const upload = await parseSingleFile(req);
+    const { organizationId, userId } = actor(req);
+    const payment = await service.addPaymentProof(
+      organizationId,
+      userId,
+      upload,
+    );
+    sendResponse(res, 201, "Payment proof uploaded successfully.", payment);
+  }),
+);
+
+studentRouter.get(
+  "/me/documents/:id/file",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const file = await service.getStudentFile(
+      organizationId,
+      userId,
+      "document",
+      String(req.params.id),
+    );
+    if (!("storageProvider" in file)) throw new ApiError(404, "NOT_FOUND", "File not found.");
+    await sendStudentDocumentPreview(res, file);
+  }),
+);
+
+studentRouter.get(
+  "/me/payments/:id/proof",
+  withTenant(),
+  asyncRoute(async (req, res, next) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const file = await service.getStudentFile(
+      organizationId,
+      userId,
+      "payment",
+      String(req.params.id),
+    );
+    if (!("path" in file) || typeof file.path !== "string") throw new ApiError(404, "NOT_FOUND", "File not found.");
+    res.type("application/octet-stream");
+    res.download(file.path, "payment-proof", (error) => {
+      if (error) next(error);
+    });
+  }),
+);

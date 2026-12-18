@@ -1,0 +1,460 @@
+import { z } from "zod";
+import { emailSchema } from "./auth";
+
+export const LEAD_STATUS_VALUES = [
+  "NEW",
+  "CONTACTED",
+  "QUALIFIED",
+  "FOLLOW_UP",
+  "INVALID",
+  "CONVERTED",
+  "LOST",
+] as const;
+
+export const LEAD_SOURCE_VALUES = [
+  "MANUAL",
+  "WEBSITE",
+  "ADS",
+  "WHATSAPP",
+  "META_ADS",
+  "REFERRAL",
+  "OTHER",
+] as const;
+export const LEAD_PURPOSE_VALUES = ["COURSE_ENQUIRY", "ADMISSION", "FEES_PRICING", "DEMO_REQUEST", "CALLBACK_REQUEST", "OTHER"] as const;
+export const FOLLOW_UP_TYPE_VALUES = ["CALL", "EMAIL", "WHATSAPP", "MEETING", "SECOND_CALL"] as const;
+export const CALL_OUTCOME_VALUES = ["CALL_PICKUP", "SWITCH_OFF", "NOT_REACHABLE", "NOT_ANSWERING", "NUMBER_DOES_NOT_EXIST", "INCOMING_NOT_AVAILABLE", "LEAD_DECLINE", "OTHER"] as const;
+export const FOLLOW_UP_STATUS_VALUES = ["PENDING", "COMPLETED", "CANCELLED", "MISSED"] as const;
+
+export const LEAD_ACTIVITY_VALUES = [
+  "CREATED",
+  "UPDATED",
+  "STATUS_CHANGED",
+  "ASSIGNED",
+  "REASSIGNED",
+  "NOTE_ADDED",
+  "FOLLOW_UP_SET",
+  "MARKED_LOST",
+] as const;
+
+const phoneSchema = z
+  .string()
+  .min(10)
+  .max(24)
+  .regex(/^\+?[()\-\s0-9]+$/)
+  .refine((value) => {
+    const digits = value.replace(/\D/g, "");
+    return digits.length === 10 || (digits.length === 11 && digits.startsWith("0")) || (digits.length === 12 && digits.startsWith("91"));
+  }, "Phone must be a 10-digit Indian number, optionally prefixed by 0 or +91");
+
+const optionalText = (max: number) => z.string().trim().max(max).nullish();
+const optionalId = z.string().trim().min(1).max(128).optional();
+const isCalendarDate = (value: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
+const isIsoDateTime = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+  isCalendarDate(value.slice(0, 10)) &&
+  Number.isFinite(Date.parse(value));
+const dateInput = (dateOnly: boolean) => z.union([
+  z.date(),
+  z.string()
+    .refine((value) => isCalendarDate(value) || (!dateOnly && isIsoDateTime(value)), "Date must be a valid calendar date or ISO date-time")
+    .transform((value) => new Date(value)),
+]);
+const genderInput = z.preprocess(
+  (value) => typeof value === "string" ? value.trim().toUpperCase() : value,
+  z.enum(["MALE", "FEMALE", "OTHER"]),
+);
+const hsScoreSchema = z.number().min(0).max(100).refine(
+  (value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8,
+  "H.S. Score may have at most two decimal places",
+);
+const passYearSchema = z.number().int().min(1900).max(new Date().getUTCFullYear());
+
+export const createCrmLeadSchema = z
+  .object({
+    name: z.string().trim().max(160).default(""),
+    phone: phoneSchema.nullish(),
+    email: emailSchema.nullish(),
+    course: optionalText(160),
+    source: z.enum(LEAD_SOURCE_VALUES),
+    purpose: z.enum(LEAD_PURPOSE_VALUES),
+    purposeNote: optionalText(500),
+    campaign: optionalText(160),
+    parentName: optionalText(160),
+    dateOfBirth: dateInput(true).nullable().optional(),
+    gender: genderInput.nullable().optional(),
+    neetScore: z.number().int().min(0).max(720).nullable().optional(),
+    hsScore: hsScoreSchema.nullable().optional(),
+    hsPassYear: passYearSchema.nullable().optional(),
+    address: optionalText(500),
+    alternatePhone: phoneSchema.nullish(),
+    enquiryDate: dateInput(false).nullable().optional(),
+    stateId: optionalId,
+    sourceId: optionalId,
+    branchId: optionalId,
+    ownerId: optionalId,
+    assignedToId: optionalId,
+    status: z.enum(LEAD_STATUS_VALUES).default("NEW"),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (!input.phone && !input.email)
+      ctx.addIssue({ code: "custom", path: ["phone"], message: "Provide a phone number or email" });
+    if (input.purpose === "OTHER" && !input.purposeNote?.trim()) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is required when purpose is OTHER" });
+    if (input.purpose !== "OTHER" && input.purposeNote) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is only allowed when purpose is OTHER" });
+  });
+
+export const leadImportOptionsSchema = z
+  .object({
+    duplicateMode: z.enum(["SKIP", "UPDATE"]).default("SKIP"),
+    defaultAssignedToId: optionalId,
+    dryRun: z.boolean().default(false),
+  })
+  .strict();
+
+// Dynamic CSV import targets are organization row IDs, never Lead enums.
+// purpose, priority, lifecycleStatus and enum source are intentionally absent.
+export const LEAD_IMPORT_TARGET_FIELDS = [
+  "phone", "name", "email", "course", "campaign", "parentName", "dateOfBirth",
+  "gender", "neetScore", "hsScore", "hsPassYear", "address", "alternatePhone",
+  "enquiryDate", "state", "source", "branch", "status", "youTuber", "owner",
+  "assignedTo", "nextFollowUpAt",
+] as const;
+export type LeadImportTargetField = (typeof LEAD_IMPORT_TARGET_FIELDS)[number];
+
+export const leadImportTargetFieldSchema = z.enum(LEAD_IMPORT_TARGET_FIELDS);
+export const leadImportRequiredFieldsSchema = z
+  .array(leadImportTargetFieldSchema)
+  .max(LEAD_IMPORT_TARGET_FIELDS.length)
+  .refine((fields) => new Set(fields).size === fields.length, "Required fields must be unique")
+  .default(["phone", "source", "branch"]);
+
+export const leadImportPhoneValidationSchema = z.enum([
+  "INDIAN_STANDARD",
+  "INDIAN_STRICT",
+]);
+export type LeadImportPhoneValidation = z.infer<typeof leadImportPhoneValidationSchema>;
+
+export const leadImportReferenceMatchSchema = z.enum(["id", "name"]);
+export const leadImportMappingEntrySchema = z.object({
+  column: z.number().int().min(0),
+  match: leadImportReferenceMatchSchema.default("name"),
+});
+const leadImportMappingShape = Object.fromEntries(
+  LEAD_IMPORT_TARGET_FIELDS.map((field) => [field, leadImportMappingEntrySchema.optional()]),
+) as Record<LeadImportTargetField, z.ZodOptional<typeof leadImportMappingEntrySchema>>;
+export const leadImportMappingSchema = z
+  .object(leadImportMappingShape)
+  .strict()
+  .refine((mapping) => {
+    const columns = Object.values(mapping)
+      .filter((entry): entry is z.infer<typeof leadImportMappingEntrySchema> => !!entry)
+      .map((entry) => entry.column);
+    return new Set(columns).size === columns.length;
+  }, "Each CSV column can be mapped only once");
+
+export const leadImportDynamicConfigSchema = z
+  .object({
+    mapping: leadImportMappingSchema,
+    requiredFields: leadImportRequiredFieldsSchema,
+    phoneValidation: leadImportPhoneValidationSchema.default("INDIAN_STANDARD"),
+    duplicateMode: z.enum(["SKIP", "UPDATE"]).default("SKIP"),
+    defaultAssignedToId: optionalId,
+    dryRun: z.boolean().default(false),
+  })
+  .strict();
+export type LeadImportDynamicConfig = z.infer<typeof leadImportDynamicConfigSchema>;
+
+export const LEAD_IMPORT_MAX_ROWS = 5000;
+export const LEAD_IMPORT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+export const leadImportDraftOptionsSchema = z.object({
+  schemaVersion: z.literal(2),
+  mode: z.literal("dynamic"),
+  stage: z.enum(["draft", "ready", "queued"]),
+  headers: z.array(z.object({
+    index: z.number().int().min(0),
+    label: z.string().max(255),
+  })).max(500),
+  rows: z.array(z.object({
+    rowNumber: z.number().int().min(1),
+    values: z.record(z.string(), z.string()),
+  })).max(LEAD_IMPORT_MAX_ROWS),
+  mapping: leadImportMappingSchema.nullable(),
+  requiredFields: leadImportRequiredFieldsSchema,
+  phoneValidation: leadImportPhoneValidationSchema,
+  duplicateMode: z.enum(["SKIP", "UPDATE"]),
+  defaultAssignedToId: optionalId,
+  dryRun: z.boolean(),
+  warnings: z.array(z.string()),
+});
+export type LeadImportDraftOptions = z.infer<typeof leadImportDraftOptionsSchema>;
+
+export const createInternalImportLeadSchema = z
+  .object({
+    name: z.string().trim().max(160).default(""),
+    phone: phoneSchema.nullish(),
+    email: emailSchema.nullish(),
+    course: optionalText(160),
+    campaign: optionalText(160),
+    parentName: optionalText(160),
+    dateOfBirth: dateInput(true).nullable().optional(),
+    gender: genderInput.nullable().optional(),
+    neetScore: z.number().int().min(0).max(720).nullable().optional(),
+    hsScore: hsScoreSchema.nullable().optional(),
+    hsPassYear: passYearSchema.nullable().optional(),
+    address: optionalText(500),
+    alternatePhone: phoneSchema.nullish(),
+    enquiryDate: dateInput(false).nullable().optional(),
+    stateId: optionalId,
+    sourceId: optionalId,
+    branchId: optionalId,
+    ownerId: optionalId,
+    assignedToId: optionalId,
+    statusId: optionalId,
+    youTuberId: optionalId,
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (!input.phone && !input.email)
+      ctx.addIssue({ code: "custom", path: ["phone"], message: "Provide a phone number or email" });
+  });
+
+const patchStatusValues = LEAD_STATUS_VALUES.filter((status) => status !== "INVALID") as Exclude<(typeof LEAD_STATUS_VALUES)[number], "INVALID">[];
+
+export const updateLeadSchema = z
+  .object({
+    name: z.string().trim().max(160).optional(),
+    phone: phoneSchema.nullish(),
+    email: emailSchema.nullish(),
+    course: optionalText(160),
+    source: z.enum(LEAD_SOURCE_VALUES).optional(),
+    campaign: optionalText(160),
+    parentName: optionalText(160),
+    dateOfBirth: dateInput(true).nullable().optional(),
+    gender: genderInput.nullable().optional(),
+    neetScore: z.number().int().min(0).max(720).nullable().optional(),
+    hsScore: hsScoreSchema.nullable().optional(),
+    hsPassYear: passYearSchema.nullable().optional(),
+    address: optionalText(500),
+    alternatePhone: phoneSchema.nullish(),
+    enquiryDate: dateInput(false).nullable().optional(),
+    stateId: optionalId,
+    sourceId: optionalId,
+    purpose: z.enum(LEAD_PURPOSE_VALUES).optional(),
+    purposeNote: optionalText(500),
+    lostReason: z.string().trim().min(1).max(500).optional(),
+    status: z
+      .enum(patchStatusValues, {
+        error: "Invalid lead status",
+      })
+      .optional(),
+    nextFollowUpAt: z.coerce.date().nullable().optional(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.purpose === "OTHER" && !input.purposeNote?.trim()) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is required when purpose is OTHER" });
+    if (input.purpose && input.purpose !== "OTHER" && input.purposeNote) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is only allowed when purpose is OTHER" });
+    if (input.status === "LOST" && !input.lostReason?.trim()) ctx.addIssue({ code: "custom", path: ["lostReason"], message: "Lost reason is required" });
+    if (input.status !== "LOST" && input.lostReason !== undefined) ctx.addIssue({ code: "custom", path: ["lostReason"], message: "Lost reason is only allowed when setting status to LOST" });
+  })
+  .refine(
+    (input) => Object.values(input).some((value) => value !== undefined),
+    {
+      message: "At least one lead field must be provided",
+    },
+  );
+
+export const assignLeadSchema = z
+  .object({
+    assignedToId: z.string().trim().min(1).max(128),
+    reason: optionalText(500),
+  })
+  .strict();
+
+const bulkLeadIds = z
+  .array(z.string().trim().min(1).max(128))
+  .min(1)
+  .max(100)
+  .refine((ids) => new Set(ids).size === ids.length, "Lead IDs must be unique");
+
+export const bulkAssignLeadsSchema = z
+  .object({
+    leadIds: bulkLeadIds,
+    assignedToId: z.string().trim().min(1).max(128),
+    reason: optionalText(500),
+  })
+  .strict();
+
+export const bulkUpdateLeadStatusSchema = z
+  .object({
+    leadIds: bulkLeadIds,
+    status: z.enum(LEAD_STATUS_VALUES.filter((status) => status !== "LOST" && status !== "INVALID") as Exclude<(typeof LEAD_STATUS_VALUES)[number], "LOST" | "INVALID">[], {
+      error: "LOST status cannot be set in a bulk update",
+    }),
+  })
+  .strict();
+
+export const markLeadLostSchema = z
+  .object({
+    lostReason: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+export const listLeadsQuerySchema = z
+  .object({
+    id: optionalId,
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    search: z.string().trim().max(200).optional(),
+    status: z.enum(LEAD_STATUS_VALUES).optional(),
+    purpose: z.enum(LEAD_PURPOSE_VALUES).optional(),
+    source: z.enum(LEAD_SOURCE_VALUES).optional(),
+    campaign: z.string().trim().max(160).optional(),
+    branchId: optionalId,
+    assignedToId: optionalId,
+    sortBy: z.enum(["createdAt", "nextFollowUpAt"]).default("createdAt"),
+    sortOrder: z.enum(["asc", "desc"]).default("desc"),
+  })
+  .strict();
+
+export const leadStatsQuerySchema = z
+  .object({
+    dateFrom: z.coerce.date().optional(),
+    dateTo: z.coerce.date().optional(),
+    branchId: optionalId,
+    source: z.enum(LEAD_SOURCE_VALUES).optional(),
+    campaign: z.string().trim().max(160).optional(),
+  })
+  .strict()
+  .refine(
+    ({ dateFrom, dateTo }) =>
+      !dateFrom || !dateTo || dateFrom.getTime() <= dateTo.getTime(),
+    { path: ["dateTo"], message: "End date must be on or after start date" },
+  )
+  .refine(
+    ({ dateFrom, dateTo }) =>
+      !dateFrom ||
+      !dateTo ||
+      dateTo.getTime() - dateFrom.getTime() <= 366 * 24 * 60 * 60 * 1000,
+    { path: ["dateTo"], message: "Date range cannot exceed 366 days" },
+  );
+
+export const leadIdParamSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+});
+
+const paginationQuery = {
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+};
+
+export const createLeadNoteSchema = z
+  .object({
+    content: z.string().trim().min(1, "Note content is required").max(2000),
+  })
+  .strict();
+
+export const listLeadNotesQuerySchema = z.object(paginationQuery).strict();
+
+export const listLeadActivitiesQuerySchema = z
+  .object({
+    ...paginationQuery,
+    type: z.enum(LEAD_ACTIVITY_VALUES).optional(),
+  })
+  .strict();
+
+export const createLeadFollowUpSchema = z
+  .object({
+    type: z.enum(FOLLOW_UP_TYPE_VALUES),
+    callOutcome: z.enum(CALL_OUTCOME_VALUES).optional(),
+    outcomeReason: optionalText(500),
+    notes: optionalText(2000),
+    scheduledAt: z.coerce.date(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.callOutcome && input.type !== "CALL")
+      ctx.addIssue({ code: "custom", path: ["callOutcome"], message: "Call result is only allowed for CALL follow-ups" });
+    if (input.callOutcome === "OTHER" && !input.outcomeReason?.trim())
+      ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is required for OTHER" });
+    if (input.callOutcome !== "OTHER" && input.outcomeReason)
+      ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is only allowed for OTHER" });
+    if (input.callOutcome && input.callOutcome !== "CALL_PICKUP" && input.notes)
+      ctx.addIssue({ code: "custom", path: ["notes"], message: "Notes are only allowed for Call Pickup" });
+  });
+
+export const completeLeadFollowUpSchema = z
+  .object({
+    callOutcome: z.enum(CALL_OUTCOME_VALUES),
+    outcomeReason: optionalText(500),
+    notes: optionalText(2000),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.callOutcome === "OTHER" && !input.outcomeReason?.trim()) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is required for OTHER" });
+    if (input.callOutcome !== "OTHER" && input.outcomeReason) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is only allowed for OTHER" });
+  });
+
+export const cancelLeadFollowUpSchema = z
+  .object({ notes: optionalText(2000) })
+  .strict();
+
+export const rescheduleLeadFollowUpSchema = z
+  .object({ scheduledAt: z.coerce.date() })
+  .strict();
+
+const completeFollowUpActionSchema = z
+  .object({
+    action: z.literal("COMPLETE"),
+    callOutcome: z.enum(CALL_OUTCOME_VALUES),
+    outcomeReason: optionalText(500),
+    notes: optionalText(2000),
+    nextScheduledAt: z.coerce.date().optional(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.callOutcome === "OTHER" && !input.outcomeReason?.trim()) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is required for OTHER" });
+    if (input.callOutcome !== "OTHER" && input.outcomeReason) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is only allowed for OTHER" });
+    if ((input.callOutcome === "NUMBER_DOES_NOT_EXIST" || input.callOutcome === "LEAD_DECLINE") && input.nextScheduledAt)
+      ctx.addIssue({ code: "custom", path: ["nextScheduledAt"], message: "A next follow-up is not allowed for this outcome" });
+  });
+
+export const leadFollowUpActionSchema = z.discriminatedUnion("action", [
+  completeFollowUpActionSchema,
+  z.object({ action: z.literal("RESCHEDULE"), scheduledAt: z.coerce.date(), notes: optionalText(2000) }).strict(),
+  z.object({ action: z.literal("CANCEL"), notes: optionalText(2000) }).strict(),
+]);
+
+export const listLeadFollowUpsQuerySchema = z
+  .object({
+    ...paginationQuery,
+    bucket: z.enum(["today", "overdue", "upcoming"]).optional(),
+    employeeId: optionalId,
+    leadId: optionalId,
+    status: z.enum(FOLLOW_UP_STATUS_VALUES).optional(),
+    type: z.enum(FOLLOW_UP_TYPE_VALUES).optional(),
+    callOutcome: z.enum(CALL_OUTCOME_VALUES).optional(),
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+  })
+  .strict()
+  .refine(({ from, to }) => !from || !to || from.getTime() <= to.getTime(), {
+    path: ["to"],
+    message: "The end date must be on or after the start date",
+  });
+
+export const normalizeLeadPhone = (phone?: string | null) => {
+  if (!phone) return null;
+  let digits = phone.replace(/\D/g, "").replace(/^0+/, "");
+  if (digits.length === 10) digits = `91${digits}`;
+  const normalized = digits;
+  return normalized || null;
+};
+
+export const normalizeLeadEmail = (email?: string | null) =>
+  email?.trim().toLowerCase() || null;
