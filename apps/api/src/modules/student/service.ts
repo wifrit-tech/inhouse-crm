@@ -22,6 +22,9 @@ const studentForUser = async (tx: Tx, organizationId: string, userId: string) =>
     select: { id: true, organizationId: true, userId: true },
   });
 
+export const studentAdmissionFileWhere = (organizationId: string, studentId: string, applicationId: string) => ({ id: applicationId, organizationId, studentId, withdrawnAt: null });
+export const studentFlightFileWhere = (organizationId: string, userId: string) => ({ organizationId, userId });
+
 const requireStudent = async (
   tx: Tx,
   organizationId: string,
@@ -79,6 +82,8 @@ const preferencesForStudent = (
       examResult: true,
       letterFileKey: true,
       letterReceivedAt: true,
+      invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
+      visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
     },
   });
 
@@ -233,6 +238,8 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         dob: true,
         registrationNo: true,
         registrationId: true,
+        airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true,
+        ticketStatus: { select: { code: true, label: true } }, ticketFileKey: true,
         createdAt: true,
         branch: { select: { branchName: true } },
         state: { select: { name: true } },
@@ -275,15 +282,19 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       status: profile.status?.label ?? null,
     };
     const studentPreferences = preferences.map(
-      ({ letterFileKey, ...preference }) => ({
+      ({ letterFileKey, invitationFileKey, visaFileKey, ...preference }) => ({
         ...preference,
         hasLetter: Boolean(letterFileKey),
+        invitationFileUrl: invitationFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/invitation/file` : null,
+        visaFileUrl: visaFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/visa/file` : null,
+        hasInvitationFile: Boolean(invitationFileKey), hasVisaFile: Boolean(visaFileKey),
       }),
     );
     return {
       isStudent: true as const,
       profile: {
         ...basicProfile,
+        flightTicket: { airline: profile.airline, flightNumber: profile.flightNumber, fromAirport: profile.fromAirport, toAirport: profile.toAirport, departureAt: profile.departureAt, reference: profile.ticketRef, status: profile.ticketStatus, fileUrl: profile.ticketFileKey ? "/api/student/me/flight-ticket/file" : null },
         ...(internal
           ? {
               firstName: profile.firstName,
@@ -324,6 +335,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
           })),
       documents: documents.map((document) => mapDocument(document, internal)),
       payments: payments.map(mapPayment),
+      registrationConfirmed: payments.some((payment) => payment.stage === "REGISTRATION" && payment.status === "VERIFIED"),
       updates: internal ? updates : [],
     };
   });

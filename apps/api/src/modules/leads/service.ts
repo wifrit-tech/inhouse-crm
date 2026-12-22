@@ -29,6 +29,7 @@ import {
 import { tenantTransaction } from "../../lib/prisma.js";
 import { LeadApiError } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 export type RequestActor = {
   organizationId: string;
@@ -163,36 +164,12 @@ export const permissionScope = async (
 ) => {
   if (!isPermissionEnabledForWorkspace(actor.workspaceType, permission))
     return "NONE" as const;
-  const user = await tx.user.findFirst({
-    where: { id: actor.userId, organizationId: actor.organizationId },
-    select: {
-      role: true,
-      customRole: {
-        select: {
-          active: true,
-          grants: {
-            where: { permission },
-            select: { scope: true },
-            take: 1,
-          },
-        },
-      },
-    },
-  });
-  if (!user) return "NONE" as const;
-  if (user.customRole?.active)
-    return user.customRole.grants[0]?.scope ?? "NONE";
-  const grant = await tx.roleGrant.findUnique({
-    where: {
-      organizationId_role_permission: {
-        organizationId: actor.organizationId,
-        role: user.role,
-        permission,
-      },
-    },
-    select: { scope: true },
-  });
-  return grant?.scope ?? "NONE";
+  return getUserEffectivePermissionScope(
+    tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+    actor.organizationId,
+    actor.userId,
+    permission,
+  );
 };
 
 const readableLeadScopeWhere = async (
@@ -686,38 +663,17 @@ export const selectRoundRobinAssignee = async (
       role: workspaceType === "INTERNAL" ? "COUNSELLOR" : { not: "STUDENT" },
       studentProfile: { is: null },
     },
-    select: {
-      id: true,
-      role: true,
-      customRole: {
-        select: {
-          active: true,
-          grants: {
-            where: { permission: "leads:read" },
-            select: { scope: true },
-            take: 1,
-          },
-        },
-      },
-    },
+    select: { id: true, role: true },
     orderBy: { id: "asc" },
   });
   const eligible = [] as typeof employees;
   for (const employee of employees) {
-    const scope = employee.customRole?.active
-      ? employee.customRole.grants[0]?.scope
-      : (
-          await tx.roleGrant.findUnique({
-            where: {
-              organizationId_role_permission: {
-                organizationId,
-                role: employee.role,
-                permission: "leads:read",
-              },
-            },
-            select: { scope: true },
-          })
-        )?.scope;
+    const scope = await getUserEffectivePermissionScope(
+      tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      organizationId,
+      employee.id,
+      "leads:read",
+    );
     if (scope && scope !== "NONE") eligible.push(employee);
   }
   if (!eligible.length) return null;

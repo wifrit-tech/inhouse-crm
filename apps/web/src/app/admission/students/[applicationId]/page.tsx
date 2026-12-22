@@ -11,12 +11,25 @@ type Detail = {
   preference: number;
   status: { code: string; label: string } | null;
   letterUrl: string | null;
+  invitationStatus: { code: string; label: string } | null;
+  invitationFileUrl: string | null;
+  visaStatus: { code: string; label: string } | null;
+  visaFileUrl: string | null;
+  examUpdatedBy: { id: string; name: string } | null;
   student: {
     id: string;
     fullName: string;
     registrationId: string;
     email: string | null;
     phone: string;
+    airline: string | null;
+    flightNumber: string | null;
+    fromAirport: string | null;
+    toAirport: string | null;
+    departureAt: string | null;
+    ticketRef: string | null;
+    ticketStatus: { code: string; label: string } | null;
+    flightTicketUrl: string | null;
     address: string | null;
     gender: string | null;
     dob: string | null;
@@ -393,11 +406,15 @@ export default function AdmissionApplicationDetailPage() {
             examResult={detail.examResult ?? ""}
             examTypes={detail.examTypes ?? []}
             examModes={detail.examModes ?? []}
+            updatedBy={detail.examUpdatedBy?.name ?? null}
             onSaved={async () => {
               await load();
               setNotice("Exam details updated.");
             }}
           />
+          <TravelDocumentEditor applicationId={detail.id} kind="invitation" status={detail.invitationStatus?.code ?? "PENDING"} fileUrl={detail.invitationFileUrl} onSaved={load} />
+          <TravelDocumentEditor applicationId={detail.id} kind="visa" status={detail.visaStatus?.code ?? "PENDING"} fileUrl={detail.visaFileUrl} onSaved={load} />
+          <FlightTicketEditor student={detail.student} onSaved={load} />
         </section>
       </div>
     </div>
@@ -413,6 +430,7 @@ function ExamEditor({
   examResult,
   examTypes,
   examModes,
+  updatedBy,
   onSaved,
 }: {
   applicationId: string;
@@ -423,6 +441,7 @@ function ExamEditor({
   examResult: string;
   examTypes: Array<{ id: string; label: string }>;
   examModes: Array<{ id: string; label: string }>;
+  updatedBy: string | null;
   onSaved: () => Promise<void>;
 }) {
   const [values, setValues] = useState({
@@ -464,6 +483,7 @@ function ExamEditor({
       className="rounded-2xl border bg-white p-5"
     >
       <h2 className="font-semibold">Exam / interview</h2>
+      <p className="mt-1 text-xs text-slate-500">Last updated by: {updatedBy ?? "Not recorded"}</p>
       {error && (
         <p role="alert" className="mt-3 text-sm text-rose-700">
           {error}
@@ -564,4 +584,20 @@ function ExamEditor({
       </button>
     </form>
   );
+}
+
+function TravelDocumentEditor({ applicationId, kind, status, fileUrl, onSaved }: { applicationId: string; kind: "invitation" | "visa"; status: string; fileUrl: string | null; onSaved: () => Promise<void> }) {
+  const [value, setValue] = useState(status);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const statuses = ["PENDING", "APPLIED", "UNDER_PROCESSING", "RECEIVED", "REJECTED", "ON_HOLD"];
+  return <section className="rounded-2xl border bg-white p-5"><h2 className="font-semibold">{kind === "visa" ? "Visa" : "Invitation"}</h2><label className="mt-3 block text-sm">Status<select className="mt-1 min-h-11 w-full rounded-lg border px-3" value={value} onChange={(e) => setValue(e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></label>{error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}<button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await workspaceApi.updateAdmissionTravelStatus(applicationId, kind, value); await onSaved(); } catch (e) { setError(e instanceof Error ? e.message : "Could not save status."); } finally { setBusy(false); } }} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Save status</button>{fileUrl && <button onClick={() => window.open(`${api}${fileUrl}`, "_blank", "noopener,noreferrer")} className="ml-2 rounded-lg border px-3 py-2 text-sm font-semibold">View file</button>}<label className="ml-2 inline-flex cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold">Upload / replace file<input className="sr-only" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; setBusy(true); setError(""); try { await workspaceApi.uploadAdmissionTravelFile(applicationId, kind, file); await onSaved(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not upload file."); } finally { setBusy(false); } }} /></label></section>;
+}
+
+function FlightTicketEditor({ student, onSaved }: { student: Detail["student"]; onSaved: () => Promise<void> }) {
+  const [status, setStatus] = useState(student.ticketStatus?.code ?? "PENDING");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [fields, setFields] = useState({ airline: student.airline ?? "", flightNumber: student.flightNumber ?? "", fromAirport: student.fromAirport ?? "", toAirport: student.toAirport ?? "", departureAt: student.departureAt?.slice(0, 16) ?? "", ticketRef: student.ticketRef ?? "" });
+  return <section className="rounded-2xl border bg-white p-5"><h2 className="font-semibold">Student flight ticket</h2><div className="mt-3 grid gap-3 sm:grid-cols-2">{(["airline", "flightNumber", "fromAirport", "toAirport", "ticketRef"] as const).map((key) => <label key={key} className="text-sm">{key}<input className="mt-1 min-h-10 w-full rounded-lg border px-3" value={fields[key]} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} /></label>)}<label className="text-sm">Departure<input type="datetime-local" className="mt-1 min-h-10 w-full rounded-lg border px-3" value={fields.departureAt} onChange={(e) => setFields({ ...fields, departureAt: e.target.value })} /></label><label className="text-sm">Status<select className="mt-1 min-h-10 w-full rounded-lg border px-3" value={status} onChange={(e) => setStatus(e.target.value)}>{["PENDING", "BOOKING_IN_PROGRESS", "BOOKED", "CANCELLED", "RESCHEDULED"].map((value) => <option key={value}>{value}</option>)}</select></label></div>{error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}<button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await workspaceApi.updateStudentFlightTicket(student.id, { ...fields, departureAt: new Date(fields.departureAt).toISOString(), status }); await onSaved(); } catch (e) { setError(e instanceof Error ? e.message : "Could not save ticket."); } finally { setBusy(false); } }} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Save ticket</button>{student.flightTicketUrl && <button onClick={() => window.open(`${api}${student.flightTicketUrl}`, "_blank", "noopener,noreferrer")} className="ml-2 rounded-lg border px-3 py-2 text-sm font-semibold">View file</button>}<label className="ml-2 inline-flex cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold">Upload ticket<input className="sr-only" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={async (e) => { const file=e.target.files?.[0]; if(!file)return; setBusy(true); setError(""); try { await workspaceApi.uploadStudentFlightTicket(student.id,file); await onSaved(); } catch(reason) { setError(reason instanceof Error?reason.message:"Could not upload ticket."); } finally { setBusy(false); } }} /></label></section>;
 }

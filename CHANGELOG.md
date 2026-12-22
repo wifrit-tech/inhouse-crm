@@ -1,5 +1,11 @@
 # Changelog
 
+- Completed Admission invitation, visa, and student-linked flight-ticket status/file workflows with private student portal access, lookup provisioning, assignment checks, audit events, and notifications.
+
+## 2026-12-22
+- Expanded employee permission overrides to ALLOW and DENY differences from role defaults. Role-matching permissions retain their existing SELF/TEAM/ALL scope without an override row; reset removes overrides. Response shapes match GET, employee-specific ALLOW uses organization-scoped ALL, and roles:manage remains admin-only.
+- Added per-employee permission removal overrides, audit logging, and reset-to-role behavior. Added a transactional additive migration with effective-permission preservation checks. Verified seeded migration preservation and rollback on `crm_permissions_test`; main database migration remains unapplied.
+
 ## 2026-12-18
 - Added a pure effective-permission resolver foundation for department defaults, custom-role baselines, Mode B, grants, and explicit denies. Tenant and lead permission middleware now use the shared scope resolver without changing database storage or enabling employee overrides. Added resolver precedence tests and a route-registry assertion for shared-resolver middleware metadata.
 
@@ -116,4 +122,9 @@
 - Added lead notes, activity timeline filters, and follow-up scheduling, completion, and scoped listing endpoints.
 # 2026-12-02
 - Added tenant-scoped asynchronous CSV lead imports with validation, duplicate handling, dry-run mode, job status, and row error downloads.
+
+## 2026-12-21
+- Added Organization Admin unassignment for admission applications, with an audit event and assignment history; the Assignments screen now saves the Unassigned option.
+- Fixed shared package root exports for NodeNext module resolution and Next.js source bundling so shared TypeScript exports work in API and web builds.
+- Changed API tests to run compiled output with Node's native test runner, avoiding the Node 26 Windows `tsx` startup failure.
 

@@ -68,6 +68,11 @@ const requireCollegeAccess = async (
   if (!access) throw new ApiError(403, "FORBIDDEN", "You do not have access to this college application.");
 };
 
+export const assertAssignedApplicationAccess = async (tx: Tx, organizationId: string, userId: string, application: { assignedToId: string | null; collegeId: string }) => {
+  if (application.assignedToId !== userId) throw new ApiError(403, "FORBIDDEN", "You do not have access to this application.");
+  await requireCollegeAccess(tx, organizationId, userId, application.collegeId);
+};
+
 export const getAdmissionApplication = async (input: {
   organizationId: string;
   userId: string;
@@ -82,11 +87,15 @@ export const getAdmissionApplication = async (input: {
     examType: { select: { id: true, code: true, label: true } },
     examMode: { select: { id: true, code: true, label: true } },
     examStatus: { select: { id: true, code: true, label: true } },
+    invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
+    visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
     college: { select: { id: true, name: true, city: true, country: true } },
     assignedTo: { select: { id: true, name: true, email: true } },
     student: {
       select: {
         id: true, fullName: true, firstName: true, middleName: true, lastName: true,
+        airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true, ticketFileKey: true,
+        ticketStatus: { select: { code: true, label: true } },
         email: true, phone: true, address: true, gender: true, dob: true,
         registrationId: true, fatherName: true, fatherMobile: true, motherName: true,
         motherMobile: true, district: true, pinCode: true, hsPassYear: true,
@@ -104,7 +113,7 @@ export const getAdmissionApplication = async (input: {
     },
     histories: {
       orderBy: { createdAt: "desc" },
-      select: { id: true, eventType: true, previousValue: true, newValue: true, internalRemarks: true, studentMessage: true, createdAt: true },
+      select: { id: true, eventType: true, previousValue: true, newValue: true, internalRemarks: true, studentMessage: true, createdAt: true, changedBy: { select: { id: true, name: true } } },
     },
     assignmentHistory: {
       orderBy: { createdAt: "desc" },
@@ -282,8 +291,42 @@ export const updateApplicationExam = async (input: {
   const recipients = await tx.collegeApplication.findFirst({ where: { id: application.id, organizationId: input.organizationId }, select: { student: { select: { userId: true, lead: { select: { assignedToId: true } } } } } });
   const payload = { applicationId: application.id, collegeName: application.college.name, message: `Exam or interview details for ${application.college.name} were updated.` };
   await notifyPeople(tx, input.organizationId, [recipients?.student.userId, recipients?.student.lead?.assignedToId], "admission.exam_updated", payload);
-  return { id: application.id, examStatus: { code: status.code, label: status.label } };
+  return { id: application.id, examStatus: { code: status.code, label: status.label }, updatedBy: { id: input.userId } };
 });
+
+export const applicationTravelStatusData = (kind: "invitation" | "visa", statusId: string) => kind === "invitation" ? { invitationStatusId: statusId } : { visaStatusId: statusId };
+
+export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string }) =>
+  tenantTransaction(input.organizationId, async (tx) => {
+    const application = await tx.collegeApplication.findFirst({ where: { id: input.applicationId, organizationId: input.organizationId, withdrawnAt: null, student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE } }, select: { id: true, collegeId: true, assignedToId: true, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatus: { select: { code: true } }, visaStatus: { select: { code: true } } } });
+    if (!application) throw new ApiError(404, "NOT_FOUND", "Application not found.");
+    if (!input.isAdmin) {
+      await assertAssignedApplicationAccess(tx, input.organizationId, input.userId, application);
+    }
+    const category = `college_application.${input.kind}_status`;
+    const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category, code: input.statusCode, isActive: true }, select: { id: true, code: true, label: true } });
+    if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
+    await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: applicationTravelStatusData(input.kind, status.id) });
+    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code } } });
+    const message = `${input.kind === "visa" ? "Visa" : "Invitation"} status for ${application.college.name} was updated.`;
+    await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: `${input.kind.toUpperCase()}_UPDATED`, newValue: status.code, studentMessage: message } });
+    const recipients = [application.student.userId, application.student.lead?.assignedToId].filter((id): id is string => Boolean(id));
+    if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: `admission.${input.kind}_updated`, payload: { applicationId: application.id, collegeName: application.college.name, message } })) });
+    return { id: application.id, status };
+  });
+
+export const updateStudentTicket = (input: { organizationId: string; userId: string; studentId: string; isManager: boolean; data: { airline: string; flightNumber: string; fromAirport: string; toAirport: string; departureAt: Date; ticketRef: string; statusCode: string } }) =>
+  tenantTransaction(input.organizationId, async (tx) => {
+    const student = await tx.student.findFirst({ where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null, ...REGISTRATION_ELIGIBLE, ...(input.isManager ? {} : { applications: { some: { organizationId: input.organizationId, withdrawnAt: null, assignedToId: input.userId, college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } } } }) }, select: { id: true, userId: true, lead: { select: { assignedToId: true } } } });
+    if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
+    const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "TICKET_STATUS", code: input.data.statusCode, isActive: true }, select: { id: true, code: true } });
+    if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid flight status.");
+    await tx.student.update({ where: { id: student.id, organizationId: input.organizationId }, data: { airline: input.data.airline, flightNumber: input.data.flightNumber, fromAirport: input.data.fromAirport, toAirport: input.data.toAirport, departureAt: input.data.departureAt, ticketRef: input.data.ticketRef, ticketStatusId: status.id } });
+    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.flight_ticket_updated", recordType: "Student", recordId: student.id, metadata: { status: status.code } } });
+    const recipients = [student.userId, student.lead?.assignedToId].filter((id): id is string => Boolean(id));
+    if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: "admission.flight_ticket_updated", payload: { studentId: student.id, message: "Your flight ticket details were updated." } })) });
+    return { id: student.id, status: status.code };
+  });
 
 export const assignApplicationInTransaction = async (tx: Tx, input: {
   organizationId: string; actorUserId: string; applicationId: string; assigneeId: string;
@@ -304,6 +347,30 @@ export const assignApplicationInTransaction = async (tx: Tx, input: {
 export const assignApplication = (input: {
   organizationId: string; actorUserId: string; applicationId: string; assigneeId: string;
 }) => tenantTransaction(input.organizationId, (tx) => assignApplicationInTransaction(tx, input));
+
+export const unassignApplicationInTransaction = async (tx: Tx, input: {
+  organizationId: string; actorUserId: string; applicationId: string;
+}) => {
+  const application = await tx.collegeApplication.findFirst({
+    where: { id: input.applicationId, organizationId: input.organizationId, withdrawnAt: null, student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE } },
+    select: { id: true, assignedToId: true },
+  });
+  if (!application) throw new ApiError(404, "NOT_FOUND", "Eligible application not found.");
+  if (!application.assignedToId) return application;
+  const previousAssigneeId = application.assignedToId;
+  await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: { assignedToId: null } });
+  await tx.collegeApplicationAssignmentHistory.create({
+    data: { organizationId: input.organizationId, applicationId: application.id, previousAssigneeId, newAssigneeId: null, changedById: input.actorUserId },
+  });
+  await tx.auditLog.create({
+    data: { organizationId: input.organizationId, actorUserId: input.actorUserId, action: "admission.application_unassigned", recordType: "CollegeApplication", recordId: application.id, metadata: { from: previousAssigneeId, to: null } },
+  });
+  return { id: application.id, assignedToId: null };
+};
+
+export const unassignApplication = (input: {
+  organizationId: string; actorUserId: string; applicationId: string;
+}) => tenantTransaction(input.organizationId, (tx) => unassignApplicationInTransaction(tx, input));
 
 export const withdrawAndReplaceApplication = async (input: {
   organizationId: string; actorUserId: string; applicationId: string; newCollegeId: string;

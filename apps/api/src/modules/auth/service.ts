@@ -18,6 +18,7 @@ import {
   verifyTotp,
 } from "../../lib/mfa.js";
 import { writeAudit } from "../../lib/audit.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { sendAuthEmail, sendNotificationBestEffort } from "../../lib/email.js";
 const HASH_ROUNDS = 12;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
@@ -135,12 +136,13 @@ export async function login(
   // A user linked to a student profile is always a student account, never
   // staff, even if it was created with a staff role earlier.
   if (user.studentProfile && (user.role !== "STUDENT" || user.customRoleId)) {
-    await tenantTransaction(user.organizationId, (tx) =>
-      tx.user.update({
-        where: { id: user.id },
-        data: { role: "STUDENT", customRoleId: null },
-      }),
-    );
+    await tenantTransaction(user.organizationId, async (tx) => {
+      const previous = await tx.user.findFirst({ where: { id: user.id, organizationId: user.organizationId }, select: { role: true, customRoleId: true, permissionMode: true, customPermissions: { select: { permissionId: true } } } });
+      if (!previous) return;
+      await tx.userPermission.deleteMany({ where: { organizationId: user.organizationId, userId: user.id } });
+      await tx.user.update({ where: { id: user.id }, data: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT" } });
+      await tx.auditLog.create({ data: { organizationId: user.organizationId, actorUserId: user.id, action: "USER_DEPARTMENT_CHANGED", recordType: "User", recordId: user.id, metadata: { oldValue: { role: previous.role, customRoleId: previous.customRoleId, permissionMode: previous.permissionMode, permissions: previous.customPermissions.map(({ permissionId }) => permissionId) }, newValue: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT", permissions: [] }, reason: "student_profile_normalization" } } });
+    });
     user.role = "STUDENT";
     user.customRoleId = null;
   }
@@ -713,36 +715,21 @@ export async function setPassword(
 
       const actor = await tx.user.findFirst({
         where: { id: actorUserId, organizationId: actorOrganizationId, status: "ACTIVE" },
-        select: {
-          role: true,
-          customRole: {
-            select: {
-              active: true,
-              grants: { where: { permission: "students:write" }, select: { scope: true }, take: 1 },
-            },
-          },
-        },
+        select: { role: true },
       });
       const assigned = lead.assignedToId === actorUserId;
       if (!actor) throw new Error("FORBIDDEN: You are not assigned to this student's lead");
 
-      let studentsGrant = null as { scope: string } | null;
-      if (lead.organization.workspaceType !== "INTERNAL") {
-        studentsGrant = actor.customRole?.active
-          ? actor.customRole.grants[0] ?? null
-          : await tx.roleGrant.findUnique({
-              where: {
-                organizationId_role_permission: {
-                  organizationId: actorOrganizationId,
-                  role: actor.role,
-                  permission: "students:write",
-                },
-              },
-              select: { scope: true },
-            });
-      }
+      const studentsScope = lead.organization.workspaceType !== "INTERNAL"
+        ? await getUserEffectivePermissionScope(
+            tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+            actorOrganizationId,
+            actorUserId,
+            "students:write",
+          )
+        : "NONE";
       const canManageStudents =
-        actor.role === "CRM_ORGANIZATION_ADMIN" || Boolean(studentsGrant && studentsGrant.scope !== "NONE");
+        studentsScope !== "NONE";
       if (
         lead.organization.workspaceType === "INTERNAL"
           ? actor.role !== "COUNSELLOR" || !assigned

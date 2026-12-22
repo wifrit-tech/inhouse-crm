@@ -29,6 +29,7 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 | GET | `/api/organization/admissions/applications/:applicationId/letter/file` | Admission / Org Admin | No | Authorized private letter preview |
 | GET | `/api/organization/admissions/applications/:applicationId/documents/:documentId/file` | Admission / Org Admin | No | Authorized private student-document preview |
 | POST | `/api/organization/admissions/applications/:applicationId/assignment` | Org Admin | Yes | Assign/reassign an eligible application to an employee with college access |
+| DELETE | `/api/organization/admissions/applications/:applicationId/assignment` | Org Admin | Yes | Remove the current application assignee and record history |
 | POST | `/api/organization/admissions/applications/:applicationId/withdraw-and-replace` | Org Admin | Yes | Withdraw the old record and create a replacement, preserving history |
 | GET | `/api/organization/admissions/applications/:applicationId/assignment-history` | Org Admin | No | Application assignment history |
 | GET | `/api/organization/admissions/colleges/:collegeId/access-history` | Org Admin | No | College access history |
@@ -47,10 +48,13 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - Employee list queries filter to assigned applications in accessible colleges. Direct requests for an inaccessible college or application are denied with HTTP 403; an empty normal list remains HTTP 200.
 - `WITHDRAWN` is available only to Organization Admin in the status control and routes to the existing withdraw-and-replace flow; it is never sent to the ordinary status endpoint. The old application and history are preserved.
 - An Admission employee must both own the application assignment and have current college access. Reassignment removes the previous employee's visibility.
+- Organization Admin can unassign an application; the action clears only its current assignee and records assignment history and an audit event.
 - College applications remain independent. Reordering an untouched preference updates the existing application row; an untouched, unassigned application removed from preferences may be deleted. Records with assignment, status, letter, exam, or history are protected from student preference edits. Organization Admin withdraws the old row and creates a replacement, retaining the prior record.
 - `ADMISSION_LETTER_RECEIVED` cannot be set until a private PDF letter is attached. Upload, application status, history and notifications are saved in a tenant transaction.
 - `WITHDRAWN` remains an Org Admin-only withdraw-and-replace operation. The old application is retained and the replacement college is explicit; employee status changes never cascade to another application.
 - Exam and status changes create history with separate student-facing messages and internal remarks. Students only see non-null student-facing messages.
+- Invitation and visa status and private file are stored independently per CollegeApplication. Flight details and ticket file belong to Student; Admission managers can access organization-wide, while employees need a current application assignment and college access.
+- Exam, invitation, visa, and flight lookup values are inserted with skip-duplicate behavior for new organizations. Existing local organizations use `npm run seed:admission-lookups:test --workspace=apps/api`, which reads only `apps/api/.env.test` `LOCAL_DATABASE_URL` and requires loopback host plus database `crm_dev`.
 - Each status transition writes an `AuditLog` entry; letter receipt and withdraw-and-replace also audit their status changes.
 - Registration payment verification triggers an in-app eligibility notification to active Admission employees. Letter receipt and exam updates notify the student and counsellor.
 
@@ -85,4 +89,5 @@ History foreign keys use `ON DELETE RESTRICT`, so deleting an application/employ
 ## 11. Change history
 - 2026-12-17: Added the Admission portal, assignment and access history, payment-gated eligibility, safe student updates, private letter workflow, approved role grants, and regression tests.
 - 2026-12-18: Routed Admission employee logins to the portal, grouped assigned applications per student, added per-application status actions, and covered login, grouping, assignment isolation, payment eligibility, and status auditing.
+- 2026-12-22: Added invitation, visa, and student flight-ticket workflows, tenant-scoped portal file access, idempotent lookup provisioning, and status/file notifications.
 

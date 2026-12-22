@@ -4,6 +4,7 @@ import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma } from "../../lib/prisma.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { sendResponse } from "../../lib/response.js";
 import {
   agentStudentCreateSchema,
@@ -60,15 +61,15 @@ const access = async (req: Request) => {
     throw new ApiError(403, "FORBIDDEN", "Agent Student access is only available in Internal CRM.");
   const user = await tenantPrisma.user.findFirst({
     where: { id: a.userId, organizationId: a.organizationId, status: "ACTIVE" },
-    select: { role: true, customRole: { select: { active: true, grants: { where: { permission: "agents:manage" }, select: { scope: true } } } } },
+    select: { role: true },
   });
   if (!user) throw new ApiError(401, "UNAUTHORIZED", "Your session is no longer active.");
-  const permissionScope = user.customRole?.active
-    ? user.customRole.grants[0]?.scope
-    : (await tenantPrisma.roleGrant.findUnique({
-      where: { organizationId_role_permission: { organizationId: a.organizationId, role: user.role, permission: "agents:manage" } },
-      select: { scope: true },
-    }))?.scope;
+  const permissionScope = await getUserEffectivePermissionScope(
+    tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+    a.organizationId,
+    a.userId,
+    "agents:manage",
+  );
   return { ...a, role: user.role, permissionScope };
 };
 export const resolveAgentStudentAccess = access;

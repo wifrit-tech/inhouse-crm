@@ -275,8 +275,9 @@ export default function InternalStudentPortal({
         <section className={`${card} mx-auto max-w-3xl`}>
           <h2 className="font-semibold">Admission updates</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Recent application, exam, interview, and letter changes.
+            Recent application, exam, invitation, visa, and letter changes.
           </p>
+          <div className="mt-4 space-y-2">{data.preferences?.map((preference) => <div key={preference.id} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">{preference.college?.name ?? "College application"}</p><p>Invitation: {preference.invitationStatus?.label ?? "Pending"} · Visa: {preference.visaStatus?.label ?? "Pending"}</p><div className="mt-1 flex gap-3">{preference.invitationFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.invitationFileUrl}`}>Invitation file</a>}{preference.visaFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.visaFileUrl}`}>Visa file</a>}</div></div>)}{data.profile?.flightTicket?.status && <div className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Flight ticket · {data.profile.flightTicket.status.label}</p><p>{data.profile.flightTicket.airline} {data.profile.flightTicket.flightNumber} · {data.profile.flightTicket.fromAirport} → {data.profile.flightTicket.toAirport}</p>{data.profile.flightTicket.fileUrl && <a className="mt-1 inline-block font-semibold text-teal-800" href={`${api}${data.profile.flightTicket.fileUrl}`}>View flight ticket</a>}</div>}</div>
           {(data.updates ?? []).length === 0 ? (
             <p className="mt-5 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
               No admission updates yet.

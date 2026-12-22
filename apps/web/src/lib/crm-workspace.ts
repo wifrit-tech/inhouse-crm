@@ -48,6 +48,12 @@ export type Employee = {
   status: string;
   assignedCollegeCount?: number;
 };
+export type EmployeePermissions = {
+  employee: { id: string; name: string; email: string; role: string; status: string };
+  permissions: Array<{ permission: string; scope: string; effective: boolean; effect: "ALLOW" | "DENY" | null }>;
+  removed: string[];
+  allowed: string[];
+};
 export type ManagedCollege = {
   id: string;
   name: string;
@@ -335,8 +341,10 @@ export type StudentPaymentItem = {
   hasProof: boolean;
   proofUrl: string | null;
 };
+export type AccountPayment = { id: string; studentId: string; stage: string; amount: number; utr: string | null; proofFileKey: string; attemptNo: number; status: string; remarks: string | null; rejectionReason: string | null; student: { fullName: string; registrationId: string; phone: string } };
 
 export type StudentPortalData = {
+  registrationConfirmed?: boolean;
   isStudent: boolean;
   workspaceType?: "INTERNAL" | "SAAS";
   message?: string;
@@ -358,13 +366,14 @@ export type StudentPortalData = {
     branch?: { branchName: string } | null;
     state?: { name: string } | null;
     status: string | null;
+    flightTicket?: { airline: string | null; flightNumber: string | null; fromAirport: string | null; toAirport: string | null; departureAt: string | null; reference: string | null; status: { code: string; label: string } | null; fileUrl: string | null };
   };
   colleges: StudentCollegeOption[];
   countries?: Array<{ id: string; name: string; isoCode: string }>;
   states?: Array<{ id: string; name: string; countryId: string }>;
   documentTypes?: Array<{ id: string; code: string; label: string; isRequired: boolean }>;
   counsellor?: { id: string; name: string; email: string; phone: string | null } | null;
-  preferences?: StudentPreference[];
+  preferences?: Array<StudentPreference & { invitationStatus?: { code: string; label: string } | null; visaStatus?: { code: string; label: string } | null; invitationFileUrl?: string | null; visaFileUrl?: string | null }>;
   documents?: StudentDocumentItem[];
   payments?: StudentPaymentItem[];
   updates?: StudentAdmissionUpdate[];
@@ -429,6 +438,10 @@ async function uploadRequest<T>(path: string, body: FormData): Promise<ApiEnvelo
 }
 
 export const workspaceApi = {
+  accountPayments: (status?: string) => request<AccountPayment[]>(`/api/organization/payments${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  accountPaymentCounts: () => request<Record<string, number>>("/api/organization/payments/counts"),
+  accountPaymentProof: (id: string) => `/api/organization/payments/${encodeURIComponent(id)}/proof`,
+  reviewAccountPayment: (id: string, body: { decision: "VERIFIED" | "REJECTED"; utr?: string; reason?: string }) => request(`/api/organization/payments/${encodeURIComponent(id)}/verify`, "PATCH", body),
   currentUser: getCurrentUser,
   admissionOverview: () => request<Record<string, unknown>>("/api/organization/admissions/overview"),
   admissionColleges: () => request<Array<{id:string;name:string;city:string;country:string}>>("/api/organization/admissions/colleges"),
@@ -440,8 +453,13 @@ export const workspaceApi = {
   admissionApplication: (id:string) => request<Record<string, unknown>>(`/api/organization/admissions/applications/${encodeURIComponent(id)}`),
   updateAdmissionStatus: (id:string, body:unknown) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/status`,"PATCH",body),
   updateAdmissionExam: (id:string, body:unknown) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/exam`,"PATCH",body),
+  updateAdmissionTravelStatus: (id:string, kind:"invitation"|"visa", status:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/${kind}`,"PATCH",{status}),
+  uploadAdmissionTravelFile: async (id:string, kind:"invitation"|"visa", file:File) => { const form=new FormData(); form.set("file",file); return uploadRequest(`/api/organization/admissions/applications/${encodeURIComponent(id)}/${kind}/file`,form); },
+  updateStudentFlightTicket: (id:string, body:unknown) => request(`/api/organization/admissions/students/${encodeURIComponent(id)}/flight-ticket`,"PATCH",body),
+  uploadStudentFlightTicket: async (id:string,file:File) => { const form=new FormData(); form.set("file",file); return uploadRequest(`/api/organization/admissions/students/${encodeURIComponent(id)}/flight-ticket/file`,form); },
   uploadAdmissionApplicationLetter: async (id:string, file:File) => { const form = new FormData(); form.set("file",file); return uploadRequest(`/api/organization/admissions/applications/${encodeURIComponent(id)}/letter`,form); },
   assignAdmissionApplication: (id:string, assigneeId:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/assignment`,"POST",{assigneeId}),
+  unassignAdmissionApplication: (id:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/assignment`,"DELETE"),
   admissionAssignmentHistory: (id:string) => request<Array<Record<string,unknown>>>(`/api/organization/admissions/applications/${encodeURIComponent(id)}/assignment-history`),
   admissionCollegeAccessHistory: (id:string) => request<Array<Record<string,unknown>>>(`/api/organization/admissions/colleges/${encodeURIComponent(id)}/access-history`),
   withdrawAndReplaceAdmissionApplication: (id:string, collegeId:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/withdraw-and-replace`,"POST",{collegeId}),
@@ -640,6 +658,8 @@ export const workspaceApi = {
     ),
   admissionEmployees: () => request<Employee[]>("/api/organization/employees/admission-assignees"),
   employees: () => request<Employee[]>("/api/organization/employees?page=1&limit=100"),
+  employeePermissions: (id: string) => request<EmployeePermissions>(`/api/organization/employees/${encodeURIComponent(id)}/permissions`),
+  saveEmployeePermissions: (id: string, enabled: string[], reset = false) => request<EmployeePermissions>(`/api/organization/employees/${encodeURIComponent(id)}/permissions`, "PUT", { enabled, reset }),
   inviteEmployee: (body: unknown) => request("/api/auth/invite", "POST", body),
   roles: () => request<RoleData>("/api/roles"),
   createRole: (body: unknown) => request("/api/roles", "POST", body),

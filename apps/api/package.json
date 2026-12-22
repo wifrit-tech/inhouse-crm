@@ -7,8 +7,9 @@
         "build": "tsc -p tsconfig.json",
         "start": "node dist/index.js",
         "lint": "tsc --noEmit",
-        "test": "tsx --env-file=../../.env.test --test \"src/**/*.test.ts\"",
-        "test:tenant-db": "node --env-file=../../.env --test src/lib/tenant-relationships.integration.test.mjs"
+        "test": "npm run build && node --env-file=../../.env.test --test --test-reporter=dot \"dist/**/*.test.js\"",
+        "test:tenant-db": "node --env-file=../../.env --test src/lib/tenant-relationships.integration.test.mjs",
+        "seed:admission-lookups:test": "node --env-file=.env.test dist/modules/admissions/seed-existing-lookups.js"
     },
     "dependencies": {
         "@crm/shared": "*",

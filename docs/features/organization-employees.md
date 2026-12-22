@@ -1,8 +1,9 @@
 # Organization Employee Directory
-**Status:** In progress | **Last updated:** 2026-12-01 | **Owner area:** employees
+**Status:** Completed | **Last updated:** 2026-12-22 | **Owner area:** employees
 
 ## 1. What it does
 Returns a paginated, searchable list of users in the authenticated user's organization.
+Organization Admins can add or remove permissions for one employee, reset that employee to role defaults, and inspect the employee's effective grants.
 
 ## 2. Who can use it
 Only `CRM_ORGANIZATION_ADMIN` and `SALES_MANAGER`. Both roles see all users in their organization, including themselves. Other roles receive `403`.
@@ -11,6 +12,8 @@ Only `CRM_ORGANIZATION_ADMIN` and `SALES_MANAGER`. Both roles see all users in t
 | Method | Path | Auth | CSRF | Purpose |
 |---|---|---|---|---|
 | GET | `/api/organization/employees` | CRM session cookie | No | List organization employees |
+| GET | `/api/organization/employees/:employeeId/permissions` | CRM session cookie | No | Read target employee grants and overrides |
+| PUT | `/api/organization/employees/:employeeId/permissions` | CRM session cookie | Yes | Save `{ enabled: string[], reset?: boolean }`; reset true removes all overrides |
 
 ## 4. Request / Response examples
 Example: `GET /api/organization/employees?page=1&limit=20&search=alex&role=SALES_REPRESENTATIVE&status=ACTIVE`
@@ -23,6 +26,9 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - Search matches name or email without case sensitivity.
 - An empty result returns `200` with an empty `data` list.
 - `organizationId` and other unknown query parameters are rejected.
+- Permission edits are Organization Admin only, cannot target the acting admin, and never target another organization. Platform and `roles:manage` permissions cannot be overridden.
+- UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
+- Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
 
 ## 6. Error cases
 | Code | Message | What to do |
@@ -36,20 +42,26 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 ## 7. Files involved
 - `apps/api/src/modules/employees/routes.ts`
 - `apps/api/src/modules/employees/service.ts`
+- `apps/api/src/lib/access/effective-permissions.ts`
+- `apps/web/src/app/dashboard/[module]/page.tsx`
+- `prisma/migrations/20261223120000_employee_permission_overrides/migration.sql`
 - `apps/api/src/index.ts`
 - `apps/api/src/config/swagger.ts`
 
 ## 8. Data / DB tables
-Reads `User`; tenant isolation uses `User.organizationId` and the existing PostgreSQL row-level security context.
+Reads `User`, `RoleGrant`, `CustomRoleGrant`, and `UserPermission`; tenant isolation uses the authenticated organization and PostgreSQL row-level security.
 
 ## 9. Security notes
 - The organization identifier is never accepted from request input.
 - The caller's current role is read from the database before authorizing the list.
 - Response selection excludes password hashes, authentication tokens, MFA data, and other private columns.
 - Search, role, and status filters are applied together with the authenticated organization filter.
+- Employee permission changes write an audit entry with actor, target, and old/new override lists.
 
 ## 10. How to test
 Use the API test cases in `apps/api/src/modules/employees/directory.test.ts`; verify the endpoint with authenticated admin, sales manager, and non-privileged employee sessions.
+Permission override migration and behavior are covered in `apps/api/src/modules/employees/permissions.integration.test.ts`.
 
 ## 11. Change history
 - 2026-12-01: Added the organization employee listing endpoint.
+- 2026-12-22: Added employee-level ALLOW/DENY overrides and reset; role-matching permissions retain their original role scope and create no override row.

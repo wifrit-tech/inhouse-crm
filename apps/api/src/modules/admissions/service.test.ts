@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assignApplicationInTransaction,
+  applicationTravelStatusData,
+  assertAssignedApplicationAccess,
   buildAdmissionCollegeWhere,
   buildAdmissionApplicationWhere,
+  unassignApplicationInTransaction,
   studentSafeUpdate,
   updateApplicationStatusInTransaction,
 } from "./service.js";
@@ -182,6 +185,24 @@ test("reassignment removes the previous employee's application visibility", asyn
   assert.equal(newEmployeeScope.assignedToId === application.assignedToId, true);
 });
 
+test("unassigning an application clears its assignee and records audit history", async () => {
+  const application = { id: "app-a", assignedToId: "employee-a" };
+  let history: unknown;
+  let audit: unknown;
+  const tx = {
+    collegeApplication: {
+      findFirst: async () => application,
+      update: async ({ data }: { data: { assignedToId: null } }) => Object.assign(application, data),
+    },
+    collegeApplicationAssignmentHistory: { create: async ({ data }: { data: unknown }) => { history = data; } },
+    auditLog: { create: async ({ data }: { data: unknown }) => { audit = data; } },
+  } as never;
+  const result = await unassignApplicationInTransaction(tx, { organizationId: "org-a", actorUserId: "admin", applicationId: "app-a" });
+  assert.deepEqual(result, { id: "app-a", assignedToId: null });
+  assert.deepEqual(history, { organizationId: "org-a", applicationId: "app-a", previousAssigneeId: "employee-a", newAssigneeId: null, changedById: "admin" });
+  assert.equal((audit as { action: string }).action, "admission.application_unassigned");
+});
+
 test("Admission Letter Received is rejected until a letter is attached", async () => {
   const tx = {
     user: { findFirst: async () => ({ id: "admin", role: "CRM_ORGANIZATION_ADMIN" }) },
@@ -205,4 +226,23 @@ test("student update serialization never includes internal remarks", () => {
   assert.deepEqual(Object.keys(update).sort(), ["collegeName", "createdAt", "event", "id", "message"].sort());
   assert.equal("internalRemarks" in update, false);
   assert.equal(update.message, "Your interview was updated.");
+});
+
+test("student admission file scopes include tenant, own student, and requested application", async () => {
+  const { studentAdmissionFileWhere, studentFlightFileWhere } = await import("../student/service.js");
+  assert.deepEqual(studentAdmissionFileWhere("org-a", "student-a", "app-a"), { id: "app-a", organizationId: "org-a", studentId: "student-a", withdrawnAt: null });
+  assert.deepEqual(studentFlightFileWhere("org-a", "user-a"), { organizationId: "org-a", userId: "user-a" });
+  assert.notDeepEqual(studentAdmissionFileWhere("org-a", "student-a", "app-a"), studentAdmissionFileWhere("org-a", "student-b", "app-a"));
+});
+
+test("invitation and visa status updates target separate application fields", () => {
+  assert.deepEqual(applicationTravelStatusData("invitation", "inv-a"), { invitationStatusId: "inv-a" });
+  assert.deepEqual(applicationTravelStatusData("visa", "visa-a"), { visaStatusId: "visa-a" });
+});
+
+test("invitation and visa employee actions require the assigned employee and active college access", async () => {
+  const tx = { employeeCollegeAccess: { findUnique: async ({ where }: { where: { organizationId_employeeId_collegeId: { organizationId: string; employeeId: string; collegeId: string } } }) => where.organizationId_employeeId_collegeId.employeeId === "employee-a" ? { collegeId: "college-a" } : null } } as never;
+  await assertAssignedApplicationAccess(tx, "org-a", "employee-a", { assignedToId: "employee-a", collegeId: "college-a" });
+  await assert.rejects(assertAssignedApplicationAccess(tx, "org-a", "employee-a", { assignedToId: "employee-b", collegeId: "college-a" }), /access to this application/);
+  await assert.rejects(assertAssignedApplicationAccess(tx, "org-a", "employee-b", { assignedToId: "employee-b", collegeId: "college-a" }), /access to this college/);
 });

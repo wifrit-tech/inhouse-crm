@@ -11,6 +11,7 @@ import {
   parseStudentDocumentUpload,
 } from "./upload.js";
 import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
+import { sendStudentPreview } from "./upload.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { registrationLetterPdf } from "./registration-letter.js";
 
@@ -159,6 +160,26 @@ studentRouter.get(
     res.send(pdf);
   }),
 );
+
+studentRouter.get("/me/admissions/:applicationId/:kind/file", withTenant(), asyncRoute(async (req, res) => {
+  requireInternalWorkspace(req);
+  const { organizationId, userId } = actor(req);
+  const kind = String(req.params.kind);
+  if (kind !== "invitation" && kind !== "visa") throw new ApiError(404, "NOT_FOUND", "File not found.");
+  const student = await tenantPrisma.student.findFirst({ where: service.studentFlightFileWhere(organizationId, userId), select: { id: true } });
+  const app = student && await tenantPrisma.collegeApplication.findFirst({ where: service.studentAdmissionFileWhere(organizationId, student.id, String(req.params.applicationId)), select: { invitationFileKey: true, visaFileKey: true } });
+  const key = kind === "invitation" ? app?.invitationFileKey : app?.visaFileKey;
+  if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
+  await sendStudentPreview(res, key);
+}));
+
+studentRouter.get("/me/flight-ticket/file", withTenant(), asyncRoute(async (req, res) => {
+  requireInternalWorkspace(req);
+  const { organizationId, userId } = actor(req);
+  const student = await tenantPrisma.student.findFirst({ where: service.studentFlightFileWhere(organizationId, userId), select: { ticketFileKey: true } });
+  if (!student?.ticketFileKey) throw new ApiError(404, "NOT_FOUND", "File not found.");
+  await sendStudentPreview(res, student.ticketFileKey);
+}));
 
 studentRouter.put(
   "/me/preferences",

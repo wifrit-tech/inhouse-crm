@@ -1577,6 +1577,9 @@ export const registerStudent = async (
         id: true,
         email: true,
         role: true,
+        customRoleId: true,
+        permissionMode: true,
+        customPermissions: { select: { permissionId: true } },
         studentProfile: { select: { id: true } },
       },
     });
@@ -1589,11 +1592,14 @@ export const registerStudent = async (
           "EMAIL_IS_STAFF",
           "This email belongs to a staff account. Use a different email for the student.",
         );
-      if (existingUser.role !== "STUDENT")
+      if (existingUser.role !== "STUDENT") {
+        await tx.userPermission.deleteMany({ where: { organizationId, userId: existingUser.id } });
         await tx.user.update({
           where: { id: existingUser.id },
-          data: { role: "STUDENT", customRoleId: null },
+          data: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT" },
         });
+        await tx.auditLog.create({ data: { organizationId, actorUserId: actor.userId, action: "USER_DEPARTMENT_CHANGED", recordType: "User", recordId: existingUser.id, metadata: { oldValue: { role: existingUser.role, customRoleId: existingUser.customRoleId, permissionMode: existingUser.permissionMode, permissions: existingUser.customPermissions.map(({ permissionId }) => permissionId) }, newValue: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT", permissions: [] }, reason: "student_profile_normalization" } } });
+      }
       userId = existingUser.id;
     } else {
       // Student login accounts are not staff: they get the dedicated STUDENT

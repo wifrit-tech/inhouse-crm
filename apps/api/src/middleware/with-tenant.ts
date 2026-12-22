@@ -3,7 +3,9 @@ import { runWithTenant, tenantPrisma } from "../lib/prisma.js";
 import { requireAuth, type AuthRequest } from "./require-auth.js";
 import { sendError } from "../lib/errors.js";
 import { isPermissionEnabledForWorkspace } from "../lib/access/permission-modules.js";
-import { resolvePermissionScope } from "../lib/access/effective-permissions.js";
+import { getUserEffectivePermissionScope } from "../lib/access/effective-permissions.js";
+import { ACCESS_COOKIE } from "../lib/cookies.js";
+import { verifyAccessToken } from "../lib/tokens.js";
 declare global {
   namespace Express {
     interface Request {
@@ -16,7 +18,9 @@ export const withTenant =
   (req: Request, res: Response, next: NextFunction) => {
     requireAuth(req, res, () => {
       void (async () => {
-        const auth = (req as AuthRequest).auth!;
+        const authRequest = req as AuthRequest;
+        const auth = authRequest.auth ?? verifyAccessToken(req.cookies?.[ACCESS_COOKIE] ?? "");
+        authRequest.auth = auth;
         const workspaceType = (req as AuthRequest).workspaceType;
         if (
           permission &&
@@ -79,38 +83,17 @@ export const withTenant =
             }
           }
           if (permission) {
-            const custom = await tenantPrisma.user.findFirst({
-              where: { id: auth.userId, customRole: { active: true } },
-              select: {
-                customRole: {
-                  select: {
-                    grants: { where: { permission }, select: { scope: true } },
-                  },
-                },
-              },
-            });
-            const grant = custom?.customRole
-              ? custom.customRole.grants[0]
-              : await tenantPrisma.roleGrant.findUnique({
-                  where: {
-                    organizationId_role_permission: {
-                      organizationId: auth.organizationId,
-                      role: live.role,
-                      permission,
-                    },
-                  },
-                });
-            const effectiveScope = resolvePermissionScope({
+            const userScope = await getUserEffectivePermissionScope(
+              tenantPrisma as unknown as import("../generated/prisma/client.js").PrismaClient,
+              auth.organizationId,
+              auth.userId,
               permission,
-              departmentGrant: custom?.customRole || !grant ? null : { ...grant, permission },
-              customRoleActive: Boolean(custom?.customRole),
-              customRoleGrant: custom?.customRole && grant ? { ...grant, permission } : null,
-            });
-            if (!grant || effectiveScope === "NONE") {
+            );
+            if (userScope === "NONE") {
               sendError(req, res, 403, "FORBIDDEN", "You do not have permission to access this resource.");
               return;
             }
-            req.recordScope = effectiveScope;
+            req.recordScope = userScope;
           }
           next();
         });

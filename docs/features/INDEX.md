@@ -6,7 +6,7 @@
 | Role management                 | In progress | `/api/roles/*`                               | [Roles](../roles.md)                                                                                  |
 | Platform administration         | In progress | `/api/platform/*`                            | [Platform administration](../platform.md)                                                             |
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
-| Organization employee directory | In progress | `GET /api/organization/employees`            | [Employee directory](organization-employees.md), [API module notes](../employees.md)                  |
+| Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
 | Admission portal                  | Completed   | `/api/organization/admissions/*`, `/api/organization/payments/:paymentId/verify` | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |

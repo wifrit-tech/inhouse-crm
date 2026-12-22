@@ -45,6 +45,16 @@ enum GrantScope {
   NONE
 }
 
+enum UserPermissionMode {
+  INHERIT
+  CUSTOM
+}
+
+enum UserPermissionEffect {
+  ALLOW
+  DENY
+}
+
 enum AuthTokenType {
   INVITATION
   PASSWORD_RESET
@@ -350,6 +360,7 @@ model User {
   passwordSetAt                             DateTime?
   mustChangePassword                        Boolean                               @default(true)
   role                                      Role                                  @default(SALES_REPRESENTATIVE)
+  permissionMode                            UserPermissionMode                   @default(INHERIT)
   customRoleId                              String?
   customRole                                CustomRole?                           @relation(fields: [customRoleId, organizationId], references: [id, organizationId], onDelete: Restrict)
   status                                    AccountStatus                         @default(INVITED)
@@ -370,6 +381,8 @@ model User {
   deals                                     Deal[]                                @relation("DealOwner")
   tasks                                     Task[]                                @relation("TaskOwner")
   auditLogs                                 AuditLog[]
+  customPermissions                         UserPermission[]                     @relation("UserPermissionTarget")
+  grantedUserPermissions                    UserPermission[]                     @relation("UserPermissionGrantor")
   branchLinks                               BranchUser[]
   collegeAccess                             EmployeeCollegeAccess[]               @relation("EmployeeCollegeAccessEmployee")
   collegeAccessHistory                      EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryEmployee")
@@ -531,6 +544,21 @@ model RoleGrant {
 
   @@unique([organizationId, role, permission])
   @@index([organizationId, permission])
+}
+
+model UserPermission {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  permissionId   String
+  effect         UserPermissionEffect @default(ALLOW)
+  grantedBy      String
+  grantedAt      DateTime     @default(now())
+  user           User         @relation("UserPermissionTarget", fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  grantor        User         @relation("UserPermissionGrantor", fields: [grantedBy, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([userId, permissionId])
+  @@index([organizationId, userId])
 }
 
 model Lead {

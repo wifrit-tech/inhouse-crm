@@ -47,7 +47,18 @@ test("round-robin selects active employees with any leads:read grant and advance
   let lastAssignedUserId: string | null = null;
   const tx = {
     $executeRaw: async () => 1,
-    user: { findMany: async () => employees },
+    user: {
+      findMany: async () => employees,
+      findFirst: async ({ where }: { where: { id: string } }) => {
+        const employee = employees.find(({ id }) => id === where.id);
+        return employee ? {
+          role: employee.role,
+          permissionMode: "INHERIT",
+          customPermissions: [],
+          customRole: employee.customRole ? { active: true, grants: [{ scope: "SELF" }] } : null,
+        } : null;
+      },
+    },
     roleGrant: {
       findUnique: async ({ where }: { where: { organizationId_role_permission: { role: string } } }) => ({
         scope: where.organizationId_role_permission.role === "CRM_ORGANIZATION_ADMIN" ? "ALL" : "NONE",
@@ -69,7 +80,10 @@ test("round-robin selects active employees with any leads:read grant and advance
 test("round-robin returns no assignee when nobody can read leads", async () => {
   const tx = {
     $executeRaw: async () => 1,
-    user: { findMany: async () => [{ id: "denied", role: "SUPPORT_AGENT", customRole: null }] },
+    user: {
+      findMany: async () => [{ id: "denied", role: "SUPPORT_AGENT", customRole: null }],
+      findFirst: async () => ({ role: "SUPPORT_AGENT", permissionMode: "INHERIT", customPermissions: [], customRole: null }),
+    },
     roleGrant: { findUnique: async () => ({ scope: "NONE" }) },
   } as never;
   assert.equal(await selectRoundRobinAssignee(tx, "org-a", "SAAS"), null);

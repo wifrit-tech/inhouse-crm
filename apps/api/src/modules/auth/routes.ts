@@ -2,6 +2,7 @@
 import rateLimit from "express-rate-limit";
 import QRCode from "qrcode";
 import {
+  CRM_PERMISSIONS,
   assignableRolesForWorkspace,
   inviteSchema,
   loginSchema,
@@ -29,6 +30,7 @@ import * as service from "./service.js";
 import { sendResponse } from "../../lib/response.js";
 import { sendListResponse } from "../../lib/response.js";
 import { addWorkspaceType } from "./profile-response.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 export const authRouter = Router();
 const limiter = rateLimit({
   windowMs: 15 * 60_000,
@@ -445,12 +447,15 @@ authRouter.get("/me", withTenant(), async (req, res) => {
         },
       })
     : null;
-  const grants = filterPermissionsForWorkspace((req as AuthRequest).workspaceType, customRole
-    ? customRole.grants
-    : await tenantPrisma.roleGrant.findMany({
-          where: { role: account.role },
-          select: { permission: true, scope: true },
-        }));
+  const grants = await Promise.all(filterPermissionsForWorkspace((req as AuthRequest).workspaceType, CRM_PERMISSIONS.map((permission) => ({ permission, scope: "ALL" as const }))).map(async ({ permission }) => ({
+    permission,
+    scope: await getUserEffectivePermissionScope(
+      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      account.organization.id,
+      account.id,
+      permission,
+    ),
+  })));
   res.json(addWorkspaceType({
     user: {
       ...account,
@@ -459,7 +464,7 @@ authRouter.get("/me", withTenant(), async (req, res) => {
         : null,
     },
     permissions: Object.fromEntries(
-      grants.map((grant) => [grant.permission, grant.scope]),
+      grants.filter((grant) => grant.scope !== "NONE").map((grant) => [grant.permission, grant.scope]),
     ),
     message: "Account profile and permissions retrieved successfully.",
   }, (req as AuthRequest).workspaceType));

@@ -8,6 +8,7 @@ import {
   workspaceApi,
   WorkspaceError,
   type Employee,
+  type EmployeePermissions,
   type FieldBinding,
   type FollowUp,
   type Lead,
@@ -106,6 +107,8 @@ export default function WorkspaceModulePage() {
   const sectionKey = params.module;
   const [leads, setLeads] = useState<Lead[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [editingEmployee, setEditingEmployee] = useState<EmployeePermissions | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<string[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [roles, setRoles] = useState<RoleData | null>(null);
   const [workspaceType, setWorkspaceType] = useState<string>();
@@ -179,6 +182,38 @@ export default function WorkspaceModulePage() {
   const [permissions, setPermissions] = useState<Record<string, string>>({});
   const hasPermission = (permission: string) =>
     Boolean(permissions[permission] && permissions[permission] !== "NONE");
+
+  const openEmployeePermissions = async (employee: Employee) => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await workspaceApi.employeePermissions(employee.id);
+      if (!result.data) throw new Error("Could not load employee permissions.");
+      setEditingEmployee(result.data);
+      setPermissionDraft(result.data.permissions.filter((item) => item.effective).map((item) => item.permission));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load employee permissions.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEmployeePermissionDraft = async (reset = false) => {
+    if (!editingEmployee) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await workspaceApi.saveEmployeePermissions(editingEmployee.employee.id, reset ? [] : permissionDraft, reset);
+      if (!result.data) throw new Error("Could not save employee permissions.");
+      setEditingEmployee(result.data);
+      setPermissionDraft(result.data.permissions.filter((item) => item.effective).map((item) => item.permission));
+      setNotice(reset ? "Permissions reset to role defaults." : "Employee permissions saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save employee permissions.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const [jobIdWizard, setJobIdWizard] = useState("");
   const [stepWizard, setStepWizard] =
@@ -1662,11 +1697,53 @@ export default function WorkspaceModulePage() {
                     <span className="rounded-full bg-slate-100 px-2 py-1 text-xs">
                       {label(employee.status)}
                     </span>
+                    {hasPermission("roles:manage") && employee.role !== "CRM_ORGANIZATION_ADMIN" && (
+                      <button type="button" className={secondary} disabled={busy} onClick={() => void openEmployeePermissions(employee)}>
+                        Permissions
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </section>
+          {editingEmployee && (
+            <section className={`${card} xl:col-span-2`} aria-label="Employee permissions">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold">{editingEmployee.employee.name}</h2>
+                  <p className="mt-1 text-sm text-slate-600">{editingEmployee.employee.email} · {label(editingEmployee.employee.role)} · {label(editingEmployee.employee.status)}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" className={secondary} disabled={busy} onClick={() => void saveEmployeePermissionDraft(true)}>Reset to role default</button>
+                  <button type="button" className={button} disabled={busy} onClick={() => void saveEmployeePermissionDraft()}>Save permissions</button>
+                  <button type="button" className={secondary} disabled={busy} onClick={() => setEditingEmployee(null)}>Close</button>
+                </div>
+              </div>
+              <div className="mt-4 divide-y divide-slate-100">
+                {Object.entries(editingEmployee.permissions.reduce<Record<string, typeof editingEmployee.permissions>>((groups, item) => {
+                  const module = item.permission.split(":")[0] ?? "other";
+                  (groups[module] ??= []).push(item);
+                  return groups;
+                }, {})).map(([module, items]) => (
+                  <div key={module} className="py-4">
+                    <h3 className="text-sm font-semibold capitalize text-slate-800">{module.replaceAll("_", " ")}</h3>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                      {items.map((item) => {
+                        const enabled = permissionDraft.includes(item.permission);
+                        return (
+                          <label key={item.permission} className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700">
+                            <input type="checkbox" checked={enabled} onChange={() => setPermissionDraft((current) => enabled ? current.filter((value) => value !== item.permission) : [...current, item.permission])} className="accent-teal-600" />
+                            <span>{label(item.permission.replace(":", " "))}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <form
             className={card}
             onSubmit={async (e) => {

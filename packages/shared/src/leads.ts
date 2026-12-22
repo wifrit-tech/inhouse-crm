@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { emailSchema } from "./auth";
+import { emailSchema } from "./auth.ts";
 
 export const LEAD_STATUS_VALUES = [
   "NEW",

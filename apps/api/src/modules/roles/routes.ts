@@ -92,7 +92,7 @@ rolesRouter.patch("/:id", withTenant("roles:manage"), orgAdminOnly, async (req, 
       .json({ error: "VALIDATION_ERROR", message: "Please provide valid role update details.", issues: input.error.issues });
     return;
   }
-  const item = await service.updateRole(org(req), roleId(req), input.data);
+  const item = await service.updateRole(org(req), roleId(req), input.data, (req as AuthRequest).auth!.userId);
   if (!item) {
     res.status(404).json({ error: "NOT_FOUND", message: "Custom role not found." });
     return;
@@ -123,12 +123,13 @@ rolesRouter.put("/:id/grants", withTenant("roles:manage"), orgAdminOnly, async (
   }
   try {
     item = role
-      ? await service.replaceRoleGrants(org(req), role, grants, workspaceType(req))
+      ? await service.replaceRoleGrants(org(req), role, grants, workspaceType(req), (req as AuthRequest).auth!.userId)
       : await service.replaceGrants(
           org(req),
           roleId(req),
           input.data.grants,
           workspaceType(req),
+          (req as AuthRequest).auth!.userId,
         );
   } catch (error) {
     if (error instanceof PermissionModuleError) {
@@ -166,6 +167,10 @@ rolesRouter.put(
   "/:id/users/:userId",
   withTenant("users:manage"),
   async (req, res) => {
+    if (String(req.params.userId) === (req as AuthRequest).auth!.userId) {
+      res.status(403).json({ error: "FORBIDDEN", message: "You cannot change your own department or permissions." });
+      return;
+    }
     let item;
     try {
       item = await service.assignRole(
@@ -173,8 +178,13 @@ rolesRouter.put(
         String(req.params.userId),
         roleId(req),
         workspaceType(req),
+        (req as AuthRequest).auth!.userId,
       );
     } catch (error) {
+      if (error instanceof Error && error.message === "ADMIN_ROLE_ASSIGN_FORBIDDEN") {
+        res.status(403).json({ error: "FORBIDDEN", message: "An organization administrator cannot be assigned a custom department." });
+        return;
+      }
       if (error instanceof PermissionModuleError) {
         res.status(400).json({
           error: "PERMISSION_MODULE_NOT_ENABLED",

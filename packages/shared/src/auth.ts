@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASSIGNABLE_ROLES } from "./roles";
+import { ASSIGNABLE_ROLES } from "./roles.ts";
 /**
  * Accepts any email address from any domain (e.g. @gmail.com, @yopmail.com,
  * @xyz) as long as it has the basic `local@domain` shape.

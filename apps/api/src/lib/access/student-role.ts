@@ -19,10 +19,15 @@ export const backfillStudentRoles = async () => {
           ...new Set(students.flatMap(({ userId }) => (userId ? [userId] : []))),
         ];
         if (userIds.length === 0) return;
-        await tx.user.updateMany({
-          where: { id: { in: userIds }, role: { not: "STUDENT" } },
-          data: { role: "STUDENT", customRoleId: null },
+        const affected = await tx.user.findMany({
+          where: { id: { in: userIds }, OR: [{ role: { not: "STUDENT" } }, { customRoleId: { not: null } }] },
+          select: { id: true, role: true, customRoleId: true, permissionMode: true, customPermissions: { select: { permissionId: true } } },
         });
+        for (const user of affected) {
+          await tx.userPermission.deleteMany({ where: { organizationId: organization.id, userId: user.id } });
+          await tx.user.update({ where: { id: user.id }, data: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT" } });
+          await tx.auditLog.create({ data: { organizationId: organization.id, action: "USER_DEPARTMENT_CHANGED", recordType: "User", recordId: user.id, metadata: { oldValue: { role: user.role, customRoleId: user.customRoleId, permissionMode: user.permissionMode, permissions: user.customPermissions.map(({ permissionId }) => permissionId) }, newValue: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT", permissions: [] }, reason: "student_role_backfill" } } });
+        }
       });
     } catch {
       // Best effort: a tenant that cannot be corrected is still blocked from

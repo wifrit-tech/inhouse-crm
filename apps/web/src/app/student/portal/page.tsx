@@ -238,6 +238,7 @@ export default function StudentPortalPage() {
 
   return (
     <main className="mx-auto max-w-5xl p-5 md:p-9">
+      {data.registrationConfirmed && <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 font-semibold text-emerald-800">Registration confirmed</div>}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[.14em] text-teal-700">

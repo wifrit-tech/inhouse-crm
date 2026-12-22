@@ -14,6 +14,7 @@ import {
   tokenHash,
 } from "../../lib/tokens.js";
 import { seedOrganizationRoles } from "../../lib/access/role-seed.js";
+import { seedAdmissionLookups } from "../admissions/lookup-seed.js";
 import { sendNotificationBestEffort } from "../../lib/email.js";
 
 const HASH_ROUNDS = 12;
@@ -186,6 +187,7 @@ export async function provisionOrganization(
         },
       });
       await seedOrganizationRoles(tx, organization.id, organization.workspaceType);
+      await seedAdmissionLookups(tx, organization.id);
       const admin = await tx.user.create({
         data: {
           organizationId: organization.id,

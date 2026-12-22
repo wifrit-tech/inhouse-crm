@@ -18,7 +18,7 @@ const links: readonly WorkspaceLink[] = [
   ["Reports", "/dashboard/reports", "▥", "reports:read"],
   ["Lead imports", "/dashboard/imports", "⇧", "leads:import"],
   ["Students", "/dashboard/students", "👥", "students:read"],
-  ["Accounts", "/dashboard/accounts/pending", "$", "payments:read"],
+  ["Payments", "/dashboard/payments", "$", "payments:read"],
   ["Change password", "/dashboard/change-password", "🔐", ""],
   ["Roles & permissions", "/dashboard/roles", "◇", "roles:manage"],
   ["Account security", "/dashboard/security", "▣", ""],

@@ -108,10 +108,11 @@ export default function AdmissionAssignmentsPage() {
   };
 
   const assignApplication = async (row: Row, assigneeId: string) => {
-    if (!assigneeId) return;
     setError("");
     try {
-      await workspaceApi.assignAdmissionApplication(row.id, assigneeId);
+      if (assigneeId)
+        await workspaceApi.assignAdmissionApplication(row.id, assigneeId);
+      else await workspaceApi.unassignAdmissionApplication(row.id);
       setNotice("Application assignment updated.");
       await load();
     } catch (err) {
