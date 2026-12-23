@@ -27,23 +27,50 @@ test("Cloudinary uploads use authenticated delivery and generated IDs for image 
   process.env.CLOUDINARY_FOLDER = "crm/dev";
   const options: Array<Record<string, unknown>> = [];
   let nextFormat = "jpg";
-  t.mock.method(cloudinary.uploader, "upload_stream", ((uploadOptions: Record<string, unknown>, callback: (error: Error | null, result?: unknown) => void) => {
+  t.mock.method(cloudinary.uploader, "upload_stream", ((
+    uploadOptions: Record<string, unknown>,
+    callback: (error: Error | null, result?: unknown) => void,
+  ) => {
     options.push(uploadOptions);
-    const output = new Writable({ write(_chunk, _encoding, done) { done(); } });
-    output.on("finish", () => callback(null, {
-      public_id: uploadOptions.public_id,
-      resource_type: uploadOptions.resource_type,
-      format: nextFormat,
-      bytes: 4,
-      etag: "verified-checksum",
-    }));
+    const output = new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    });
+    output.on("finish", () =>
+      callback(null, {
+        public_id: uploadOptions.public_id,
+        resource_type: uploadOptions.resource_type,
+        format: nextFormat,
+        bytes: 4,
+        etag: "verified-checksum",
+      }),
+    );
     return output;
   }) as never);
-  const jpg = await uploadStudentDocumentToCloudinary({ organizationId: "org-a", studentId: "student-a", fileName: "my-photo.jpg", file: Buffer.from([0xff, 0xd8, 0xff, 0]), extension: ".jpg" });
+  const jpg = await uploadStudentDocumentToCloudinary({
+    organizationId: "org-a",
+    studentId: "student-a",
+    fileName: "my-photo.jpg",
+    file: Buffer.from([0xff, 0xd8, 0xff, 0]),
+    extension: ".jpg",
+  });
   nextFormat = "png";
-  const png = await uploadStudentDocumentToCloudinary({ organizationId: "org-a", studentId: "student-a", fileName: "my-photo.png", file: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), extension: ".png" });
+  const png = await uploadStudentDocumentToCloudinary({
+    organizationId: "org-a",
+    studentId: "student-a",
+    fileName: "my-photo.png",
+    file: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    extension: ".png",
+  });
   nextFormat = "pdf";
-  const pdf = await uploadStudentDocumentToCloudinary({ organizationId: "org-a", studentId: "student-a", fileName: "private.pdf", file: Buffer.from("%PDF-1.4"), extension: ".pdf" });
+  const pdf = await uploadStudentDocumentToCloudinary({
+    organizationId: "org-a",
+    studentId: "student-a",
+    fileName: "private.pdf",
+    file: Buffer.from("%PDF-1.4"),
+    extension: ".pdf",
+  });
   assert.equal(options[0].type, "authenticated");
   assert.equal(options[0].resource_type, "image");
   assert.equal(options[1].type, "authenticated");
@@ -51,7 +78,10 @@ test("Cloudinary uploads use authenticated delivery and generated IDs for image 
   assert.equal(options[2].type, "authenticated");
   assert.equal(options[2].resource_type, "raw");
   assert.match(String(options[0].public_id), /^crm\/dev\/org-a\/student-a\//);
-  assert.match(String(options[2].public_id), /^crm\/dev\/org-a\/student-a\/.+\.pdf$/);
+  assert.match(
+    String(options[2].public_id),
+    /^crm\/dev\/org-a\/student-a\/.+\.pdf$/,
+  );
   assert.doesNotMatch(String(options[0].public_id), /my-photo/);
   assert.equal(jpg.checksum, "verified-checksum");
   assert.equal(png.storageProvider, "CLOUDINARY");
@@ -85,15 +115,31 @@ test("oversized files and missing Cloudinary configuration fail before SDK uploa
     /CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, and CLOUDINARY_FOLDER/,
   );
   let called = false;
-  t.mock.method(cloudinary.uploader, "upload_stream", (() => { called = true; throw new Error("must not call SDK"); }) as never);
+  t.mock.method(cloudinary.uploader, "upload_stream", (() => {
+    called = true;
+    throw new Error("must not call SDK");
+  }) as never);
   await assert.rejects(
-    uploadStudentDocumentToCloudinary({ organizationId: "org-a", studentId: "student-a", fileName: "large.pdf", file: Buffer.alloc(200 * 1024 + 1, 0x25), extension: ".pdf" }),
+    uploadStudentDocumentToCloudinary({
+      organizationId: "org-a",
+      studentId: "student-a",
+      fileName: "large.pdf",
+      file: Buffer.alloc(200 * 1024 + 1, 0x25),
+      extension: ".pdf",
+    }),
     (error: { status?: number }) => error.status === 413,
   );
   assert.equal(called, false);
   await assert.rejects(
-    uploadStudentDocumentToCloudinary({ organizationId: "org-a", studentId: "student-a", fileName: "small.pdf", file: Buffer.from("%PDF-1.4"), extension: ".pdf" }),
-    (error: { status?: number; reason?: string }) => error.status === 503 && error.reason === "STORAGE_NOT_CONFIGURED",
+    uploadStudentDocumentToCloudinary({
+      organizationId: "org-a",
+      studentId: "student-a",
+      fileName: "small.pdf",
+      file: Buffer.from("%PDF-1.4"),
+      extension: ".pdf",
+    }),
+    (error: { status?: number; reason?: string }) =>
+      error.status === 503 && error.reason === "STORAGE_NOT_CONFIGURED",
   );
   assert.equal(called, false);
 });
@@ -117,25 +163,47 @@ test("Cloudinary previews use expiring authenticated URLs and safe inline header
   process.env.CLOUDINARY_FOLDER = "crm/dev";
   let downloadOptions: Record<string, unknown> | undefined;
   let requestedUrl = "";
-  t.mock.method(cloudinary.utils, "private_download_url", ((_publicId: string, _format: string, options: Record<string, unknown>) => {
+  t.mock.method(cloudinary.utils, "private_download_url", ((
+    _publicId: string,
+    _format: string,
+    options: Record<string, unknown>,
+  ) => {
     downloadOptions = options;
     return "https://signed.example/private";
   }) as never);
-  t.mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
+  t.mock.method(globalThis, "fetch", (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     requestedUrl = String(input);
     assert.ok(init?.signal);
     return new Response(Buffer.from("%PDF-1.4\n"), { status: 200 });
   }) as never);
   let headers: Record<string, string> = {};
   let body: Buffer | undefined;
-  await sendCloudinaryStudentPreview({
-    set: (values: Record<string, string>) => { headers = values; return undefined as never; },
-    send: (value: Buffer) => { body = value; return undefined as never; },
-  } as never, { cloudinaryPublicId: "crm/dev/org-a/student-a/doc.pdf", cloudinaryResourceType: "raw", cloudinaryFormat: "pdf" });
+  await sendCloudinaryStudentPreview(
+    {
+      set: (values: Record<string, string>) => {
+        headers = values;
+        return undefined as never;
+      },
+      send: (value: Buffer) => {
+        body = value;
+        return undefined as never;
+      },
+    } as never,
+    {
+      cloudinaryPublicId: "crm/dev/org-a/student-a/doc.pdf",
+      cloudinaryResourceType: "raw",
+      cloudinaryFormat: "pdf",
+    },
+  );
   assert.equal(requestedUrl, "https://signed.example/private");
   assert.equal(downloadOptions?.type, "authenticated");
   assert.equal(downloadOptions?.attachment, false);
-  assert.ok(Number(downloadOptions?.expires_at) > Math.floor(Date.now() / 1000));
+  assert.ok(
+    Number(downloadOptions?.expires_at) > Math.floor(Date.now() / 1000),
+  );
   assert.deepEqual(headers, {
     "Content-Type": "application/pdf",
     "Content-Disposition": "inline",

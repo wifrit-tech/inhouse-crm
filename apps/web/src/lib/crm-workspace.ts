@@ -331,6 +331,7 @@ export type StudentPaymentItem = {
   id: string;
   stage: string;
   amount: number;
+  amountPaid: number | null;
   paidOn: string | null;
   utr: string | null;
   attemptNo: number;
@@ -341,7 +342,9 @@ export type StudentPaymentItem = {
   hasProof: boolean;
   proofUrl: string | null;
 };
-export type AccountPayment = { id: string; studentId: string; stage: string; amount: number; utr: string | null; proofFileKey: string; attemptNo: number; status: string; remarks: string | null; rejectionReason: string | null; student: { fullName: string; registrationId: string; phone: string } };
+export type AccountPayment = { id: string; studentId: string; stage: string; amount: number; amountPaid: number | null; utr: string | null; proofFileKey: string; attemptNo: number; status: string; remarks: string | null; rejectionReason: string | null; student: { fullName: string; registrationId: string; phone: string } };
+export type AccountPaymentsResponse = { payments: AccountPayment[]; canDecide: boolean };
+export type WorkspaceNotification = { id: string; type: string; payload: Record<string, unknown>; readAt: string | null; createdAt: string };
 
 export type StudentPortalData = {
   registrationConfirmed?: boolean;
@@ -373,7 +376,7 @@ export type StudentPortalData = {
   states?: Array<{ id: string; name: string; countryId: string }>;
   documentTypes?: Array<{ id: string; code: string; label: string; isRequired: boolean }>;
   counsellor?: { id: string; name: string; email: string; phone: string | null } | null;
-  preferences?: Array<StudentPreference & { invitationStatus?: { code: string; label: string } | null; visaStatus?: { code: string; label: string } | null; invitationFileUrl?: string | null; visaFileUrl?: string | null }>;
+  preferences?: Array<StudentPreference & { status?: { code: string; label: string } | null; statusReason?: string | null; invitationStatus?: { code: string; label: string } | null; visaStatus?: { code: string; label: string } | null; letterFileUrl?: string | null; invitationFileUrl?: string | null; visaFileUrl?: string | null }>;
   documents?: StudentDocumentItem[];
   payments?: StudentPaymentItem[];
   updates?: StudentAdmissionUpdate[];
@@ -438,10 +441,12 @@ async function uploadRequest<T>(path: string, body: FormData): Promise<ApiEnvelo
 }
 
 export const workspaceApi = {
-  accountPayments: (status?: string) => request<AccountPayment[]>(`/api/organization/payments${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  notifications: () => request<{ notifications: WorkspaceNotification[]; unreadCount: number }>("/api/notifications"),
+  markNotificationRead: (id: string) => request<{ id: string; read: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, "PATCH"),
+  accountPayments: (status?: string) => request<AccountPaymentsResponse>(`/api/organization/payments${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   accountPaymentCounts: () => request<Record<string, number>>("/api/organization/payments/counts"),
   accountPaymentProof: (id: string) => `/api/organization/payments/${encodeURIComponent(id)}/proof`,
-  reviewAccountPayment: (id: string, body: { decision: "VERIFIED" | "REJECTED"; utr?: string; reason?: string }) => request(`/api/organization/payments/${encodeURIComponent(id)}/verify`, "PATCH", body),
+  reviewAccountPayment: (id: string, body: { decision: "VERIFIED" | "REJECTED"; utr?: string; amountPaid?: number; reason?: string }) => request(`/api/organization/payments/${encodeURIComponent(id)}/verify`, "PATCH", body),
   currentUser: getCurrentUser,
   admissionOverview: () => request<Record<string, unknown>>("/api/organization/admissions/overview"),
   admissionColleges: () => request<Array<{id:string;name:string;city:string;country:string}>>("/api/organization/admissions/colleges"),
@@ -451,6 +456,8 @@ export const workspaceApi = {
     return request<Array<Record<string, unknown>>>(`/api/organization/admissions/applications${params.size ? `?${params}` : ""}`);
   },
   admissionApplication: (id:string) => request<Record<string, unknown>>(`/api/organization/admissions/applications/${encodeURIComponent(id)}`),
+  admissionApplicationAssignees: (id:string) => request<Array<{id:string;name:string;email:string}>>(`/api/organization/admissions/applications/${encodeURIComponent(id)}/assignees`),
+  reviewAdmissionDocument: (applicationId:string,documentId:string,status:"UNDER_REVIEW"|"APPROVED"|"REJECTED"|"RE_UPLOAD_REQUIRED",reason?:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(documentId)}/review`,"PATCH",{status,reason}),
   updateAdmissionStatus: (id:string, body:unknown) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/status`,"PATCH",body),
   updateAdmissionExam: (id:string, body:unknown) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/exam`,"PATCH",body),
   updateAdmissionTravelStatus: (id:string, kind:"invitation"|"visa", status:string) => request(`/api/organization/admissions/applications/${encodeURIComponent(id)}/${kind}`,"PATCH",{status}),

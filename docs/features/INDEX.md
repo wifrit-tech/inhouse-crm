@@ -8,11 +8,13 @@
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
 | Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
-| Admission portal                  | Completed   | `/api/organization/admissions/*`, `/api/organization/payments/:paymentId/verify` | [Admission portal](admission-portal.md) |
+| Admission portal                  | In progress | `/api/organization/admissions/*`, `/api/organization/payments/:paymentId/verify` | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
+| Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
+| In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
 | Lead management                 | In progress | `/api/crm/leads/*`, `/api/crm/follow-ups`     | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
 | External lead integrations      | In progress | `/api/webhooks/*`                            | [Integrations](integrations.md), [API module notes](../integrations.md)                               |
 | Core API                        | In progress | `/api/health`, `/api/csrf`, `/api-docs.json` | [Core API](../core.md)                                                                                |

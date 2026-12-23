@@ -8,6 +8,7 @@ import {
   type StudentPortalData,
 } from "../../../lib/crm-workspace";
 import { StudentDocumentPreview } from "../../../components/student-document-preview";
+import { NotificationBell } from "../../../components/notification-bell";
 
 type Section =
   | "Dashboard"
@@ -277,7 +278,7 @@ export default function InternalStudentPortal({
           <p className="mt-1 text-sm text-slate-500">
             Recent application, exam, invitation, visa, and letter changes.
           </p>
-          <div className="mt-4 space-y-2">{data.preferences?.map((preference) => <div key={preference.id} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">{preference.college?.name ?? "College application"}</p><p>Invitation: {preference.invitationStatus?.label ?? "Pending"} · Visa: {preference.visaStatus?.label ?? "Pending"}</p><div className="mt-1 flex gap-3">{preference.invitationFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.invitationFileUrl}`}>Invitation file</a>}{preference.visaFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.visaFileUrl}`}>Visa file</a>}</div></div>)}{data.profile?.flightTicket?.status && <div className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Flight ticket · {data.profile.flightTicket.status.label}</p><p>{data.profile.flightTicket.airline} {data.profile.flightTicket.flightNumber} · {data.profile.flightTicket.fromAirport} → {data.profile.flightTicket.toAirport}</p>{data.profile.flightTicket.fileUrl && <a className="mt-1 inline-block font-semibold text-teal-800" href={`${api}${data.profile.flightTicket.fileUrl}`}>View flight ticket</a>}</div>}</div>
+          <div className="mt-4 space-y-2">{data.preferences?.map((preference) => <div key={preference.id} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">{preference.college?.name ?? "College application"}</p><p>Application: {preference.status?.label ?? "Created"}</p>{preference.statusReason && <p className="mt-1 text-rose-700">{preference.statusReason}</p>}<p className="mt-1">Invitation: {preference.invitationStatus?.label ?? "Pending"} · Visa: {preference.visaStatus?.label ?? "Pending"}</p><div className="mt-1 flex gap-3">{preference.letterFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.letterFileUrl}?download=1`} download>Admission file</a>}{preference.invitationFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.invitationFileUrl}?download=1`} download>Invitation file</a>}{preference.visaFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.visaFileUrl}?download=1`} download>Visa file</a>}</div></div>)}{data.profile?.flightTicket?.status && <div className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Flight ticket · {data.profile.flightTicket.status.label}</p><p>{data.profile.flightTicket.airline} {data.profile.flightTicket.flightNumber} · {data.profile.flightTicket.fromAirport} → {data.profile.flightTicket.toAirport}</p>{data.profile.flightTicket.fileUrl && <a className="mt-1 inline-block font-semibold text-teal-800" href={`${api}${data.profile.flightTicket.fileUrl}?download=1`} download>Download flight ticket</a>}</div>}</div>
           {(data.updates ?? []).length === 0 ? (
             <p className="mt-5 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
               No admission updates yet.
@@ -740,7 +741,7 @@ export default function InternalStudentPortal({
                 const doc = data.documents?.find(
                   (d) => d.docType?.code === type.code,
                 );
-                const canUpload = !doc || doc.statusCode === "REJECTED";
+                const canUpload = !doc || ["REJECTED", "RE_UPLOAD_REQUIRED"].includes(doc.statusCode ?? "");
                 return (
                   <div
                     key={type.id}
@@ -773,6 +774,7 @@ export default function InternalStudentPortal({
                         View
                       </button>
                     )}
+                    {doc && <a className="text-sm text-teal-700" href={`${api}${doc.fileUrl}?download=1`} download>Download</a>}
                     {canUpload && (
                       <label className="text-sm text-teal-700">
                         {uploading === type.id
@@ -861,6 +863,7 @@ export default function InternalStudentPortal({
           <span className="font-semibold">Student Portal</span>
         </div>
         <div className="flex items-center gap-3 text-sm">
+          <NotificationBell fallbackHref="/student/portal" />
           <span className="hidden sm:inline">{data.profile?.fullName}</span>
           <button
             className="rounded-lg border px-3 py-2"

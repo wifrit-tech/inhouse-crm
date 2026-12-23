@@ -7,7 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client.js";
 
 const appUrl = process.env.DATABASE_URL;
-const migrationUrl = process.env.MIGRATION_DATABASE_URL;
+const migrationUrl = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
 assert.ok(appUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
 assert.ok(migrationUrl?.includes("/crm_permissions_test"), "MIGRATION_DATABASE_URL must target crm_permissions_test");
 

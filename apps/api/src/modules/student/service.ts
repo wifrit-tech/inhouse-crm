@@ -74,7 +74,8 @@ const preferencesForStudent = (
           countryId: true,
         },
       },
-      status: { select: { label: true } },
+      status: { select: { code: true, label: true } },
+      histories: { where: { eventType: "APPLICATION_STATUS" }, orderBy: { createdAt: "desc" }, take: 1, select: { studentMessage: true } },
       examStatus: { select: { code: true, label: true } },
       examType: { select: { label: true } },
       examMode: { select: { label: true } },
@@ -120,6 +121,7 @@ const paymentsForStudent = (
       id: true,
       stage: true,
       amount: true,
+      amountPaid: true,
       paidOn: true,
       utr: true,
       attemptNo: true,
@@ -158,6 +160,7 @@ const mapPayment = (
   id: payment.id,
   stage: payment.stage,
   amount: Number(payment.amount),
+  amountPaid: payment.amountPaid === null ? null : Number(payment.amountPaid),
   paidOn: payment.paidOn,
   utr: payment.utr,
   attemptNo: payment.attemptNo,
@@ -169,6 +172,21 @@ const mapPayment = (
   proofUrl: payment.proofFileKey
     ? `/api/student/me/payments/${payment.id}/proof`
     : null,
+});
+
+export const paymentProofResubmissionData = (input: {
+  amount: number;
+  paidOn: Date;
+  utr: string | null;
+  proofFileKey: string;
+}) => ({
+  ...input,
+  status: "PENDING" as const,
+  remarks: null,
+  rejectionReason: null,
+  amountPaid: null,
+  verifiedById: null,
+  verifiedAt: null,
 });
 
 export const getStudentPortal = (organizationId: string, userId: string) =>
@@ -284,6 +302,8 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
     const studentPreferences = preferences.map(
       ({ letterFileKey, invitationFileKey, visaFileKey, ...preference }) => ({
         ...preference,
+        statusReason: preference.histories[0]?.studentMessage ?? null,
+        letterFileUrl: letterFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/letter/file` : null,
         hasLetter: Boolean(letterFileKey),
         invitationFileUrl: invitationFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/invitation/file` : null,
         visaFileUrl: visaFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/visa/file` : null,
@@ -702,7 +722,7 @@ export const addStudentDocument = (
     if (
       organization?.workspaceType === "INTERNAL" &&
       latest &&
-      latest.status?.code !== "REJECTED"
+      !["REJECTED", "RE_UPLOAD_REQUIRED"].includes(latest.status?.code ?? "")
     )
       throw new ApiError(
         409,
@@ -713,7 +733,7 @@ export const addStudentDocument = (
       where: {
         organizationId,
         category: "student_document_status",
-        code: "PENDING",
+        code: "UPLOADED",
       },
       select: { id: true },
     });
@@ -763,6 +783,22 @@ export const addStudentDocument = (
         where: { id: student.id, organizationId },
         data: { photoFileKey: null },
       });
+    const assignedApplications = await tx.collegeApplication.findMany({
+      where: {
+        organizationId,
+        studentId: student.id,
+        withdrawnAt: null,
+        assignedToId: { not: null },
+      },
+      select: { assignedToId: true, collegeId: true },
+    });
+    const employeeAccess = await tx.employeeCollegeAccess.findMany({
+      where: { organizationId, collegeId: { in: assignedApplications.map(({ collegeId }) => collegeId) } },
+      select: { employeeId: true, collegeId: true },
+    });
+    const accessKeys = new Set(employeeAccess.map(({ employeeId, collegeId }) => `${employeeId}:${collegeId}`));
+    const recipients = [...new Set(assignedApplications.filter((item) => item.assignedToId && accessKeys.has(`${item.assignedToId}:${item.collegeId}`)).map(({ assignedToId }) => assignedToId as string))];
+    if (recipients.length) await tx.notification.createMany({ data: recipients.map((recipientId) => ({ organizationId, userId: recipientId, type: "admission.student_document_uploaded", payload: { studentId: student.id, documentId: document.id, message: "A student document was uploaded or re-uploaded." } })) });
     return mapDocument(document, organization?.workspaceType === "INTERNAL");
   }).catch(async (error: unknown) => {
     if (uploadedAsset)
@@ -812,16 +848,12 @@ export const addPaymentProof = (
       orderBy: { attemptNo: "desc" },
       select: { id: true, attemptNo: true, status: true },
     });
-    const data = {
+    const data = paymentProofResubmissionData({
       amount,
       paidOn,
       utr: upload.fields.utr?.trim() || null,
       proofFileKey: fileKey,
-      status: "PENDING" as const,
-      remarks: null,
-      verifiedById: null,
-      verifiedAt: null,
-    };
+    });
     const payment =
       existing && existing.status !== "VERIFIED"
         ? await tx.payment.update({
@@ -831,6 +863,7 @@ export const addPaymentProof = (
               id: true,
               stage: true,
               amount: true,
+              amountPaid: true,
               paidOn: true,
               utr: true,
               attemptNo: true,
@@ -853,6 +886,7 @@ export const addPaymentProof = (
               id: true,
               stage: true,
               amount: true,
+              amountPaid: true,
               paidOn: true,
               utr: true,
               attemptNo: true,
@@ -863,6 +897,19 @@ export const addPaymentProof = (
               proofFileKey: true,
             },
           });
+    const accountUsers = await tx.user.findMany({
+      where: { organizationId, status: "ACTIVE", role: "ACCOUNTS" },
+      select: { id: true },
+    });
+    if (accountUsers.length)
+      await tx.notification.createMany({
+        data: accountUsers.map(({ id }) => ({
+          organizationId,
+          userId: id,
+          type: "payment.registration_proof_uploaded",
+          payload: { paymentId: payment.id, studentId: student.id, link: `/dashboard/payments?paymentId=${payment.id}` },
+        })),
+      });
     return mapPayment(payment);
   });
 
@@ -878,6 +925,7 @@ export const getStudentFile = (
       const document = await tx.studentDocument.findFirst({
         where: { id, organizationId, studentId: student.id },
         select: {
+          fileName: true,
           storageProvider: true,
           fileKey: true,
           cloudinaryPublicId: true,

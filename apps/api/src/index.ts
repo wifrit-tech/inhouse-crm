@@ -39,6 +39,7 @@ import { startFollowUpWorker } from "./modules/leads/follow-up-worker.js";
 import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-worker.js";
 import { errorHandler } from "./lib/errors.js";
 import { sendError } from "./lib/errors.js";
+import { notificationRouter } from "./modules/notifications/routes.js";
 assertCloudinaryConfigured();
 const app = express();
 const trustedOrigins = new Set([env.WEB_ORIGIN]);
@@ -207,6 +208,7 @@ app.use("/api/organization/admissions", admissionRouter);
 app.use("/api/organization/admissions/agents", agentRouter);
 app.use("/api/organization/admissions/agent-students", agentStudentRouter);
 app.use("/api/organization/payments", accountPaymentRouter);
+app.use("/api/notifications", notificationRouter);
 app.use("/api/webhooks", integrationWebhookRouter);
 
 app.use("/api/crm/leads", leadErrorHandler);

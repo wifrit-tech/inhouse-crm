@@ -9,6 +9,8 @@ import { StudentDocumentPreview } from "../../../../components/student-document-
 type Detail = {
   id: string;
   preference: number;
+  assignedToId: string | null;
+  assignedTo: { id: string; name: string; email: string } | null;
   status: { code: string; label: string } | null;
   letterUrl: string | null;
   invitationStatus: { code: string; label: string } | null;
@@ -42,6 +44,7 @@ type Detail = {
       fileName: string;
       version: number;
       status: { label: string } | null;
+      rejectReason: string | null;
       docType: { label: string } | null;
       fileUrl: string;
     }>;
@@ -92,6 +95,7 @@ export default function AdmissionApplicationDetailPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [status, setStatus] = useState("CREATED");
   const [canWithdraw, setCanWithdraw] = useState(false);
+  const [canAssign, setCanAssign] = useState(false);
   const [colleges, setColleges] = useState<Array<{ id: string; name: string }>>([]);
   const [replacementCollegeId, setReplacementCollegeId] = useState("");
   const [remarks, setRemarks] = useState("");
@@ -121,7 +125,8 @@ export default function AdmissionApplicationDetailPage() {
           const d = r.data as Detail;
           setDetail(d);
           setStatus(d.status?.code ?? "CREATED");
-          setCanWithdraw(Boolean(profile.data?.canAssign));
+          setCanWithdraw(Boolean(profile.data?.canWithdraw));
+          setCanAssign(Boolean(profile.data?.canAssign));
           setColleges(collegeResult.data ?? []);
         }
       })
@@ -150,6 +155,7 @@ export default function AdmissionApplicationDetailPage() {
         router.replace("/admission/students");
         return;
       }
+      if (status === "REJECTED" && !remarks.trim()) throw new Error("Enter a reason when rejecting an application.");
       await workspaceApi.updateAdmissionStatus(params.applicationId, {
         status,
         remarks,
@@ -200,6 +206,7 @@ export default function AdmissionApplicationDetailPage() {
       >
         ← Back to students
       </button>
+      {canAssign && <AssignmentEditor applicationId={detail.id} assignedTo={detail.assignedTo} onSaved={load} />}
       <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-semibold text-teal-800">
@@ -269,6 +276,7 @@ export default function AdmissionApplicationDetailPage() {
                     <span>
                       {doc.docType?.label ?? doc.fileName} ·{" "}
                       {doc.status?.label ?? "Pending"} · v{doc.version}
+                      {doc.rejectReason && <span className="block text-rose-700">Reason: {doc.rejectReason}</span>}
                     </span>
                     <button
                       onClick={() =>
@@ -281,6 +289,7 @@ export default function AdmissionApplicationDetailPage() {
                     >
                       View
                     </button>
+                    <DocumentReviewActions applicationId={detail.id} documentId={doc.id} onSaved={load} />
                   </li>
                 ))}
               </ul>
@@ -566,7 +575,7 @@ function ExamEditor({
         />
       </label>
       <label className="mt-4 block text-sm">
-        Internal remarks
+        Reason / remarks shown to the student
         <textarea
           className="mt-1 min-h-20 w-full rounded-lg border p-3"
           maxLength={2000}
@@ -600,4 +609,59 @@ function FlightTicketEditor({ student, onSaved }: { student: Detail["student"]; 
   const [error, setError] = useState("");
   const [fields, setFields] = useState({ airline: student.airline ?? "", flightNumber: student.flightNumber ?? "", fromAirport: student.fromAirport ?? "", toAirport: student.toAirport ?? "", departureAt: student.departureAt?.slice(0, 16) ?? "", ticketRef: student.ticketRef ?? "" });
   return <section className="rounded-2xl border bg-white p-5"><h2 className="font-semibold">Student flight ticket</h2><div className="mt-3 grid gap-3 sm:grid-cols-2">{(["airline", "flightNumber", "fromAirport", "toAirport", "ticketRef"] as const).map((key) => <label key={key} className="text-sm">{key}<input className="mt-1 min-h-10 w-full rounded-lg border px-3" value={fields[key]} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} /></label>)}<label className="text-sm">Departure<input type="datetime-local" className="mt-1 min-h-10 w-full rounded-lg border px-3" value={fields.departureAt} onChange={(e) => setFields({ ...fields, departureAt: e.target.value })} /></label><label className="text-sm">Status<select className="mt-1 min-h-10 w-full rounded-lg border px-3" value={status} onChange={(e) => setStatus(e.target.value)}>{["PENDING", "BOOKING_IN_PROGRESS", "BOOKED", "CANCELLED", "RESCHEDULED"].map((value) => <option key={value}>{value}</option>)}</select></label></div>{error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}<button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await workspaceApi.updateStudentFlightTicket(student.id, { ...fields, departureAt: new Date(fields.departureAt).toISOString(), status }); await onSaved(); } catch (e) { setError(e instanceof Error ? e.message : "Could not save ticket."); } finally { setBusy(false); } }} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Save ticket</button>{student.flightTicketUrl && <button onClick={() => window.open(`${api}${student.flightTicketUrl}`, "_blank", "noopener,noreferrer")} className="ml-2 rounded-lg border px-3 py-2 text-sm font-semibold">View file</button>}<label className="ml-2 inline-flex cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold">Upload ticket<input className="sr-only" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={async (e) => { const file=e.target.files?.[0]; if(!file)return; setBusy(true); setError(""); try { await workspaceApi.uploadStudentFlightTicket(student.id,file); await onSaved(); } catch(reason) { setError(reason instanceof Error?reason.message:"Could not upload ticket."); } finally { setBusy(false); } }} /></label></section>;
+}
+
+function DocumentReviewActions({ applicationId, documentId, onSaved }: { applicationId: string; documentId: string; onSaved: () => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const review = async (status: "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "RE_UPLOAD_REQUIRED") => {
+    if ((status === "REJECTED" || status === "RE_UPLOAD_REQUIRED") && !reason.trim()) {
+      setError("Enter a reason when rejecting or requesting a re-upload.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await workspaceApi.reviewAdmissionDocument(applicationId, documentId, status, reason.trim() || undefined);
+      await onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save document review.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="mt-2 flex flex-wrap items-center gap-2">
+    <input className="min-h-9 rounded-lg border px-2 text-xs" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for rejection / re-upload" />
+    <button disabled={busy} onClick={() => void review("UNDER_REVIEW")} className="rounded-lg border px-2 py-1 text-xs">Under Review</button>
+    <button disabled={busy} onClick={() => void review("APPROVED")} className="rounded-lg border px-2 py-1 text-xs">Approve</button>
+    <button disabled={busy} onClick={() => void review("REJECTED")} className="rounded-lg border px-2 py-1 text-xs">Reject</button>
+    <button disabled={busy} onClick={() => void review("RE_UPLOAD_REQUIRED")} className="rounded-lg border px-2 py-1 text-xs">Re-upload Required</button>
+    {error && <p role="alert" className="w-full text-xs text-rose-700">{error}</p>}
+  </div>;
+}
+
+function AssignmentEditor({ applicationId, assignedTo, onSaved }: { applicationId: string; assignedTo: Detail["assignedTo"]; onSaved: () => Promise<void> }) {
+  const [employees, setEmployees] = useState<Array<{ id: string; name: string; email: string }>>([]);
+  const [value, setValue] = useState(assignedTo?.id ?? "");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void workspaceApi.admissionApplicationAssignees(applicationId).then((result) => setEmployees(result.data ?? [])).catch((e) => setError(e instanceof Error ? e.message : "Could not load employees with college access."));
+  }, [applicationId]);
+  useEffect(() => setValue(assignedTo?.id ?? ""), [assignedTo?.id]);
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (value) await workspaceApi.assignAdmissionApplication(applicationId, value);
+      else await workspaceApi.unassignAdmissionApplication(applicationId);
+      await onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update assignment.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="mt-4 rounded-xl border bg-white p-4"><p className="text-sm font-semibold">Application assignment</p><div className="mt-2 flex flex-wrap items-center gap-2"><select aria-label="Assigned Admission employee" className="min-h-10 rounded-lg border px-3 text-sm" value={value} onChange={(e) => setValue(e.target.value)}><option value="">Unassigned</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.email}</option>)}</select><button disabled={busy} onClick={() => void save()} className="rounded-lg border px-3 py-2 text-sm font-semibold">Save assignment</button></div>{error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}</section>;
 }

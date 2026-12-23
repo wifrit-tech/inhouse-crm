@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { WorkspaceLink } from "../lib/workspace-navigation";
+import { NotificationBell } from "./notification-bell";
 
 type PortalShellProps = {
   brand: string;
@@ -35,7 +36,7 @@ export function PortalShell({ brand, title, pathname, links, securityHref, child
         </nav>
         <Link className="mt-8 inline-flex rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-white/10" href={securityHref}>Account security</Link>
       </aside>
-      <main className="min-w-0 flex-1 p-4 md:ml-64 md:p-8">{children}</main>
+      <main className="min-w-0 flex-1 p-4 md:ml-64 md:p-8"><div className="mb-4 flex justify-end"><NotificationBell fallbackHref={pathname.startsWith("/admission") ? "/admission" : "/dashboard"} /></div>{children}</main>
     </div>
   );
 }

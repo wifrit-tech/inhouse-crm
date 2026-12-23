@@ -32,19 +32,29 @@ const preference = (id: string, collegeId: string, rank: number) => ({
 });
 
 test("admission employee query is tenant-scoped, assigned-only, college-scoped, and payment-verified", () => {
-  const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false, search: "REG-1" });
+  const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false, search: "REG-1" }) as any;
   assert.equal(where.organizationId, "org-a");
   assert.equal(where.assignedToId, "employee-a");
   assert.deepEqual(where.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
   assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
   assert.equal("OR" in where.student ? where.student.OR[1]?.registrationId?.contains : null, "REG-1");
   assert.equal(JSON.stringify(where).includes("org-b"), false);
-  const unassigned = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false });
+  const unassigned = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
   assert.equal(unassigned.assignedToId, "employee-a");
 });
 
+test("users with organization-wide assignment permission can see unassigned applications and their assigned applications", () => {
+  const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "manager-a", isAdmin: false, canAssign: true }) as any;
+  assert.equal(where.organizationId, "org-a");
+  assert.deepEqual(where.OR, [
+    { assignedToId: null },
+    { assignedToId: "manager-a", college: { employeeAccess: { some: { organizationId: "org-a", employeeId: "manager-a" } } } },
+  ]);
+  assert.equal(JSON.stringify(where).includes("org-b"), false);
+});
+
 test("unverified-payment students are excluded from every employee admission query", () => {
-  const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false });
+  const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
   assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
   const paymentRule = where.student.payments.some;
   const students = [
@@ -116,8 +126,8 @@ test("students cannot edit a processed preference", async () => {
 
 test("updating College A leaves the independent College B application unchanged", async () => {
   const apps = [
-    { id: "app-a", organizationId: "org-a", collegeId: "college-a", studentId: "student-a", preference: 1, statusId: "old", status: { code: "APPLIED", label: "Applied" }, letterFileKey: null },
-    { id: "app-b", organizationId: "org-a", collegeId: "college-b", studentId: "student-a", preference: 2, statusId: "old", status: { code: "APPLIED", label: "Applied" }, letterFileKey: null },
+    { id: "app-a", organizationId: "org-a", collegeId: "college-a", studentId: "student-a", preference: 1, statusId: "old", status: { code: "APPLIED", label: "Applied" }, letterFileKey: null, student: { userId: "student-user", lead: null } },
+    { id: "app-b", organizationId: "org-a", collegeId: "college-b", studentId: "student-a", preference: 2, statusId: "old", status: { code: "APPLIED", label: "Applied" }, letterFileKey: null, student: { userId: "student-user", lead: null } },
   ];
   const auditRows: Array<{ organizationId: string; actorUserId: string; action: string; recordType: string; recordId: string; metadata: { from: string | null; to: string } }> = [];
   const tx = {
@@ -133,11 +143,12 @@ test("updating College A leaves the independent College B application unchanged"
     lookupValue: { findFirst: async () => ({ id: "status-review", code: "UNDER_COLLEGE_REVIEW", label: "Under College Review" }) },
     collegeApplicationHistory: { create: async () => ({}) },
     auditLog: { create: async ({ data }: { data: (typeof auditRows)[number] }) => { auditRows.push(data); return {}; } },
+    notification: { createMany: async () => ({ count: 1 }) },
   } as never;
   await updateApplicationStatusInTransaction(tx, { organizationId: "org-a", userId: "admin", isAdmin: true, applicationId: "app-a", statusCode: "UNDER_COLLEGE_REVIEW" });
   assert.equal(apps[0]?.statusId, "status-review");
   assert.equal(apps[1]?.statusId, "old");
-  assert.deepEqual(auditRows, [{ organizationId: "org-a", actorUserId: "admin", action: "admission.application_status_updated", recordType: "CollegeApplication", recordId: "app-a", metadata: { from: "APPLIED", to: "UNDER_COLLEGE_REVIEW" } }]);
+  assert.deepEqual(auditRows, [{ organizationId: "org-a", actorUserId: "admin", action: "admission.application_status_updated", recordType: "CollegeApplication", recordId: "app-a", metadata: { from: "APPLIED", to: "UNDER_COLLEGE_REVIEW", reason: null } }]);
 });
 
 test("Employee A cannot view or update Employee B's College B application", async () => {
@@ -154,13 +165,14 @@ test("Employee A cannot view or update Employee B's College B application", asyn
     employeeCollegeAccess: { findUnique: async () => ({ employeeId: "employee-a" }) },
     collegeApplicationHistory: { create: async () => ({}) },
     auditLog: { create: async () => ({}) },
+    notification: { createMany: async () => ({ count: 1 }) },
   } as never;
   await assert.rejects(
     updateApplicationStatusInTransaction(tx, { organizationId: "org-a", userId: "employee-a", isAdmin: false, applicationId: "app-b", statusCode: "UNDER_COLLEGE_REVIEW" }),
     (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403,
   );
   assert.equal(updates, 0);
-  const employeeAWhere = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false });
+  const employeeAWhere = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
   assert.equal(employeeAWhere.assignedToId, "employee-a");
   assert.deepEqual(employeeAWhere.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
 });
@@ -176,10 +188,11 @@ test("reassignment removes the previous employee's application visibility", asyn
     employeeCollegeAccess: { findUnique: async () => ({ employeeId: "employee-new" }) },
     collegeApplicationAssignmentHistory: { create: async () => ({}) },
     auditLog: { create: async () => ({}) },
+    notification: { createMany: async () => ({ count: 1 }) },
   } as never;
   await assignApplicationInTransaction(tx, { organizationId: "org-a", actorUserId: "admin", applicationId: "app-a", assigneeId: "employee-new" });
-  const oldEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-old", isAdmin: false });
-  const newEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-new", isAdmin: false });
+  const oldEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-old", isAdmin: false }) as any;
+  const newEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-new", isAdmin: false }) as any;
   assert.equal(application.assignedToId, "employee-new");
   assert.equal(oldEmployeeScope.assignedToId === application.assignedToId, false);
   assert.equal(newEmployeeScope.assignedToId === application.assignedToId, true);

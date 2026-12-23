@@ -3,7 +3,7 @@ import test from "node:test";
 import express from "express";
 import cookieParser from "cookie-parser";
 
-process.env.DATABASE_URL = "postgresql://crm_app:test@127.0.0.1:5432/crm_test";
+process.env.DATABASE_URL = "postgresql://crm_app:test@127.0.0.1:5432/crm_permissions_test";
 process.env.JWT_ACCESS_SECRET = "test-access-secret-with-at-least-32-characters";
 process.env.JWT_REFRESH_SECRET = "test-refresh-secret-with-at-least-32-characters";
 process.env.JWT_PLATFORM_ACCESS_SECRET = "test-platform-access-secret-with-32-characters";

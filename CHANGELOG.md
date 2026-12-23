@@ -1,8 +1,13 @@
 # Changelog
 
+## 2026-12-23
+- Connected payment approval to transactional admission handoff and least-open-workload assignment, added assignment-manager visibility, shared document review, student-owned admission file downloads, document status lookup values through the existing idempotent helper, and a dry-run-first backfill. Neither seed nor backfill was run.
+- Payment review decisions now require effective `payments:verify`, exclude organization administrators, expose `canDecide` to the payment UI, and keep `payments:write` out of the decision route. Placeholder payments are separated from pending results and counts.
+
 - Completed Admission invitation, visa, and student-linked flight-ticket status/file workflows with private student portal access, lookup provisioning, assignment checks, audit events, and notifications.
 
 ## 2026-12-22
+- Added a preflight guard to API test and test-only lookup seed commands. The guard rejects non-local or non-`crm_permissions_test` database URLs; normal Prisma seed and migration configuration remains unchanged. Added session-scoped notification list/read APIs and a shared notification bell for staff and student portals.
 - Expanded employee permission overrides to ALLOW and DENY differences from role defaults. Role-matching permissions retain their existing SELF/TEAM/ALL scope without an override row; reset removes overrides. Response shapes match GET, employee-specific ALLOW uses organization-scoped ALL, and roles:manage remains admin-only.
 - Added per-employee permission removal overrides, audit logging, and reset-to-role behavior. Added a transactional additive migration with effective-permission preservation checks. Verified seeded migration preservation and rollback on `crm_permissions_test`; main database migration remains unapplied.
 

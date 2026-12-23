@@ -9,6 +9,7 @@ import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, resolveStudentFile, storeStudentFile, sendStudentPreview } from "../student/upload.js";
 import { detectStudentDocumentType } from "../student/upload.js";
 import { sendStudentDocumentPreview } from "../student/cloudinary-storage.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import {
   admissionOverview,
   admissionProfile,
@@ -46,7 +47,13 @@ const account = async (req: Request, roles: string[]) => {
 };
 const admissionEmployee = async (req: Request) => {
   const a = await account(req, ["ADMISSION", "CRM_ORGANIZATION_ADMIN"]);
-  if (!a.isAdmin && !a.customRoleActive && req.recordScope === "ALL") {
+  const manageScope = a.isAdmin ? "ALL" : await getUserEffectivePermissionScope(
+    tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+    a.organizationId,
+    a.userId,
+    "applications:manage",
+  );
+  if (!a.isAdmin && !a.customRoleActive && req.recordScope === "ALL" && manageScope !== "ALL") {
     const repaired = await tenantPrisma.roleGrant.updateMany({
       where: {
         organizationId: a.organizationId,
@@ -58,12 +65,13 @@ const admissionEmployee = async (req: Request) => {
     });
     if (repaired.count > 0) req.recordScope = "SELF";
   }
-  if (!a.isAdmin && (req.recordScope !== "SELF")) throw new ApiError(403, "FORBIDDEN", "Admission access must be limited to assigned applications.");
-  return a;
+  const canAssign = a.isAdmin || manageScope === "ALL";
+  if (!canAssign && req.recordScope !== "SELF") throw new ApiError(403, "FORBIDDEN", "Admission access must be limited to assigned applications.");
+  return { ...a, canAssign };
 };
 const organizationAdmin = async (req: Request) => {
-  const a = await account(req, ["CRM_ORGANIZATION_ADMIN"]);
-  if (req.recordScope !== "ALL") throw new ApiError(403, "FORBIDDEN", "Organization-wide application management is required.");
+  const a = await admissionEmployee(req);
+  if (!a.canAssign) throw new ApiError(403, "FORBIDDEN", "The applications:manage ALL permission is required to assign applications.");
   return a;
 };
 
@@ -99,13 +107,13 @@ admissionRouter.get("/me", withTenant("applications:read"), asyncRoute(async (re
 
 admissionRouter.get("/overview", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const data = await admissionOverview({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin });
+  const data = await admissionOverview({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign });
   sendResponse(res, 200, "Admission overview retrieved.", data);
 }));
 
 admissionRouter.get("/colleges", withTenant("colleges:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const data = a.isAdmin
+  const data = a.canAssign
     ? await tenantPrisma.college.findMany({ where: { organizationId: a.organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, city: true, country: true } })
     : await listAdmissionColleges(a.organizationId, a.userId);
   sendResponse(res, 200, "Assigned colleges retrieved.", data);
@@ -113,11 +121,11 @@ admissionRouter.get("/colleges", withTenant("colleges:read"), asyncRoute(async (
 
 admissionRouter.get("/colleges/:collegeId/applications", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  if (!a.isAdmin && !(await hasAdmissionCollegeAccess(a.organizationId, a.userId, String(req.params.collegeId))))
+  if (!a.canAssign && !(await hasAdmissionCollegeAccess(a.organizationId, a.userId, String(req.params.collegeId))))
     throw new ApiError(403, "FORBIDDEN", "You do not have access to this college.");
   const parsed = listQuery.safeParse({ ...req.query, collegeId: req.params.collegeId });
   if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Provide valid admission filters.");
-  const data = await listAdmissionApplications({ ...parsed.data, organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin });
+  const data = await listAdmissionApplications({ ...parsed.data, organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign });
   sendResponse(res, 200, "College applications retrieved.", data.rows, { page: parsed.data.page, pageSize: parsed.data.pageSize, total: data.total, totalPages: Math.ceil(data.total / parsed.data.pageSize) });
 }));
 
@@ -125,13 +133,13 @@ admissionRouter.get("/applications", withTenant("applications:read"), asyncRoute
   const a = await admissionEmployee(req);
   const parsed = listQuery.safeParse(req.query);
   if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Provide valid admission filters.");
-  const data = await listAdmissionApplications({ ...parsed.data, statusCode: parsed.data.status, examStatusCode: parsed.data.examStatus, organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin });
+  const data = await listAdmissionApplications({ ...parsed.data, statusCode: parsed.data.status, examStatusCode: parsed.data.examStatus, organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign });
   sendResponse(res, 200, "Admission applications retrieved.", data.rows, { page: parsed.data.page, pageSize: parsed.data.pageSize, total: data.total, totalPages: Math.ceil(data.total / parsed.data.pageSize) });
 }));
 
 admissionRouter.get("/applications/:applicationId", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
   if (!application) throw new ApiError(a.isAdmin ? 404 : 403, a.isAdmin ? "NOT_FOUND" : "FORBIDDEN", a.isAdmin ? "Application not found." : "You do not have access to this college application.");
   const { letterFileKey: _privateLetterFileKey, invitationFileKey: _privateInvitationFileKey, visaFileKey: _privateVisaFileKey, ...safeApplication } = application;
   const examOptions = await tenantPrisma.lookupValue.findMany({
@@ -168,8 +176,17 @@ admissionRouter.patch("/applications/:applicationId/status", withTenant("applica
   const a = await admissionEmployee(req);
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid application status.");
+  if (parsed.data.status === "REJECTED" && !parsed.data.remarks?.trim()) throw new ApiError(400, "VALIDATION_ERROR", "Provide a reason when rejecting an application.");
   const result = await updateApplicationStatus({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId), statusCode: parsed.data.status, remarks: parsed.data.remarks });
   sendResponse(res, 200, "Application status updated.", result);
+}));
+
+admissionRouter.get("/applications/:applicationId/assignees", withTenant("applications:manage"), asyncRoute(async (req, res) => {
+  const a = await organizationAdmin(req);
+  const application = await tenantPrisma.collegeApplication.findFirst({ where: { id: String(req.params.applicationId), organizationId: a.organizationId, withdrawnAt: null }, select: { collegeId: true } });
+  if (!application) throw new ApiError(404, "NOT_FOUND", "Application not found.");
+  const rows = await tenantPrisma.employeeCollegeAccess.findMany({ where: { organizationId: a.organizationId, collegeId: application.collegeId, employee: { status: "ACTIVE", role: "ADMISSION" } }, orderBy: [{ employee: { name: "asc" } }, { employeeId: "asc" }], select: { employee: { select: { id: true, name: true, email: true } } } });
+  sendResponse(res, 200, "Employees with access to this college retrieved.", rows.map(({ employee }) => employee));
 }));
 
 admissionRouter.patch("/applications/:applicationId/exam", withTenant("applications:manage"), asyncRoute(async (req, res) => {
@@ -194,22 +211,26 @@ for (const kind of ["invitation", "visa"] as const) {
   }));
   admissionRouter.post(`/applications/:applicationId/${kind}/file`, withTenant("applications:manage"), asyncRoute(async (req, res) => {
     const a = await admissionEmployee(req);
-    const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+    const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
     if (!application) throw new ApiError(404, "NOT_FOUND", "Application not found.");
     const upload = await parseSingleFile(req, { studentDocument: true });
     const fileKey = await storeStudentFile({ organizationId: a.organizationId, studentId: application.studentId, folder: "documents", fileName: upload.fileName, file: upload.file });
     try {
       const field = kind === "invitation" ? "invitationFileKey" : "visaFileKey";
       await tenantTransaction(a.organizationId, async (tx) => {
+        const current = await tx.collegeApplication.findFirst({ where: { id: application.id, organizationId: a.organizationId }, select: { student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, college: { select: { name: true } } } });
+        if (!current) throw new ApiError(404, "NOT_FOUND", "Application not found.");
         await tx.collegeApplication.update({ where: { id: application.id, organizationId: a.organizationId }, data: { [field]: fileKey } });
         await tx.auditLog.create({ data: { organizationId: a.organizationId, actorUserId: a.userId, action: `admission.${kind}_file_uploaded`, recordType: "CollegeApplication", recordId: application.id } });
+        const recipients = [current.student.userId, current.student.lead?.assignedToId];
+        if (recipients.some(Boolean)) await tx.notification.createMany({ data: [...new Set(recipients.filter((id): id is string => Boolean(id)))].map((userId) => ({ organizationId: a.organizationId, userId, type: `admission.${kind}_file_uploaded`, payload: { applicationId: application.id, collegeName: current.college.name, message: `A ${kind} file was uploaded for your application.` } })) });
       });
     } catch (error) { const path = resolveStudentFile(fileKey); if (path) await unlink(path).catch(() => undefined); throw error; }
     sendResponse(res, 201, `${kind} file uploaded.`, { fileName: upload.fileName });
   }));
   admissionRouter.get(`/applications/:applicationId/${kind}/file`, withTenant("applications:read"), asyncRoute(async (req, res) => {
     const a = await admissionEmployee(req);
-    const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+    const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
     const key = application?.[`${kind}FileKey` as "invitationFileKey" | "visaFileKey"];
     if (!key) throw new ApiError(404, "NOT_FOUND", `${kind} file not found.`);
     await sendStudentPreview(res, key);
@@ -218,7 +239,7 @@ for (const kind of ["invitation", "visa"] as const) {
 
 admissionRouter.patch("/students/:studentId/flight-ticket", withTenant("applications:manage"), asyncRoute(async (req, res) => {
   const a = await account(req, ["ADMISSION", "CRM_ORGANIZATION_ADMIN"]);
-  const isManager = a.isAdmin || req.recordScope === "ALL";
+  const isManager = a.isAdmin;
   const parsed = ticketSchema.safeParse(req.body);
   if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Provide valid flight ticket details.");
   const result = await updateStudentTicket({ organizationId: a.organizationId, userId: a.userId, studentId: String(req.params.studentId), isManager, data: { ...parsed.data, departureAt: new Date(parsed.data.departureAt), statusCode: parsed.data.status } });
@@ -227,7 +248,7 @@ admissionRouter.patch("/students/:studentId/flight-ticket", withTenant("applicat
 
 admissionRouter.post("/students/:studentId/flight-ticket/file", withTenant("applications:manage"), asyncRoute(async (req, res) => {
   const a = await account(req, ["ADMISSION", "CRM_ORGANIZATION_ADMIN"]);
-  const isManager = a.isAdmin || req.recordScope === "ALL";
+  const isManager = a.isAdmin;
   const student = await tenantPrisma.student.findFirst({ where: { id: String(req.params.studentId), organizationId: a.organizationId, cancelledAt: null, payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } }, ...(isManager ? {} : { applications: { some: { organizationId: a.organizationId, withdrawnAt: null, assignedToId: a.userId, college: { employeeAccess: { some: { organizationId: a.organizationId, employeeId: a.userId } } } } } }) }, select: { id: true } });
   if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
   const upload = await parseSingleFile(req, { studentDocument: true });
@@ -248,7 +269,7 @@ admissionRouter.post("/students/:studentId/flight-ticket/file", withTenant("appl
 
 admissionRouter.get("/students/:studentId/flight-ticket/file", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await account(req, ["ADMISSION", "CRM_ORGANIZATION_ADMIN"]);
-  const isManager = a.isAdmin || req.recordScope === "ALL";
+  const isManager = a.isAdmin;
   const student = await tenantPrisma.student.findFirst({ where: { id: String(req.params.studentId), organizationId: a.organizationId, cancelledAt: null, payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } }, ...(isManager ? {} : { applications: { some: { organizationId: a.organizationId, withdrawnAt: null, assignedToId: a.userId, college: { employeeAccess: { some: { organizationId: a.organizationId, employeeId: a.userId } } } } } }) }, select: { ticketFileKey: true } });
   if (!student?.ticketFileKey) throw new ApiError(404, "NOT_FOUND", "Flight ticket file not found.");
   await sendStudentPreview(res, student.ticketFileKey);
@@ -256,7 +277,7 @@ admissionRouter.get("/students/:studentId/flight-ticket/file", withTenant("appli
 
 admissionRouter.post("/applications/:applicationId/letter", withTenant("applications:manage"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
   if (!application) throw new ApiError(a.isAdmin ? 404 : 403, a.isAdmin ? "NOT_FOUND" : "FORBIDDEN", a.isAdmin ? "Application not found." : "You do not have access to this college application.");
   const upload = await parseSingleFile(req, { studentDocument: true });
   const detected = detectStudentDocumentType(upload.file);
@@ -308,7 +329,7 @@ admissionRouter.delete("/applications/:applicationId/assignment", withTenant("ap
 
 admissionRouter.get("/applications/:applicationId/letter/file", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
   if (!application) throw new ApiError(a.isAdmin ? 404 : 403, a.isAdmin ? "NOT_FOUND" : "FORBIDDEN", a.isAdmin ? "Admission letter not found." : "You do not have access to this college application.");
   if (!application.letterReceivedAt) throw new ApiError(404, "NOT_FOUND", "Admission letter not found.");
   const document = await tenantPrisma.studentDocument.findFirst({
@@ -322,11 +343,38 @@ admissionRouter.get("/applications/:applicationId/letter/file", withTenant("appl
 
 admissionRouter.get("/applications/:applicationId/documents/:documentId/file", withTenant("applications:read"), asyncRoute(async (req, res) => {
   const a = await admissionEmployee(req);
-  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, applicationId: String(req.params.applicationId) });
+  const application = await getAdmissionApplication({ organizationId: a.organizationId, userId: a.userId, isAdmin: a.isAdmin, canAssign: a.canAssign, applicationId: String(req.params.applicationId) });
   if (!application) throw new ApiError(a.isAdmin ? 404 : 403, a.isAdmin ? "NOT_FOUND" : "FORBIDDEN", a.isAdmin ? "Application not found." : "You do not have access to this college application.");
   const document = await tenantPrisma.studentDocument.findFirst({ where: { id: String(req.params.documentId), organizationId: a.organizationId, studentId: application.studentId }, select: { storageProvider: true, fileKey: true, cloudinaryPublicId: true, cloudinaryResourceType: true, cloudinaryFormat: true } });
   if (!document) throw new ApiError(404, "NOT_FOUND", "Document not found.");
   await sendStudentDocumentPreview(res, document);
+}));
+
+admissionRouter.patch("/applications/:applicationId/documents/:documentId/review", withTenant("applications:manage"), asyncRoute(async (req, res) => {
+  const a = await admissionEmployee(req);
+  const parsed = z.object({ status: z.enum(["UNDER_REVIEW", "APPROVED", "REJECTED", "RE_UPLOAD_REQUIRED"]), reason: z.string().trim().max(2000).optional() }).strict().safeParse(req.body);
+  if (!parsed.success)
+    throw new ApiError(400, "VALIDATION_ERROR", "Choose a document status and provide a reason when rejecting or requesting re-upload.");
+  if (["REJECTED", "RE_UPLOAD_REQUIRED"].includes(parsed.data.status) && !parsed.data.reason?.trim())
+    throw new ApiError(400, "VALIDATION_ERROR", "Choose a document status and provide a reason when rejecting or requesting re-upload.");
+  const application = await tenantPrisma.collegeApplication.findFirst({ where: { id: String(req.params.applicationId), organizationId: a.organizationId, withdrawnAt: null }, select: { id: true, studentId: true } });
+  if (!application) throw new ApiError(404, "NOT_FOUND", "Application not found.");
+  const result = await tenantTransaction(a.organizationId, async (tx) => {
+    if (!a.canAssign) {
+      const assigned = await tx.collegeApplication.findFirst({ where: { organizationId: a.organizationId, studentId: application.studentId, withdrawnAt: null, assignedToId: a.userId, college: { employeeAccess: { some: { organizationId: a.organizationId, employeeId: a.userId } } } }, select: { id: true } });
+      if (!assigned) throw new ApiError(403, "FORBIDDEN", "You must be assigned to this student and have access to one of their colleges to review shared documents.");
+    }
+    const document = await tx.studentDocument.findFirst({ where: { id: String(req.params.documentId), organizationId: a.organizationId, studentId: application.studentId }, select: { id: true, status: { select: { code: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } } } });
+    if (!document) throw new ApiError(404, "NOT_FOUND", "Document not found.");
+    const status = await tx.lookupValue.findFirst({ where: { organizationId: a.organizationId, category: "student_document_status", code: parsed.data.status, isActive: true }, select: { id: true, code: true, label: true } });
+    if (!status) throw new ApiError(409, "CONFIGURATION_ERROR", `Document status ${parsed.data.status} is not configured for this organization.`);
+    await tx.studentDocument.update({ where: { id: document.id, organizationId: a.organizationId }, data: { statusId: status.id, reviewedById: a.userId, reviewedAt: new Date(), rejectReason: ["REJECTED", "RE_UPLOAD_REQUIRED"].includes(status.code) ? parsed.data.reason!.trim() : null, remarks: parsed.data.reason?.trim() ?? null } });
+    await tx.auditLog.create({ data: { organizationId: a.organizationId, actorUserId: a.userId, action: "admission.student_document_reviewed", recordType: "StudentDocument", recordId: document.id, metadata: { from: document.status?.code ?? null, to: status.code, reason: parsed.data.reason?.trim() ?? null, applicationId: application.id } } });
+    const recipients = [document.student.userId, document.student.lead?.assignedToId];
+    if (recipients.some(Boolean)) await tx.notification.createMany({ data: [...new Set(recipients.filter((id): id is string => Boolean(id)))].map((userId) => ({ organizationId: a.organizationId, userId, type: "admission.student_document_reviewed", payload: { applicationId: application.id, documentId: document.id, status: status.code, reason: parsed.data.reason?.trim() ?? "", message: `A student document was marked ${status.label}.${parsed.data.reason?.trim() ? ` Reason: ${parsed.data.reason.trim()}` : ""}` } })) });
+    return { id: document.id, status: { code: status.code, label: status.label }, reason: parsed.data.reason?.trim() ?? null };
+  });
+  sendResponse(res, 200, "Student document review saved.", result);
 }));
 
 admissionRouter.post("/applications/:applicationId/withdraw-and-replace", withTenant("applications:manage"), asyncRoute(async (req, res) => {

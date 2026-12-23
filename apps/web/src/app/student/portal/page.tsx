@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../../lib/api";
 import { StudentDocumentPreview } from "../../../components/student-document-preview";
+import { NotificationBell } from "../../../components/notification-bell";
 import {
   workspaceApi,
   type StudentPortalData,
@@ -239,6 +240,7 @@ export default function StudentPortalPage() {
   return (
     <main className="mx-auto max-w-5xl p-5 md:p-9">
       {data.registrationConfirmed && <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 font-semibold text-emerald-800">Registration confirmed</div>}
+      <div className="mb-3 flex justify-end"><NotificationBell fallbackHref="/student/portal" /></div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[.14em] text-teal-700">
@@ -425,7 +427,7 @@ export default function StudentPortalPage() {
         </section>
 
         <section className={card}>
-          <h2 className="font-semibold">Payment</h2>
+          <h2 id="payment-proof" className="font-semibold">Payment Proof</h2>
           <p className="mt-1 text-xs text-slate-500">
             Upload a screenshot or receipt for registration or remaining fees.
           </p>
@@ -440,12 +442,12 @@ export default function StudentPortalPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium">
-                      {label(payment.stage)} · ₹{payment.amount.toFixed(2)}
+                      {label(payment.stage)} · {payment.hasProof ? `Submitted ₹${payment.amount.toFixed(2)}` : "Not submitted"}{payment.amountPaid !== null && ` · Received ₹${payment.amountPaid.toFixed(2)}`}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusClass(payment.status)}`}
                     >
-                      {label(payment.status)}
+                      {payment.hasProof ? label(payment.status) : "Not submitted"}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
@@ -521,7 +523,7 @@ export default function StudentPortalPage() {
               />
             </label>
             <button className={button} disabled={uploadingPayment}>
-              {uploadingPayment ? "Uploading…" : "Submit payment proof"}
+              {uploadingPayment ? "Uploading…" : payments.some((payment) => payment.status === "REJECTED") ? "Re-upload payment proof" : "Submit payment proof"}
             </button>
           </form>
         </section>

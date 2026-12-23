@@ -4,7 +4,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 
 process.env.DATABASE_URL ??=
-  "postgresql://crm_app:test@127.0.0.1:5432/crm_test";
+  "postgresql://crm_app:test@127.0.0.1:5432/crm_permissions_test";
 process.env.JWT_ACCESS_SECRET ??=
   "test-access-secret-with-at-least-32-characters";
 process.env.JWT_REFRESH_SECRET ??=
@@ -85,6 +85,7 @@ const { collegeRouter } = await import("./colleges/routes.js");
 const { platformRouter } = await import("./platform/routes.js");
 const { rolesRouter } = await import("./roles/routes.js");
 const { lookupRouter } = await import("./lookups/routes.js");
+const { notificationRouter } = await import("./notifications/routes.js");
 
 test("registered permission middleware is marked as using the shared resolver", () => {
   for (const router of [
@@ -99,6 +100,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     collegeRouter,
     rolesRouter,
     lookupRouter,
+    notificationRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -292,7 +294,12 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       accountPaymentRouter as unknown as RouterLike,
       "/api/organization/payments",
     ),
-    ["PATCH /api/organization/payments/:paymentId/verify"],
+    [
+      "GET /api/organization/payments",
+      "GET /api/organization/payments/counts",
+      "GET /api/organization/payments/:paymentId/proof",
+      "PATCH /api/organization/payments/:paymentId/verify",
+    ].sort(),
   );
   assert.deepEqual(
     routeRegistry(
@@ -350,6 +357,13 @@ test("lookup routers expose lookup values and field binding handlers", () => {
       "POST /api/organization/lookups",
       "PUT /api/organization/lookups/field-bindings/:fieldKey",
     ].sort(),
+  );
+});
+
+test("notification handlers expose list and mark-as-read endpoints", () => {
+  assert.deepEqual(
+    routeRegistry(notificationRouter as unknown as RouterLike, "/api/notifications"),
+    ["GET /api/notifications", "PATCH /api/notifications/:notificationId/read"],
   );
 });
 

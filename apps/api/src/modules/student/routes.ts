@@ -28,7 +28,12 @@ const actor = (req: Request) => {
   return { organizationId: auth.organizationId, userId: auth.userId };
 };
 const requireInternalWorkspace = (req: Request) => {
-  if ((req as AuthRequest).workspaceType === "SAAS") throw new ApiError(403, "FORBIDDEN", "Student features are only available in Internal CRM.");
+  if ((req as AuthRequest).workspaceType === "SAAS")
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "Student features are only available in Internal CRM.",
+    );
 };
 
 const preferencesSchema = z.object({
@@ -161,25 +166,51 @@ studentRouter.get(
   }),
 );
 
-studentRouter.get("/me/admissions/:applicationId/:kind/file", withTenant(), asyncRoute(async (req, res) => {
-  requireInternalWorkspace(req);
-  const { organizationId, userId } = actor(req);
-  const kind = String(req.params.kind);
-  if (kind !== "invitation" && kind !== "visa") throw new ApiError(404, "NOT_FOUND", "File not found.");
-  const student = await tenantPrisma.student.findFirst({ where: service.studentFlightFileWhere(organizationId, userId), select: { id: true } });
-  const app = student && await tenantPrisma.collegeApplication.findFirst({ where: service.studentAdmissionFileWhere(organizationId, student.id, String(req.params.applicationId)), select: { invitationFileKey: true, visaFileKey: true } });
-  const key = kind === "invitation" ? app?.invitationFileKey : app?.visaFileKey;
-  if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
-  await sendStudentPreview(res, key);
-}));
+studentRouter.get(
+  "/me/admissions/:applicationId/:kind/file",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const kind = String(req.params.kind);
+    if (kind !== "invitation" && kind !== "visa" && kind !== "letter")
+      throw new ApiError(404, "NOT_FOUND", "File not found.");
+    const student = await tenantPrisma.student.findFirst({
+      where: service.studentFlightFileWhere(organizationId, userId),
+      select: { id: true },
+    });
+    const app =
+      student &&
+      (await tenantPrisma.collegeApplication.findFirst({
+        where: service.studentAdmissionFileWhere(
+          organizationId,
+          student.id,
+          String(req.params.applicationId),
+        ),
+        select: { invitationFileKey: true, visaFileKey: true, letterFileKey: true },
+      }));
+    const key =
+      kind === "invitation" ? app?.invitationFileKey : kind === "visa" ? app?.visaFileKey : app?.letterFileKey;
+    if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
+    await sendStudentPreview(res, key, req.query.download === "1");
+  }),
+);
 
-studentRouter.get("/me/flight-ticket/file", withTenant(), asyncRoute(async (req, res) => {
-  requireInternalWorkspace(req);
-  const { organizationId, userId } = actor(req);
-  const student = await tenantPrisma.student.findFirst({ where: service.studentFlightFileWhere(organizationId, userId), select: { ticketFileKey: true } });
-  if (!student?.ticketFileKey) throw new ApiError(404, "NOT_FOUND", "File not found.");
-  await sendStudentPreview(res, student.ticketFileKey);
-}));
+studentRouter.get(
+  "/me/flight-ticket/file",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    const student = await tenantPrisma.student.findFirst({
+      where: service.studentFlightFileWhere(organizationId, userId),
+      select: { ticketFileKey: true },
+    });
+    if (!student?.ticketFileKey)
+      throw new ApiError(404, "NOT_FOUND", "File not found.");
+    await sendStudentPreview(res, student.ticketFileKey);
+  }),
+);
 
 studentRouter.put(
   "/me/preferences",
@@ -290,8 +321,9 @@ studentRouter.get(
       "document",
       String(req.params.id),
     );
-    if (!("storageProvider" in file)) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentDocumentPreview(res, file);
+    if (!("storageProvider" in file))
+      throw new ApiError(404, "NOT_FOUND", "File not found.");
+    await sendStudentDocumentPreview(res, file, req.query.download === "1");
   }),
 );
 
@@ -307,7 +339,8 @@ studentRouter.get(
       "payment",
       String(req.params.id),
     );
-    if (!("path" in file) || typeof file.path !== "string") throw new ApiError(404, "NOT_FOUND", "File not found.");
+    if (!("path" in file) || typeof file.path !== "string")
+      throw new ApiError(404, "NOT_FOUND", "File not found.");
     res.type("application/octet-stream");
     res.download(file.path, "payment-proof", (error) => {
       if (error) next(error);

@@ -7,9 +7,10 @@
         "build": "tsc -p tsconfig.json",
         "start": "node dist/index.js",
         "lint": "tsc --noEmit",
-        "test": "npm run build && node --env-file=../../.env.test --test --test-reporter=dot \"dist/**/*.test.js\"",
-        "test:tenant-db": "node --env-file=../../.env --test src/lib/tenant-relationships.integration.test.mjs",
-        "seed:admission-lookups:test": "node --env-file=.env.test dist/modules/admissions/seed-existing-lookups.js"
+        "test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test --test-reporter=dot \"dist/**/*.test.js\"",
+        "test:tenant-db": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test src/lib/tenant-relationships.integration.test.mjs",
+        "seed:admission-lookups:test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test dist/modules/admissions/seed-payment-lookups-test.js",
+        "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js"
     },
     "dependencies": {
         "@crm/shared": "*",

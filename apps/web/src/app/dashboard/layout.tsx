@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { workspaceApi } from "../../lib/crm-workspace";
+import { NotificationBell } from "../../components/notification-bell";
 import {
   isWorkspaceRouteAllowed,
   isInternalWorkspace,
@@ -209,6 +210,7 @@ export default function DashboardLayout({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <NotificationBell />
             <Link
               href="/dashboard/security"
               className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50"

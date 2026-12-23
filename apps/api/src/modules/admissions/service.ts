@@ -1,5 +1,6 @@
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -11,6 +12,7 @@ export const buildAdmissionApplicationWhere = (input: {
   organizationId: string;
   userId: string;
   isAdmin: boolean;
+  canAssign?: boolean;
   collegeId?: string;
   preference?: number;
   statusCode?: string;
@@ -20,7 +22,12 @@ export const buildAdmissionApplicationWhere = (input: {
   organizationId: input.organizationId,
   withdrawnAt: null,
   student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE },
-  ...(input.isAdmin ? {} : {
+  ...(input.isAdmin ? {} : input.canAssign ? {
+    OR: [
+      { assignedToId: null },
+      { assignedToId: input.userId, college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } },
+    ],
+  } : {
     assignedToId: input.userId,
     college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } },
   }),
@@ -77,6 +84,7 @@ export const getAdmissionApplication = async (input: {
   organizationId: string;
   userId: string;
   isAdmin: boolean;
+  canAssign?: boolean;
   applicationId: string;
 }) => tenantPrisma.collegeApplication.findFirst({
   where: { ...buildAdmissionApplicationWhere(input), id: input.applicationId },
@@ -106,7 +114,7 @@ export const getAdmissionApplication = async (input: {
           orderBy: { createdAt: "desc" },
           select: {
             id: true, fileName: true, mimeType: true, version: true, createdAt: true,
-            docType: { select: { label: true, code: true } }, status: { select: { label: true } },
+            docType: { select: { label: true, code: true } }, status: { select: { code: true, label: true } }, rejectReason: true,
           },
         },
       },
@@ -139,7 +147,7 @@ export const hasAdmissionCollegeAccess = (organizationId: string, userId: string
   }).then(Boolean);
 
 export const listAdmissionApplications = async (input: {
-  organizationId: string; userId: string; isAdmin: boolean; collegeId?: string;
+  organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; collegeId?: string;
   preference?: number; statusCode?: string; examStatusCode?: string; search?: string;
   page: number; pageSize: number;
 }) => {
@@ -163,12 +171,17 @@ export const listAdmissionApplications = async (input: {
   return { rows, total };
 };
 
-export const admissionOverview = async (input: { organizationId: string; userId: string; isAdmin: boolean }) => {
+export const admissionOverview = async (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean }) => {
   const where = {
     organizationId: input.organizationId,
     withdrawnAt: null,
     student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE },
-    ...(input.isAdmin ? {} : {
+    ...(input.isAdmin ? {} : input.canAssign ? {
+      OR: [
+        { assignedToId: null },
+        { assignedToId: input.userId, college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } },
+      ],
+    } : {
       assignedToId: input.userId,
       college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } },
     }),
@@ -215,10 +228,11 @@ export const admissionProfile = async (organizationId: string, userId: string) =
     select: { id: true, name: true, email: true, role: true, branchLinks: { select: { branch: { select: { branchName: true } } } } },
   });
   if (!user) throw new ApiError(404, "NOT_FOUND", "Profile not found.");
-  const colleges = user.role === "CRM_ORGANIZATION_ADMIN"
+  const canAssign = user.role === "CRM_ORGANIZATION_ADMIN" || await getUserEffectivePermissionScope(tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient, organizationId, userId, "applications:manage") === "ALL";
+  const colleges = canAssign
     ? await tenantPrisma.college.findMany({ where: { organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, city: true, country: true } })
     : await listAdmissionColleges(organizationId, userId);
-  return { ...user, colleges, canAssign: user.role === "CRM_ORGANIZATION_ADMIN" };
+  return { ...user, colleges, canAssign, canWithdraw: user.role === "CRM_ORGANIZATION_ADMIN" };
 };
 
 const notifyPeople = async (
@@ -255,9 +269,10 @@ export const updateApplicationStatusInTransaction = async (tx: Tx, input: {
   if (application.statusId === status.id && input.remarks === undefined) return application;
   await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: { statusId: status.id, ...(input.remarks !== undefined ? { remarks: input.remarks } : {}) } });
   await tx.collegeApplicationHistory.create({
-    data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: "APPLICATION_STATUS", previousValue: application.status?.code ?? null, newValue: status.code, studentMessage: `Your ${application.preference === 1 ? "first" : "second"} preference application status changed to ${status.label}.`, internalRemarks: input.remarks ?? null },
+    data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: "APPLICATION_STATUS", previousValue: application.status?.code ?? null, newValue: status.code, studentMessage: `Your ${application.preference === 1 ? "first" : "second"} preference application status changed to ${status.label}.${input.remarks?.trim() ? ` Reason: ${input.remarks.trim()}` : ""}`, internalRemarks: input.remarks ?? null },
   });
-  await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.application_status_updated", recordType: "CollegeApplication", recordId: application.id, metadata: { from: application.status?.code ?? null, to: status.code } } });
+  await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.application_status_updated", recordType: "CollegeApplication", recordId: application.id, metadata: { from: application.status?.code ?? null, to: status.code, reason: input.remarks?.trim() ?? null } } });
+  await notifyPeople(tx, input.organizationId, [application.student.userId, application.student.lead?.assignedToId], "admission.application_status_updated", { applicationId: application.id, status: status.code, message: `Application status changed to ${status.label}.${input.remarks?.trim() ? ` Reason: ${input.remarks.trim()}` : ""}` });
   return { id: application.id, status: { code: status.code, label: status.label } };
 };
 
@@ -341,6 +356,7 @@ export const assignApplicationInTransaction = async (tx: Tx, input: {
   await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: { assignedToId: employee.id } });
   await tx.collegeApplicationAssignmentHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, previousAssigneeId: application.assignedToId, newAssigneeId: employee.id, changedById: input.actorUserId } });
   await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.actorUserId, action: application.assignedToId ? "admission.application_reassigned" : "admission.application_assigned", recordType: "CollegeApplication", recordId: application.id, metadata: { from: application.assignedToId, to: employee.id } } });
+  await notifyPeople(tx, input.organizationId, [employee.id], "admission.application_assigned", { applicationId: application.id, message: "An application was assigned to you." });
   return { id: application.id, assignedToId: employee.id };
 };
 

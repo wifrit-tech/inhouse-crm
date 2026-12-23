@@ -1,7 +1,7 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import test from "node:test";
 process.env.DATABASE_URL ??=
-  "postgresql://crm_app:test@127.0.0.1:5432/crm_test";
+  "postgresql://crm_app:test@127.0.0.1:5432/crm_permissions_test";
 process.env.JWT_ACCESS_SECRET ??=
   "test-access-secret-with-at-least-32-characters";
 process.env.JWT_REFRESH_SECRET ??=
