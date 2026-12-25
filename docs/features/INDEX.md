@@ -8,7 +8,7 @@
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
 | Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
-| Admission portal                  | In progress | `/api/organization/admissions/*`, `/api/organization/payments/:paymentId/verify` | [Admission portal](admission-portal.md) |
+| Admission portal                  | In progress | `/api/organization/admissions/*`, `/api/organization/payments/:paymentId/verify` (`applications:manage` or `students:write` for assigned updates; `applications:manage ALL` for assignment management) | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
@@ -21,3 +21,4 @@
 | Database configuration          | In progress | Runtime / Prisma CLI                         | [Database configuration](database-configuration.md)                                                   |
 
 For the API module documentation catalog, see [docs/README.md](../README.md). Statuses reflect the documentation's stated test coverage; they do not mean every endpoint has complete end-to-end tests.
+| Branch management and lead distribution | In progress | `/api/organization/branches/*` | [Branch management](branch-management.md) |

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { isValidElement, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { LookupsPanel } from "../../../components/lookups-panel";
@@ -18,6 +18,7 @@ import {
   type DynamicImportWizardStep,
 } from "../../../lib/crm-workspace";
 import LeadImportWizard from "../../../components/lead-import-wizard";
+import { useConfirm, useToast, safeUserMessage } from "../../../components/ui";
 
 const titleByModule: Record<string, string> = {
   leads: "Leads",
@@ -102,6 +103,8 @@ const unwrapList = <T,>(value: unknown): T[] =>
       : [];
 
 export default function WorkspaceModulePage() {
+  const confirm = useConfirm();
+  const toast = useToast();
   const params = useParams<{ module: string }>();
   const router = useRouter();
   const sectionKey = params.module;
@@ -426,7 +429,7 @@ export default function WorkspaceModulePage() {
         const result = await workspaceApi.importJob(jobIdWizard);
         if (!active) return;
         const job = result.data as Record<string, unknown>;
-        setFormWizard((prev) => ({ ...prev, stage: job.status as any }));
+        setFormWizard((prev) => ({ ...prev, stage: String(job.status ?? "") as DynamicImportFormValues["stage"] }));
         const status = String(job.status ?? "").toUpperCase();
         if (!["COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED"].includes(status))
           return;
@@ -460,16 +463,15 @@ export default function WorkspaceModulePage() {
     try {
       await action();
       setNotice(success);
+      toast({ title: success, tone: "success" });
       setLoading(true);
       await load();
       return true;
     } catch (reason) {
       const status = reason instanceof WorkspaceError ? reason.status : 0;
-      setError(
-        reason instanceof Error
-          ? `${reason.message}${status === 403 ? " Ask an organization administrator to grant this role permission." : ""}`
-          : "The action could not be completed.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "The action could not be completed.");
+      setError(`${message}${status === 403 ? " Ask an organization administrator to grant this role permission." : ""}`);
+      toast({ title: message, tone: "error" });
       return false;
     } finally {
       setBusy(false);
@@ -478,6 +480,8 @@ export default function WorkspaceModulePage() {
 
   async function createLead(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
+    if (leadForm.phone && !/^\+?[0-9][0-9\s().-]{5,19}$/.test(leadForm.phone.trim())) { setError("Enter a valid international phone number."); return; }
     const body = {
       name: leadForm.name,
       phone: leadForm.phone || undefined,
@@ -526,6 +530,7 @@ export default function WorkspaceModulePage() {
   }
   async function saveLead(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     if (!editingLead) return;
     if (!editValues.name.trim()) {
       setError("Enter a name for this lead.");
@@ -535,13 +540,8 @@ export default function WorkspaceModulePage() {
       setError("Enter a phone number or email address.");
       return;
     }
-    if (
-      editValues.phone &&
-      !/^(?:\+?91[- ]?)?[6-9]\d{9}$/.test(
-        editValues.phone.replace(/[()]/g, "").trim(),
-      )
-    ) {
-      setError("Enter a valid Indian phone number.");
+    if (editValues.phone && !/^\+?[0-9][0-9\s().-]{5,19}$/.test(editValues.phone.trim())) {
+      setError("Enter a valid international phone number.");
       return;
     }
     if (statusValue === "LOST" && !lostReason.trim()) {
@@ -584,7 +584,7 @@ export default function WorkspaceModulePage() {
       setBusy(false);
     }
   }
-  const closeLeadDetails = useCallback(() => {
+  const closeLeadDetails = useCallback(async () => {
     const changed =
       leadEditMode &&
       editingLead &&
@@ -600,11 +600,11 @@ export default function WorkspaceModulePage() {
         lostReason !==
           ((editingLead as Lead & { lostReason?: string | null }).lostReason ??
             ""));
-    if (changed && !window.confirm("Discard your unsaved changes?")) return;
+    if (changed && !(await confirm({ title: "Discard changes", description: "Discard your unsaved changes?" }))) return;
     setEditingLead(null);
     setLeadEditMode(false);
     setError("");
-  }, [editValues, editingLead, leadEditMode, lostReason, statusValue]);
+  }, [confirm, editValues, editingLead, leadEditMode, lostReason, statusValue]);
   useEffect(() => {
     if (!editingLead) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -780,6 +780,8 @@ export default function WorkspaceModulePage() {
                 <Field title="Phone number">
                   <input
                     required={!leadForm.email}
+                    type="tel"
+                    autoComplete="tel"
                     className={input}
                     value={leadForm.phone}
                     onChange={(e) =>
@@ -1532,8 +1534,8 @@ export default function WorkspaceModulePage() {
                       <button
                         disabled={!hasPermission("leads:update")}
                         className="rounded-lg px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50"
-                        onClick={() => {
-                          if (window.confirm("Cancel this follow-up?"))
+                        onClick={async () => {
+                          if (await confirm({ title: "Cancel follow-up", description: "Cancel this follow-up?" }))
                             void runAction(
                               () =>
                                 workspaceApi.updateFollowUp(
@@ -1722,12 +1724,12 @@ export default function WorkspaceModulePage() {
               </div>
               <div className="mt-4 divide-y divide-slate-100">
                 {Object.entries(editingEmployee.permissions.reduce<Record<string, typeof editingEmployee.permissions>>((groups, item) => {
-                  const module = item.permission.split(":")[0] ?? "other";
-                  (groups[module] ??= []).push(item);
+                  const sectionName = item.permission.split(":")[0] ?? "other";
+                  (groups[sectionName] ??= []).push(item);
                   return groups;
-                }, {})).map(([module, items]) => (
-                  <div key={module} className="py-4">
-                    <h3 className="text-sm font-semibold capitalize text-slate-800">{module.replaceAll("_", " ")}</h3>
+                }, {})).map(([sectionName, items]) => (
+                  <div key={sectionName} className="py-4">
+                    <h3 className="text-sm font-semibold capitalize text-slate-800">{sectionName.replaceAll("_", " ")}</h3>
                     <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                       {items.map((item) => {
                         const enabled = permissionDraft.includes(item.permission);
@@ -2136,12 +2138,8 @@ export default function WorkspaceModulePage() {
               <button
                 disabled={!hasPermission("security:sessions")}
                 className="rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Sign out all devices, including this one? You will need to sign in again.",
-                    )
-                  )
+                onClick={async () => {
+                  if (await confirm({ title: "Sign out all devices", description: "Sign out all devices, including this one? You will need to sign in again." }))
                     void workspaceApi
                       .revokeAllSessions()
                       .then(() => router.push("/login"))
@@ -2187,8 +2185,8 @@ export default function WorkspaceModulePage() {
                     <button
                       disabled={!hasPermission("security:sessions")}
                       className={secondary}
-                      onClick={() => {
-                        if (window.confirm("Sign out this device?"))
+                      onClick={async () => {
+                        if (await confirm({ title: "Sign out device", description: "Sign out this device?" }))
                           void runAction(
                             () =>
                               workspaceApi.revokeSession(String(session.id)),
@@ -2292,7 +2290,7 @@ function Field({
 }) {
   return (
     <label className="block text-sm font-medium text-slate-700">
-      {title}
+      {title}{isValidElement<{ required?: boolean }>(children) && children.props.required && <span className="ml-1 text-rose-700" aria-label="required">*</span>}
       {children}
     </label>
   );
@@ -2400,6 +2398,7 @@ function RolesPanel({
     success: string,
   ) => Promise<boolean>;
 }) {
+  const confirm = useConfirm();
   const [creating, setCreating] = useState(false);
   const [newRole, setNewRole] = useState({
     name: "",
@@ -2548,12 +2547,8 @@ function RolesPanel({
                       </button>
                       <button
                         className="text-xs font-semibold text-rose-700"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Delete the custom role “${role.name}”?`,
-                            )
-                          )
+                        onClick={async () => {
+                          if (await confirm({ title: "Delete custom role", description: `Delete the custom role “${role.name}”?` }))
                             void act(
                               () => workspaceApi.deleteRole(role.id),
                               "Custom role deleted.",

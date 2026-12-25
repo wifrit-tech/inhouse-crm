@@ -10,6 +10,7 @@
         "test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test --test-reporter=dot \"dist/**/*.test.js\"",
         "test:tenant-db": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test src/lib/tenant-relationships.integration.test.mjs",
         "seed:admission-lookups:test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test dist/modules/admissions/seed-payment-lookups-test.js",
+        "seed:admission-lookups:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/admissions/seed-existing-lookups.js",
         "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js"
     },
     "dependencies": {

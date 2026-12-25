@@ -43,6 +43,7 @@ export default function InternalStudentPortal({
   const [form, setForm] = useState<Record<string, string>>({});
   const [collegeIds, setCollegeIds] = useState<string[]>([]);
   const [countryIds, setCountryIds] = useState<string[]>([]);
+  const [paymentAmount, setPaymentAmount] = useState("");
 
   useEffect(() => {
     const p = data.profile;
@@ -78,6 +79,7 @@ export default function InternalStudentPortal({
           "",
       ),
     );
+    setPaymentAmount(String(data.payments?.find((item) => item.stage === "REGISTRATION")?.amount ?? ""));
   }, [data]);
 
   const firstPreference = useMemo(
@@ -274,21 +276,21 @@ export default function InternalStudentPortal({
     if (section === "Updates")
       return (
         <section className={`${card} mx-auto max-w-3xl`}>
-          <h2 className="font-semibold">Admission updates</h2>
+          <h2 className="font-semibold">Updates</h2>
           <p className="mt-1 text-sm text-slate-500">
             Recent application, exam, invitation, visa, and letter changes.
           </p>
           <div className="mt-4 space-y-2">{data.preferences?.map((preference) => <div key={preference.id} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">{preference.college?.name ?? "College application"}</p><p>Application: {preference.status?.label ?? "Created"}</p>{preference.statusReason && <p className="mt-1 text-rose-700">{preference.statusReason}</p>}<p className="mt-1">Invitation: {preference.invitationStatus?.label ?? "Pending"} · Visa: {preference.visaStatus?.label ?? "Pending"}</p><div className="mt-1 flex gap-3">{preference.letterFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.letterFileUrl}?download=1`} download>Admission file</a>}{preference.invitationFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.invitationFileUrl}?download=1`} download>Invitation file</a>}{preference.visaFileUrl && <a className="font-semibold text-teal-800" href={`${api}${preference.visaFileUrl}?download=1`} download>Visa file</a>}</div></div>)}{data.profile?.flightTicket?.status && <div className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Flight ticket · {data.profile.flightTicket.status.label}</p><p>{data.profile.flightTicket.airline} {data.profile.flightTicket.flightNumber} · {data.profile.flightTicket.fromAirport} → {data.profile.flightTicket.toAirport}</p>{data.profile.flightTicket.fileUrl && <a className="mt-1 inline-block font-semibold text-teal-800" href={`${api}${data.profile.flightTicket.fileUrl}?download=1`} download>Download flight ticket</a>}</div>}</div>
           {(data.updates ?? []).length === 0 ? (
             <p className="mt-5 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
-              No admission updates yet.
+              No updates yet.
             </p>
           ) : (
             <ol className="mt-4 divide-y divide-slate-100">
               {data.updates?.map((update) => (
                 <li key={update.id} className="py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-medium">{update.collegeName}</p>
+                    <p className="font-medium">{update.collegeName || update.event}</p>
                     <time className="text-xs text-slate-500">
                       {new Intl.DateTimeFormat("en-IN", {
                         dateStyle: "medium",
@@ -727,6 +729,11 @@ export default function InternalStudentPortal({
       return (
         <section className={card}>
           <h2 className="font-semibold">File Upload</h2>
+          <div className="my-4 rounded-xl border border-teal-200 bg-teal-50 p-4">
+            <p className="font-medium">Payment Proof</p>
+            <p className="mt-1 text-sm text-slate-600">JPG, PNG, or PDF up to 2 MB. Files are stored privately.</p>
+            {(() => { const payment = data.payments?.find((item) => item.stage === "REGISTRATION"); const canUpload = !payment || payment.status === "REJECTED" || !payment.hasProof; return <div className="mt-2 flex flex-wrap items-center gap-3"><span className="text-sm">Status: {data.registrationConfirmed ? "Confirmed" : payment?.status ?? "Not submitted"}{payment?.remarks ? ` · ${payment.remarks}` : ""}</span>{payment?.proofUrl && <a className="text-sm text-teal-700" href={`${api}${payment.proofUrl}`} target="_blank" rel="noreferrer">View submitted proof</a>}{canUpload && <label className="text-sm">Amount paid<input aria-label="Registration amount paid" type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} className="ml-2 w-32 rounded border px-2 py-1" /></label>}{canUpload && <label className="text-sm text-teal-700">{uploading === "payment-proof" ? "Uploading…" : payment?.status === "REJECTED" ? "Upload again" : "Upload payment proof"}<input className="sr-only" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" onChange={async (event) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; if (file.size > 2 * 1024 * 1024) { setError("Payment proof must be 2 MB or smaller."); return; } if (!paymentAmount || Number(paymentAmount) <= 0) { setError("Enter the amount paid before uploading proof."); return; } setUploading("payment-proof"); setError(""); setNotice(""); try { const result = await workspaceApi.uploadStudentPaymentProof(file, Number(paymentAmount)); setNotice("Payment proof submitted for verification."); if (result.data) setData((current) => ({ ...current, payments: [result.data as NonNullable<typeof current.payments>[number], ...(current.payments ?? []).filter((item) => item.stage !== "REGISTRATION")] })); else await refresh(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not upload payment proof."); } finally { setUploading(null); } }} /></label>}</div>; })()}
+          </div>
           <p className="mt-1 text-sm text-slate-500">
             PDF, JPG, PNG, DOC, or DOCX files up to 200 KB.
           </p>

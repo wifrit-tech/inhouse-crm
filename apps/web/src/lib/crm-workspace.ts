@@ -342,7 +342,7 @@ export type StudentPaymentItem = {
   hasProof: boolean;
   proofUrl: string | null;
 };
-export type AccountPayment = { id: string; studentId: string; stage: string; amount: number; amountPaid: number | null; utr: string | null; proofFileKey: string; attemptNo: number; status: string; remarks: string | null; rejectionReason: string | null; student: { fullName: string; registrationId: string; phone: string } };
+export type AccountPayment = { id: string; studentId: string; stage: string; amount: number; amountPaid: number | null; utr: string | null; hasProof: boolean; attemptNo: number; status: string; remarks: string | null; rejectionReason: string | null; createdAt: string; student: { fullName: string; registrationId: string; phone: string } };
 export type AccountPaymentsResponse = { payments: AccountPayment[]; canDecide: boolean };
 export type WorkspaceNotification = { id: string; type: string; payload: Record<string, unknown>; readAt: string | null; createdAt: string };
 
@@ -535,6 +535,13 @@ export const workspaceApi = {
     if (docTypeId) form.set("docTypeId", docTypeId);
     return uploadRequest<StudentDocumentItem>("/api/student/me/documents", form);
   },
+    uploadStudentPaymentProof: async (file: File, amount: number) => {
+      const form = new FormData();
+      form.set("file", file);
+      form.set("stage", "REGISTRATION");
+      form.set("amount", String(amount));
+      return uploadRequest<StudentPaymentItem>("/api/student/me/payments/proof", form);
+    },
   staffStudents: (options: {search?:string;page?:number;pageSize?:number} = {}) => {
     const params=new URLSearchParams(); if(options.search)params.set("search",options.search); if(options.page)params.set("page",String(options.page)); if(options.pageSize)params.set("pageSize",String(options.pageSize));
     return request<Array<{id:string;fullName:string;registrationId:string;email:string|null;phone:string;createdAt:string;course:string|null;status:string;lead?:{course:string|null}}>>(`/api/organization/students${params.size?`?${params}`:""}`);

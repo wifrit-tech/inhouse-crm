@@ -1,10 +1,22 @@
 import type { PrismaClient } from "../../generated/prisma/client.js";
 
 export const admissionLookupValues = [
+  ...[
+    ["CREATED", "Created"],
+    ["DOCUMENTS_PENDING", "Documents Pending"],
+    ["READY_FOR_SUBMISSION", "Ready for Submission"],
+    ["APPLIED", "Applied"],
+    ["UNDER_COLLEGE_REVIEW", "Under College Review"],
+    ["ADMISSION_LETTER_RECEIVED", "Admission Letter Received"],
+    ["REJECTED", "Rejected"],
+    ["ON_HOLD", "On Hold"],
+    ["WITHDRAWN", "Withdrawn"],
+  ].map(([code, label], index) => ({ category: "college_application.status", code, label, sortOrder: index + 1 })),
   { category: "student_document_status", code: "UPLOADED", label: "Uploaded", sortOrder: 4 },
   { category: "student_document_status", code: "UNDER_REVIEW", label: "Under Review", sortOrder: 5 },
   { category: "student_document_status", code: "APPROVED", label: "Approved", sortOrder: 6 },
-  { category: "student_document_status", code: "RE_UPLOAD_REQUIRED", label: "Re-upload Required", sortOrder: 7 },
+  { category: "student_document_status", code: "REJECTED", label: "Rejected", sortOrder: 7 },
+  { category: "student_document_status", code: "RE_UPLOAD_REQUIRED", label: "Re-upload Required", sortOrder: 8 },
   ...["VERIFIED", "REJECTED"].map((code, index) => ({ category: "payment.verification_decision", code, label: code, sortOrder: index + 1 })),
   ...["PENDING", "SCHEDULED", "COMPLETED", "PASSED", "FAILED", "RESCHEDULED", "NOT_REQUIRED"].map((code, index) => ({ category: "college_application.exam_status", code, label: code.replaceAll("_", " "), sortOrder: index + 1 })),
   ...["PENDING", "APPLIED", "UNDER_PROCESSING", "RECEIVED", "REJECTED", "ON_HOLD"].flatMap((code, index) => [

@@ -279,7 +279,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       preferencesForStudent(tx, organizationId, student.id),
       documentsForStudent(tx, organizationId, student.id),
       paymentsForStudent(tx, organizationId, student.id),
-      studentAdmissionUpdates(organizationId, student.id),
+      studentAdmissionUpdates(organizationId, student.id, tx),
     ]);
 
     const basicProfile = {
@@ -897,6 +897,7 @@ export const addPaymentProof = (
               proofFileKey: true,
             },
           });
+    await tx.paymentProof.create({ data: { organizationId, paymentId: payment.id, storageKey: fileKey, fileName: upload.fileName, mimeType: upload.mimeType, sizeBytes: upload.file.length, uploadedById: userId } });
     const accountUsers = await tx.user.findMany({
       where: { organizationId, status: "ACTIVE", role: "ACCOUNTS" },
       select: { id: true },

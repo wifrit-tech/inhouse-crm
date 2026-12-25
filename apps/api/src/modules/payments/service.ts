@@ -17,6 +17,7 @@ export const paymentDecisionNotifications = (input: {
   reason?: string;
   studentUserId: string | null;
   counsellorUserId: string | null;
+  decidedAt?: Date;
 }) => [...new Set([input.studentUserId, input.counsellorUserId].filter((id): id is string => Boolean(id)))].map((userId) => ({
   organizationId: input.organizationId,
   userId,
@@ -29,7 +30,7 @@ export const paymentDecisionNotifications = (input: {
       : `/dashboard/students/${encodeURIComponent(input.studentId)}`,
     message: input.decision === "REJECTED"
       ? `Registration payment rejected: ${input.reason!.trim()}`
-      : "Registration confirmed.",
+      : `Registration done · ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(input.decidedAt ?? new Date())}`,
   },
 }));
 
@@ -135,6 +136,11 @@ export const verifyPayment = (input: {
     const amountDiffers = input.decision === "VERIFIED" && Number(payment.amount) !== input.amountPaid;
     if (amountDiffers && !input.reason?.trim())
       throw new ApiError(400, "VALIDATION_ERROR", "Explain why the received amount differs from the submitted amount.");
+    const normalizedUtr = input.utr?.trim();
+    if (input.decision === "VERIFIED" && normalizedUtr) {
+      const duplicate = await tx.payment.findFirst({ where: { organizationId: input.organizationId, stage: "REGISTRATION", status: "VERIFIED", utr: { equals: normalizedUtr, mode: "insensitive" } }, select: { id: true } });
+      if (duplicate && duplicate.id !== payment.id) throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been used for a verified registration payment.");
+    }
     const lookup = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "payment.verification_decision", code: input.decision, isActive: true }, select: { id: true } });
     if (!lookup) throw new ApiError(500, "PAYMENT_DECISION_LOOKUP_MISSING", "Payment decision lookup is missing. Run the organization lookup seed.");
     const updated = await tx.payment.updateMany({
@@ -145,7 +151,7 @@ export const verifyPayment = (input: {
       },
       data: {
         status: input.decision,
-        utr: input.utr?.trim() || undefined,
+        utr: normalizedUtr || undefined,
         amountPaid: input.decision === "VERIFIED" ? input.amountPaid : null,
         rejectionReason:
           input.decision === "REJECTED" ? input.reason?.trim() : null,
@@ -160,7 +166,7 @@ export const verifyPayment = (input: {
         "PAYMENT_ALREADY_REVIEWED",
         "This registration payment has already been reviewed.",
       );
-    await tx.paymentVerification.create({ data: { organizationId: input.organizationId, paymentId: payment.id, decisionId: lookup.id, utr: input.utr?.trim() || null, remarks: input.reason?.trim() || null, decidedById: input.actorUserId } });
+    await tx.paymentVerification.create({ data: { organizationId: input.organizationId, paymentId: payment.id, decisionId: lookup.id, utr: normalizedUtr || null, remarks: input.reason?.trim() || null, decidedById: input.actorUserId } });
     await tx.auditLog.create({
       data: {
         organizationId: input.organizationId,
@@ -179,14 +185,17 @@ export const verifyPayment = (input: {
       reason: input.reason,
       studentUserId: payment.student.userId,
       counsellorUserId: payment.student.lead?.assignedToId ?? null,
+      decidedAt: new Date(),
     });
     if (notifications.length) await tx.notification.createMany({ data: notifications });
-    if (input.decision === "VERIFIED")
+    if (input.decision === "VERIFIED") {
+      await tx.studentUpdate.create({ data: { organizationId: input.organizationId, studentId: payment.studentId, typeId: lookup.id, title: "Registration done", message: `Your registration payment was verified on ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date())}.`, createdById: input.actorUserId } });
       await handoffVerifiedStudent(tx, {
         organizationId: input.organizationId,
         studentId: payment.studentId,
         actorUserId: input.actorUserId,
       });
+    }
     return {
       id: payment.id,
       status: input.decision,
@@ -195,5 +204,10 @@ export const verifyPayment = (input: {
       amountDiffers,
       registrationConfirmed: input.decision === "VERIFIED",
     };
+  }).catch((error: unknown) => {
+    const dbError = error as { code?: string; constraint?: string; meta?: { target?: string[]; constraint?: string } };
+    if ((dbError.code === "23505" || dbError.code === "P2002") && (dbError.constraint === "Payment_verified_registration_utr_unique" || dbError.meta?.constraint === "Payment_verified_registration_utr_unique" || dbError.meta?.target?.includes("Payment_verified_registration_utr_unique")))
+      throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been used for a verified registration payment.");
+    throw error;
   });
 };

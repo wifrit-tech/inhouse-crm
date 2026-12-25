@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { workspaceApi, type RoleData } from "../../../lib/crm-workspace";
+import { safeUserMessage, useToast } from "../../../components/ui";
 
 type RoleEntry = RoleData["permissions"][number];
 
@@ -87,10 +88,10 @@ const groupedPermissions = (
       role !== "CRM_ORGANIZATION_ADMIN"
     )
       continue;
-    const module = entry.permission.split(":")[0] ?? "other";
-    const current = groups.get(module) ?? [];
+    const moduleName = entry.permission.split(":")[0] ?? "other";
+    const current = groups.get(moduleName) ?? [];
     current.push(entry.permission);
-    groups.set(module, current);
+    groups.set(moduleName, current);
   }
   return [...groups.entries()].sort(([a], [b]) => {
     const left = MODULE_ORDER.indexOf(a);
@@ -100,6 +101,7 @@ const groupedPermissions = (
 };
 
 export default function RolesAndPermissionsPage() {
+  const toast = useToast();
   const [roles, setRoles] = useState<RoleEntry[]>([]);
   const [selectedRole, setSelectedRole] = useState("");
   const [draft, setDraft] = useState<Record<string, string[]>>({});
@@ -134,7 +136,7 @@ export default function RolesAndPermissionsPage() {
 
   useEffect(() => {
     let active = true;
-    void loadRoles()
+    const timer = window.setTimeout(() => void loadRoles()
       .catch((reason) => {
         if (active)
           setError(
@@ -145,9 +147,10 @@ export default function RolesAndPermissionsPage() {
       })
       .finally(() => {
         if (active) setLoading(false);
-      });
+      }), 0);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [loadRoles]);
 
@@ -196,12 +199,9 @@ export default function RolesAndPermissionsPage() {
       );
       await loadRoles();
       setNotice(`Permissions saved for ${roleLabel(selectedRole)}.`);
+      toast({ title: `Permissions saved for ${roleLabel(selectedRole)}.`, tone: "success" });
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not save role permissions.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not save role permissions."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setSaving(false);
     }

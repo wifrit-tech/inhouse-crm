@@ -4,12 +4,12 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   leadRegistrationAccess,
-  WorkspaceError,
   workspaceApi,
   type Employee,
   type Lead,
   type WorkspaceProfile,
 } from "../../../../../lib/crm-workspace";
+import { safeUserMessage, useToast } from "../../../../../components/ui";
 
 type LeadDetail = Lead & {
   studentProfiles?: Array<{ id: string; registrationId?: string | null }>;
@@ -34,6 +34,7 @@ type LeadDetail = Lead & {
 };
 
 export default function LeadDetailPage() {
+  const toast = useToast();
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const leadId = Array.isArray(params.id) ? params.id[0] : params.id;
@@ -82,20 +83,15 @@ export default function LeadDetailPage() {
       }
     } catch (reason) {
       setLead(null);
-      setError(
-        reason instanceof WorkspaceError
-          ? `${reason.message} (${reason.status})`
-          : reason instanceof Error
-            ? reason.message
-            : "Could not load lead details.",
-      );
+      setError(safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not load lead details."));
     } finally {
       setLoading(false);
     }
   }, [leadId]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [load, reloadKey]);
 
   const saveAssignment = async () => {
@@ -104,13 +100,10 @@ export default function LeadDetailPage() {
     setError("");
     try {
       await workspaceApi.assignLead(lead.id, assignedToId);
+      toast({ title: "Lead assigned.", tone: "success" });
       setReloadKey((value) => value + 1);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not assign this lead.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not assign this lead."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setSaving(false);
     }
@@ -138,13 +131,10 @@ export default function LeadDetailPage() {
       setNotes("");
       setCallOutcome("");
       setOutcomeReason("");
+      toast({ title: "Call or follow-up saved.", tone: "success" });
       setReloadKey((value) => value + 1);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not save the call or follow-up.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not save the call or follow-up."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setSaving(false);
     }
@@ -338,6 +328,7 @@ export default function LeadDetailPage() {
                 : "Date and time"}
               <input
                 required
+                aria-label={followUpType === "CALL" && callOutcome ? "Reschedule date and time" : "Date and time"}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                 type="datetime-local"
                 value={scheduledAt}

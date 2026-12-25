@@ -257,6 +257,10 @@ model Organization {
   roleGrants                            RoleGrant[]
   customRoles                           CustomRole[]
   branches                              Branch[]
+  branchNumberCounter                   OrganizationBranchNumberCounter?
+  branchAreas                           BranchArea[]
+  branchAreaValues                      BranchAreaValue[]
+  branchLeadCursors                     BranchLeadAssignmentCursor[]
   colleges                              College[]
   employeeCollegeAccess                 EmployeeCollegeAccess[]
   employeeCollegeAccessHistory          EmployeeCollegeAccessHistory[]
@@ -303,6 +307,57 @@ model LeadAssignmentCursor {
   lastAssignedUserId String?
   updatedAt          DateTime     @updatedAt
   organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model OrganizationBranchNumberCounter {
+  organizationId  String       @id
+  nextBranchNumber Int
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
+model BranchLeadAssignmentCursor {
+  organizationId     String
+  branchId           String
+  lastAssignedUserId String?
+  updatedAt          DateTime @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch             Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lastAssignedUser   User? @relation(fields: [lastAssignedUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@id([organizationId, branchId])
+}
+
+model BranchArea {
+  id             String @id @default(cuid())
+  organizationId String
+  branchId       String
+  name           String
+  normalizedName String
+  isActive       Boolean @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch         Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  values         BranchAreaValue[]
+  leads          Lead[]
+  @@unique([id, organizationId])
+  @@index([organizationId, branchId, isActive])
+}
+
+model BranchAreaValue {
+  id             String @id @default(cuid())
+  organizationId String
+  areaId         String
+  kind           String
+  normalizedValue String
+  displayValue   String
+  isActive       Boolean @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  area           BranchArea @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@index([organizationId, areaId, isActive])
 }
 
 model PlatformAdmin {
@@ -384,6 +439,8 @@ model User {
   customPermissions                         UserPermission[]                     @relation("UserPermissionTarget")
   grantedUserPermissions                    UserPermission[]                     @relation("UserPermissionGrantor")
   branchLinks                               BranchUser[]
+  managedBranches                           Branch[]                              @relation("BranchManager")
+  branchLeadCursors                         BranchLeadAssignmentCursor[]
   collegeAccess                             EmployeeCollegeAccess[]               @relation("EmployeeCollegeAccessEmployee")
   collegeAccessHistory                      EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryEmployee")
   collegeAccessHistoryActors                EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryActor")
@@ -587,6 +644,7 @@ model Lead {
   countryId           String?
   stateId             String?
   branchId            String?
+  areaId              String?
   city                String?
   pincode             String?
   phone               String?
@@ -611,6 +669,7 @@ model Lead {
   country             Country?                @relation(fields: [countryId], references: [id], onDelete: Restrict)
   state               State?                  @relation(fields: [stateId, countryId], references: [id, countryId], onDelete: Restrict)
   branch              Branch?                 @relation(fields: [branchId, organizationId, stateId], references: [id, organizationId, stateId], onDelete: Restrict)
+  area                BranchArea?             @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
   sourceRecord        LeadSource?             @relation(fields: [sourceId, organizationId], references: [id, organizationId], onDelete: Restrict)
   campaignRecord      LeadCampaign?           @relation(fields: [campaignId, organizationId], references: [id, organizationId], onDelete: Restrict)
   leadStatus          LeadStatus?             @relation(fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
@@ -778,6 +837,8 @@ model Branch {
   stateId                String
   branchName             String
   branchCode             String
+  branchNumber           Int
+  managerId              String?
   address                String?
   city                   String?
   pincode                String?
@@ -787,6 +848,9 @@ model Branch {
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  manager                User?                   @relation("BranchManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  areas                  BranchArea[]
+  leadCursors             BranchLeadAssignmentCursor[]
   state                  State                   @relation(fields: [stateId], references: [id], onDelete: Restrict)
   users                  BranchUser[]
   leads                  Lead[]
@@ -802,9 +866,11 @@ model Branch {
   documentMovementsTo    DocumentMovement[]      @relation("DocumentMovementToBranch")
 
   @@unique([organizationId, branchCode])
+  @@unique([organizationId, branchNumber])
   @@unique([id, organizationId])
   @@unique([id, organizationId, stateId])
   @@index([organizationId, stateId])
+  @@index([organizationId, managerId])
 }
 
 model College {

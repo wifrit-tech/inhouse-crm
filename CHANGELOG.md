@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24
+- Unified admission application update authorization: existing `students:write` and `applications:manage` permissions can update assigned applications while preserving organization, assignment, college access, and RLS checks. Assignment management still requires `applications:manage ALL`. Split the admission route registrations into focused modules; no database migration or permission record changes.
+
+
+
 ## 2026-12-23
 - Connected payment approval to transactional admission handoff and least-open-workload assignment, added assignment-manager visibility, shared document review, student-owned admission file downloads, document status lookup values through the existing idempotent helper, and a dry-run-first backfill. Neither seed nor backfill was run.
 - Payment review decisions now require effective `payments:verify`, exclude organization administrators, expose `canDecide` to the payment UI, and keep `payments:write` out of the decision route. Placeholder payments are separated from pending results and counts.
@@ -132,4 +137,3 @@
 - Added Organization Admin unassignment for admission applications, with an audit event and assignment history; the Assignments screen now saves the Unassigned option.
 - Fixed shared package root exports for NodeNext module resolution and Next.js source bundling so shared TypeScript exports work in API and web builds.
 - Changed API tests to run compiled output with Node's native test runner, avoiding the Node 26 Windows `tsx` startup failure.
-

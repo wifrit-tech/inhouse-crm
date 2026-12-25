@@ -1,11 +1,14 @@
 ﻿"use client";
 import { useState } from "react";
 import { api, csrfFetch } from "../../lib/api";
+import { Button, Input, safeUserMessage, useToast } from "../../components/ui";
 export default function AcceptInvitePage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const token =
@@ -15,6 +18,8 @@ export default function AcceptInvitePage() {
       setError("Password and confirm password do not match.");
       return;
     }
+    if (busy) return;
+    setBusy(true);
     try {
       const r = await csrfFetch(`${api}/api/auth/accept-invite`, {
         method: "POST",
@@ -24,14 +29,19 @@ export default function AcceptInvitePage() {
       });
       const body = (await r.json()) as { message?: string };
       if (!r.ok) {
-        setError(body.message ?? "Unable to accept this invitation.");
+        const message = safeUserMessage(body.message, "Unable to accept this invitation.");
+        setError(message);
+        toast({ title: message, tone: "error" });
         return;
       }
-      setMessage(
-        body.message ?? "Invitation accepted and you are now signed in.",
-      );
+      const success = safeUserMessage(body.message, "Invitation accepted and you are now signed in.");
+      setMessage(success);
+      toast({ title: success, tone: "success" });
     } catch {
       setError("Unable to contact the server. Please try again.");
+      toast({ title: "Unable to contact the server. Please try again.", tone: "error" });
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -41,28 +51,26 @@ export default function AcceptInvitePage() {
         Set a strong password to accept your invitation.
       </p>
       <form className="mt-6 space-y-4" onSubmit={submit}>
-        <label className="block text-sm">
-          New password
-          <input
-            className="mt-1 w-full rounded-lg border p-3"
+        <Input
+            label="New password"
+            className="p-3"
             type="password"
+            autoComplete="new-password"
             minLength={12}
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-        </label>
-        <label className="block text-sm">
-          Confirm password
-          <input
-            className="mt-1 w-full rounded-lg border p-3"
+        <Input
+            label="Confirm password"
+            className="p-3"
             type="password"
+            autoComplete="new-password"
             minLength={12}
             required
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
           />
-        </label>
         <p className="text-xs text-slate-500">
           Use at least 12 characters with upper and lower case, a number, and a
           symbol.
@@ -75,9 +83,7 @@ export default function AcceptInvitePage() {
         {message ? (
           <p role="status">{message}</p>
         ) : (
-          <button className="rounded-lg bg-indigo-700 px-4 py-3 text-white">
-            Accept invitation
-          </button>
+          <Button type="submit" loading={busy}>Accept invitation</Button>
         )}
       </form>
     </main>

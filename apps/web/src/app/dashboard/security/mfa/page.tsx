@@ -3,6 +3,7 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 import { WorkspaceError, workspaceApi } from "../../../../lib/crm-workspace";
 import { api, csrfFetch } from "../../../../lib/api";
+import { useConfirm, useToast, safeUserMessage } from "../../../../components/ui";
 
 const input =
   "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
@@ -10,6 +11,8 @@ const button =
   "rounded-lg bg-[#167c78] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#126b68] disabled:opacity-50";
 
 export default function MfaPage() {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [enabled, setEnabled] = useState(false);
   const [qr, setQr] = useState("");
   const [code, setCode] = useState("");
@@ -108,6 +111,7 @@ export default function MfaPage() {
   }
   async function disable(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !(await confirm({ title: "Turn off MFA", description: "Turn off multi-factor authentication for this account?" }))) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -117,12 +121,9 @@ export default function MfaPage() {
       setPassword("");
       setCode("");
       setMessage("Multi-factor authentication has been turned off.");
+      toast({ title: "Multi-factor authentication has been turned off.", tone: "success" });
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not turn off MFA. Check your password and code.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not turn off MFA. Check your password and code."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }

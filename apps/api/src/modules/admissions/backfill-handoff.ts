@@ -1,14 +1,19 @@
 import "../../lib/load-env.js";
 import { prisma, tenantTransaction } from "../../lib/prisma.js";
-import { handoffVerifiedStudent } from "./payment-handoff.js";
 
-const organizationId = process.argv.find((arg) => arg.startsWith("--organization="))?.slice("--organization=".length);
+const organizationId = process.argv
+  .find((arg) => arg.startsWith("--organization="))
+  ?.slice("--organization=".length);
 const apply = process.argv.includes("--apply");
-const confirmation = process.argv.find((arg) => arg.startsWith("--confirm-organization="))?.slice("--confirm-organization=".length);
+const confirmation = process.argv
+  .find((arg) => arg.startsWith("--confirm-organization="))
+  ?.slice("--confirm-organization=".length);
 
 if (!organizationId) throw new Error("Pass --organization=<organization-id>.");
 if (apply && confirmation !== organizationId)
-  throw new Error("Apply requires --confirm-organization=<same-organization-id>.");
+  throw new Error(
+    "Apply requires --confirm-organization=<same-organization-id>.",
+  );
 
 try {
   await tenantTransaction(organizationId, async (tx) => {
@@ -16,31 +21,64 @@ try {
       where: {
         organizationId,
         cancelledAt: null,
-        payments: { some: { organizationId, stage: "REGISTRATION", status: "VERIFIED" } },
+        payments: {
+          some: { organizationId, stage: "REGISTRATION", status: "VERIFIED" },
+        },
       },
       select: {
         id: true,
-        applications: { where: { organizationId, withdrawnAt: null }, select: { id: true, assignedToId: true } },
+        applications: {
+          where: { organizationId, withdrawnAt: null },
+          select: { id: true, collegeId: true, preference: true },
+        },
         agentCollegeIdSnapshot: true,
       },
     });
     const verified = students.length;
-    const knownApplications = students.reduce((count, student) => count + student.applications.length, 0);
-    const unassigned = students.reduce((count, student) => count + student.applications.filter((application) => !application.assignedToId).length, 0);
-    const agentPreferenceCandidates = students.filter((student) => !student.applications.length && student.agentCollegeIdSnapshot).length;
-    const withoutPreferenceSource = students.filter((student) => !student.applications.length && !student.agentCollegeIdSnapshot).length;
-    console.log(JSON.stringify({ mode: apply ? "apply" : "dry-run", organizationId, verifiedStudents: verified, existingApplications: knownApplications, unassignedApplications: unassigned, possibleAgentSnapshotApplications: agentPreferenceCandidates, studentsWithoutSavedPreferenceSource: withoutPreferenceSource }, null, 2));
+    const knownApplications = students.reduce(
+      (count, student) => count + student.applications.length,
+      0,
+    );
+    const missing = students.flatMap((student) =>
+      !student.applications.length && student.agentCollegeIdSnapshot
+        ? [
+            {
+              studentId: student.id,
+              collegeId: student.agentCollegeIdSnapshot,
+              preference: 1,
+            },
+          ]
+        : [],
+    );
+    const agentPreferenceCandidates = missing.length;
+    const withoutPreferenceSource = students.filter(
+      (student) =>
+        !student.applications.length && !student.agentCollegeIdSnapshot,
+    ).length;
+    console.log(
+      JSON.stringify(
+        {
+          mode: apply ? "apply" : "dry-run",
+          organizationId,
+          verifiedStudents: verified,
+          existingApplications: knownApplications,
+          missingApplicationsToCreate: agentPreferenceCandidates,
+          studentsWithoutSavedPreferenceSource: withoutPreferenceSource,
+        },
+        null,
+        2,
+      ),
+    );
     if (!apply) return;
-    const manager = await tx.user.findFirst({ where: { organizationId, status: "ACTIVE", role: "CRM_ORGANIZATION_ADMIN" }, orderBy: { id: "asc" }, select: { id: true } });
-    if (!manager) throw new Error("An active organization administrator is required to audit the backfill.");
     let created = 0;
-    let assigned = 0;
-    for (const student of students) {
-      const result = await handoffVerifiedStudent(tx, { organizationId, studentId: student.id, actorUserId: manager.id });
-      created += result.created;
-      assigned += result.assigned;
+    for (const application of missing) {
+      const result = await tx.collegeApplication.createMany({
+        data: [{ organizationId, ...application }],
+        skipDuplicates: true,
+      });
+      created += result.count;
     }
-    console.log(JSON.stringify({ created, assigned }, null, 2));
+    console.log(JSON.stringify({ created }, null, 2));
   });
 } finally {
   await prisma.$disconnect();

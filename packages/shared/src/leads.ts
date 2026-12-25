@@ -97,6 +97,8 @@ export const createCrmLeadSchema = z
     stateId: optionalId,
     sourceId: optionalId,
     branchId: optionalId,
+    areaName: optionalText(160),
+    pincode: z.string().trim().max(16).nullish(),
     ownerId: optionalId,
     assignedToId: optionalId,
     status: z.enum(LEAD_STATUS_VALUES).default("NEW"),
@@ -122,7 +124,7 @@ export const leadImportOptionsSchema = z
 export const LEAD_IMPORT_TARGET_FIELDS = [
   "phone", "name", "email", "course", "campaign", "parentName", "dateOfBirth",
   "gender", "neetScore", "hsScore", "hsPassYear", "address", "alternatePhone",
-  "enquiryDate", "state", "source", "branch", "status", "youTuber", "owner",
+  "enquiryDate", "state", "source", "branch", "areaName", "pincode", "status", "youTuber", "owner",
   "assignedTo", "nextFollowUpAt",
 ] as const;
 export type LeadImportTargetField = (typeof LEAD_IMPORT_TARGET_FIELDS)[number];

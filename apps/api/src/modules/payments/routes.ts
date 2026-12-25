@@ -29,10 +29,10 @@ paymentsRouter.get(
       200,
       "Payments retrieved.",
       {
-        payments: await listAccountPayments(
+        payments: (await listAccountPayments(
         actor(req).organizationId,
         typeof req.query.status === "string" ? req.query.status : undefined,
-        ),
+        )).map(({ proofFileKey, ...payment }) => ({ ...payment, hasProof: Boolean(proofFileKey) })),
         canDecide: await canDecidePayments(actor(req)),
       },
     ),

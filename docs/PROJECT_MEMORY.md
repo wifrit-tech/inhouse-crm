@@ -1,4 +1,4 @@
-﻿# Project Memory
+# Project Memory
 
 **Updated:** 2026-12-22
 
@@ -96,3 +96,5 @@
 - A verified REGISTRATION payment blocks cancellation. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.
 - Do not log provider keys, tokens, lead contact data, or request bodies. Prefer status codes and hashed IDs.
 
+## Admissions edit controls (2026-12-24)
+- Existing admission application update routes accept either `applications:manage` or `students:write`. Assignment management remains restricted to `applications:manage ALL`; tenant, application assignment, college access, and RLS checks remain active. No schema or permission data migration was needed.

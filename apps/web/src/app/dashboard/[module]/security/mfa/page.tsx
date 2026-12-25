@@ -3,7 +3,9 @@ import Image from "next/image";
 import { useState } from "react";
 import { useEffect } from "react";
 import { api, csrfFetch } from "../../../../../lib/api";
+import { Button, Input, useToast } from "../../../../../components/ui";
 export default function MfaPage() {
+  const toast = useToast();
   const [qr, setQr] = useState("");
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>([]);
@@ -41,7 +43,7 @@ export default function MfaPage() {
     if (r.ok) {
       const data = await r.json();
       setQr(data.qrCode);
-    } else setMessage("Sign in again to configure MFA.");
+    } else { setMessage("Sign in again to configure MFA."); toast({ title: "Sign in again to configure MFA.", tone: "error" }); }
   }
   async function confirm(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -55,7 +57,8 @@ export default function MfaPage() {
     if (r.ok) {
       setCodes(data.recoveryCodes);
       setMessage("MFA is enabled. Save these recovery codes now.");
-    } else setMessage("That code was not accepted.");
+      toast({ title: "MFA is enabled. Save your recovery codes.", tone: "success" });
+    } else { setMessage("That code was not accepted."); toast({ title: "That code was not accepted.", tone: "error" }); }
   }
   if (!authorized) return null;
   return (
@@ -83,17 +86,17 @@ export default function MfaPage() {
             unoptimized
           />
           <form className="mt-5 flex gap-3" onSubmit={confirm}>
-            <input
-              className="rounded-lg border p-3"
+            <Input
+              label="Authenticator code"
+              className="p-3"
               inputMode="numeric"
               placeholder="6-digit code"
               value={code}
               onChange={(e) => setCode(e.target.value)}
               required
-            />
-            <button className="rounded-lg bg-indigo-700 px-4 text-white">
+            /><Button type="submit">
               Confirm
-            </button>
+            </Button>
           </form>
         </>
       )}

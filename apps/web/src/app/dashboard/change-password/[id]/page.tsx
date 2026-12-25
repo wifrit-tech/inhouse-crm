@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Button, Input, safeUserMessage, useToast } from "../../../../components/ui";
 
 export default function ChangePasswordPage() {
   const router = useRouter();
@@ -10,6 +11,8 @@ export default function ChangePasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
 
   useEffect(() => {
     // If id is provided, it's a specific student's change password screen
@@ -20,6 +23,7 @@ export default function ChangePasswordPage() {
   }, [id]);
 
   const handleChangePassword = async () => {
+    if (busy) return;
     if (!password || !confirmPassword) {
       setError("Please enter both passwords");
       return;
@@ -35,6 +39,7 @@ export default function ChangePasswordPage() {
       return;
     }
 
+    setBusy(true);
     try {
       // Call the backend API to change password
       // The set-password endpoint expects studentUserId and password
@@ -50,12 +55,15 @@ export default function ChangePasswordPage() {
       // e.g., POST /api/auth/change-password with { userId, newPassword }
 
       setSuccess(true);
+      toast({ title: "Password changed successfully.", tone: "success" });
       // Redirect after a delay
-      const timeout = setTimeout(() => {
+      setTimeout(() => {
         router.replace("/dashboard");
       }, 2000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to change password");
+      const message = safeUserMessage(err instanceof Error ? err.message : undefined, "Failed to change password."); setError(message); toast({ title: message, tone: "error" });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -106,10 +114,8 @@ export default function ChangePasswordPage() {
 
       {success || (!id && !error) ? (
         <div className="space-y-4">
-          <label className="block text-sm text-slate-700 mb-2">
-            New Password
-          </label>
-          <input
+          <Input
+            label="New password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -118,10 +124,8 @@ export default function ChangePasswordPage() {
             minLength={6}
             placeholder="Enter new password"
           />
-          <label className="block text-sm text-slate-700 mb-2">
-            Confirm Password
-          </label>
-          <input
+          <Input
+            label="Confirm password"
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
@@ -130,17 +134,19 @@ export default function ChangePasswordPage() {
             minLength={6}
             placeholder="Confirm new password"
           />
-          <button
+          <Button
+            type="button"
+            loading={busy}
             onClick={handleChangePassword}
-            className="w-full rounded bg-indigo-600 px-4 py-2 text-white text-sm hover:bg-indigo-800"
+            className="w-full"
           >
             Change Password
-          </button>
+          </Button>
         </div>
       ) : (
         <div>
           <p className="text-slate-500">
-            Enter your password to continue. If you're a new student, use the
+            Enter your password to continue. If you&apos;re a new student, use the
             temporary password sent to your email and change it here.
           </p>
         </div>

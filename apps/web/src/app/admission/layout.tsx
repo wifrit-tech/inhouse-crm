@@ -2,9 +2,9 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { PortalShell } from "../../components/portal-shell";
+import { AppShell } from "../../components/app-shell";
 import { workspaceApi } from "../../lib/crm-workspace";
-import { ADMISSION_LINKS } from "../../lib/workspace-navigation";
+import { ADMISSION_LINKS, groupWorkspaceLinks } from "../../lib/workspace-navigation";
 
 export default function AdmissionLayout({
   children,
@@ -15,13 +15,16 @@ export default function AdmissionLayout({
   const [isAdmin, setIsAdmin] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
+  const [authorizedPath, setAuthorizedPath] = useState("");
 
   useEffect(() => {
     let active = true;
-    void workspaceApi
-      .checkSession()
-      .then(async (session) => {
+    const verifySession = async () => {
+      try {
+        const session = await workspaceApi.checkSession();
         if (!session) {
+          if (active) setAuthorizedPath("");
           router.replace("/login");
           return;
         }
@@ -44,23 +47,41 @@ export default function AdmissionLayout({
         setPermissions(profile.data.permissions ?? {});
         setIsAdmin(profile.data.role === "CRM_ORGANIZATION_ADMIN");
         setAllowed(true);
-      })
-      .catch((reason) => {
-        if (active)
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Could not verify admission access.",
-          );
-      });
+        setAuthorizedPath(pathname);
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not verify admission access.");
+      }
+    };
+    const onPageShow = () => { setAuthorizedPath(""); void verifySession(); };
+    const onFocus = () => void verifySession();
+    const onStorage = (event: StorageEvent) => { if (event.key === "crm:logout") { setAuthorizedPath(""); router.replace("/login"); } };
+    void verifySession();
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("storage", onStorage);
     return () => {
       active = false;
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("storage", onStorage);
     };
   }, [router, pathname]);
 
-  if (!allowed)
+  async function logout() {
+    try {
+      await workspaceApi.logout();
+      setAllowed(false);
+      setAuthorizedPath("");
+      localStorage.setItem("crm:logout", String(Date.now()));
+      router.replace("/login");
+    } catch (reason) {
+      setLogoutError(reason instanceof Error ? reason.message : "Could not sign out.");
+    }
+  }
+
+  if (!allowed || authorizedPath !== pathname)
     return (
-      <main className="grid min-h-screen place-items-center bg-slate-100 p-6">
+      <main className="grid min-h-screen place-items-center bg-neutral-50 p-6">
         {error ? (
           <p role="alert" className="rounded-xl bg-rose-50 p-4 text-rose-800">
             {error}
@@ -78,15 +99,5 @@ export default function AdmissionLayout({
         permissions[permission] &&
         permissions[permission] !== "NONE"),
   );
-  return (
-    <PortalShell
-      brand="Education CRM"
-      title="Admissions"
-      pathname={pathname}
-      links={visibleLinks}
-      securityHref="/dashboard/security"
-    >
-      {children}
-    </PortalShell>
-  );
+  return <AppShell title="Admissions" pathname={pathname} groups={groupWorkspaceLinks(visibleLinks)} onLogout={() => void logout()} logoutError={logoutError} userLabel={isAdmin ? "Organization admin" : "Admission team"}>{children}</AppShell>;
 }

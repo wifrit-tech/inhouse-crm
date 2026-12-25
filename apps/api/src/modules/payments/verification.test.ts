@@ -33,3 +33,11 @@ test("payment decision notifications target student and counsellor once and incl
   assert.equal(notifications[0]?.payload.paymentId, "payment-a");
   assert.match(notifications[0]?.payload.message ?? "", /Unreadable receipt/);
 });
+
+test("verified payment notifications say registration is done and include decision time", () => {
+  const decidedAt = new Date("2026-12-23T10:00:00.000Z");
+  const notifications = paymentDecisionNotifications({ organizationId: "org-a", paymentId: "payment-a", studentId: "student-a", decision: "VERIFIED", studentUserId: "student-user", counsellorUserId: "counsellor-user", decidedAt });
+  assert.equal(notifications.length, 2);
+  assert.ok(notifications.every(({ payload }) => /Registration done/.test(payload.message)));
+  assert.ok(notifications.every(({ payload }) => /23 Dec 2026/.test(payload.message)));
+});

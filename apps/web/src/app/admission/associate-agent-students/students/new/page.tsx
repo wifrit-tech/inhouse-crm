@@ -7,6 +7,7 @@ import {
   workspaceApi,
   type AgentStudentInput,
 } from "../../../../../lib/crm-workspace";
+import { Button, DatePicker, Input, safeUserMessage, Select, Textarea, useToast } from "../../../../../components/ui";
 
 type AgentOption = {
   id: string;
@@ -44,6 +45,7 @@ const blank: Form = {
 };
 
 export default function AddAgentStudentPage() {
+  const toast = useToast();
   const [references, setReferences] = useState<References | null>(null);
   const [form, setForm] = useState<Form>(blank);
   const [loading, setLoading] = useState(true);
@@ -95,6 +97,11 @@ export default function AddAgentStudentPage() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
+    if (form.dob && form.dob >= new Date().toISOString().slice(0, 10)) {
+      setError("Date of birth must be before today.");
+      return;
+    }
     setSaving(true);
     setError("");
     setSuccess("");
@@ -113,21 +120,17 @@ export default function AddAgentStudentPage() {
       setSuccess(
         `Student added. Registration ID: ${result.data?.registrationId ?? "created"}. Registration payment is pending verification.`,
       );
+      toast({ title: "Student added", description: "Registration payment is pending verification.", tone: "success" });
       setForm({ ...blank, assignedEmployeeId: form.assignedEmployeeId });
     } catch (reason) {
-      setError(
-        reason instanceof WorkspaceError
-          ? reason.message
-          : reason instanceof Error
-            ? reason.message
-            : "Could not add Agent Student.",
-      );
+      const message = safeUserMessage(reason instanceof WorkspaceError ? reason.message : undefined, "Could not add Agent Student. Please try again.");
+      setError(message);
+      toast({ title: "Could not add student", description: message, tone: "error" });
     } finally {
       setSaving(false);
     }
   };
 
-  const input = "mt-1 min-h-11 w-full rounded-lg border bg-white px-3 text-sm";
   if (loading)
     return (
       <main className="mx-auto max-w-5xl p-8" role="status">
@@ -179,96 +182,69 @@ export default function AddAgentStudentPage() {
         <section>
           <h2 className="font-semibold">Student Information</h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <label className="text-sm">
-              First Name *
-              <input
-                className={input}
+            <Input
+                label="First Name"
                 required
                 maxLength={120}
                 value={form.firstName}
                 onChange={(e) => set("firstName", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Middle Name
-              <input
-                className={input}
+            <Input
+                label="Middle Name"
                 maxLength={120}
                 value={form.middleName ?? ""}
                 onChange={(e) => set("middleName", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Last Name
-              <input
-                className={input}
+            <Input
+                label="Last Name"
                 maxLength={120}
                 value={form.lastName ?? ""}
                 onChange={(e) => set("lastName", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Father Name
-              <input
-                className={input}
+            <Input
+                label="Father Name"
                 maxLength={200}
                 value={form.fatherName ?? ""}
                 onChange={(e) => set("fatherName", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Mobile *
-              <input
-                className={input}
+            <Input
+                label="Mobile"
                 required
                 type="tel"
                 maxLength={40}
                 value={form.phone}
                 onChange={(e) => set("phone", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Email
-              <input
-                className={input}
+            <Input
+                label="Email"
                 type="email"
                 maxLength={254}
                 value={form.email ?? ""}
                 onChange={(e) => set("email", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Date of Birth *
-              <input
-                className={input}
+            <DatePicker
+                label="Date of Birth"
                 required
-                type="date"
+                max={new Date().toISOString().slice(0, 10)}
                 value={form.dob}
                 onChange={(e) => set("dob", e.target.value)}
               />
-            </label>
-            <label className="text-sm">
-              Gender
-              <input
-                className={input}
+            <Input
+                label="Gender"
                 maxLength={40}
                 value={form.gender ?? ""}
                 onChange={(e) => set("gender", e.target.value)}
               />
-            </label>
-            <label className="text-sm md:col-span-2">
-              Address
-              <textarea
-                className={`${input} min-h-20 py-3`}
+            <Textarea
+                label="Address"
                 maxLength={1000}
                 value={form.address ?? ""}
                 onChange={(e) => set("address", e.target.value)}
+              className="md:col-span-2"
               />
-            </label>
-            <label className="text-sm">
-              State *
-              <select
-                className={input}
+            <div className="text-sm">
+              <Select
+                label="State"
                 required
                 value={form.stateId}
                 onChange={(e) => {
@@ -282,12 +258,11 @@ export default function AddAgentStudentPage() {
                     {state.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              Branch *
-              <select
-                className={input}
+              </Select>
+            </div>
+            <div className="text-sm">
+              <Select
+                label="Branch"
                 required
                 value={form.branchId}
                 onChange={(e) => set("branchId", e.target.value)}
@@ -298,17 +273,16 @@ export default function AddAgentStudentPage() {
                     {branch.branchName}
                   </option>
                 ))}
-              </select>
-            </label>
+              </Select>
+            </div>
           </div>
         </section>
         <section>
           <h2 className="font-semibold">Additional Information</h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <label className="text-sm">
-              Agent Name *
-              <select
-                className={input}
+            <div className="text-sm">
+              <Select
+                label="Agent Name"
                 required
                 value={form.agentId}
                 onChange={(e) => {
@@ -329,28 +303,27 @@ export default function AddAgentStudentPage() {
                     {agent.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              Agent Company
-              <input
-                className={`${input} bg-slate-50`}
+              </Select>
+            </div>
+            <div className="text-sm">
+              <Input
+                label="Agent Company"
+                className="bg-slate-50"
                 readOnly
                 value={selectedAgent?.company ?? ""}
               />
-            </label>
-            <label className="text-sm">
-              Source (Handle By)
-              <input
-                className={`${input} bg-slate-50`}
+            </div>
+            <div className="text-sm">
+              <Input
+                label="Source (Handle By)"
+                className="bg-slate-50"
                 readOnly
                 value={selectedAgent?.handledBy ?? ""}
               />
-            </label>
-            <label className="text-sm">
-              Country
-              <select
-                className={input}
+            </div>
+            <div className="text-sm">
+              <Select
+                label="Country"
                 value={form.countryId ?? ""}
                 onChange={(e) => set("countryId", e.target.value || null)}
               >
@@ -360,12 +333,11 @@ export default function AddAgentStudentPage() {
                     {country.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              College/University
-              <select
-                className={input}
+              </Select>
+            </div>
+            <div className="text-sm">
+              <Select
+                label="College/University"
                 value={form.collegeId ?? ""}
                 onChange={(e) => set("collegeId", e.target.value || null)}
               >
@@ -375,12 +347,10 @@ export default function AddAgentStudentPage() {
                     {college.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              Assigned Admission Employee *
-              <select
-                className={input}
+              </Select>
+            </div>
+            <Select
+                label="Assigned Admission Employee"
                 required
                 value={form.assignedEmployeeId ?? ""}
                 onChange={(e) => set("assignedEmployeeId", e.target.value)}
@@ -391,21 +361,21 @@ export default function AddAgentStudentPage() {
                     {employee.name}
                   </option>
                 ))}
-              </select>
-            </label>
+              </Select>
           </div>
         </section>
         <div className="flex gap-2">
-          <button
+          <Button
+            type="submit"
             disabled={
               saving ||
               !references?.agents.length ||
               !references?.admissionEmployees.length
             }
-            className="rounded-lg bg-teal-800 px-4 py-2.5 text-sm font-semibold text-white"
+            loading={saving}
           >
             {saving ? "Saving…" : "Add Student"}
-          </button>
+          </Button>
           <Link
             href="/admission/associate-agent-students/students"
             className="rounded-lg border px-4 py-2.5 text-sm"

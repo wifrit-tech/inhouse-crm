@@ -1,5 +1,5 @@
 # Payment verification
-**Status:** In progress | **Last updated:** 2026-12-22 | **Owner area:** Accounts and Student portal
+**Status:** In progress | **Last updated:** 2026-12-23 | **Owner area:** Accounts and Student portal
 
 ## 1. What it does
 Students upload registration payment amount and proof through the existing private storage flow. Users with `payments:verify` review submitted proofs. Students see the status and rejection remarks and can submit a replacement after rejection.
@@ -26,6 +26,10 @@ Upload multipart fields include `stage`, positive `amount`, optional `utr` and `
 - Registration confirmation is returned only after a VERIFIED registration payment.
 - Proof upload notifies active same-organization Accounts users. Decisions notify the student and linked counsellor; rejection includes the reason.
 - Re-upload resets a rejected/pending payment to pending and clears prior decision remarks.
+- Payment proofs are signature-checked PDF/JPG/PNG uploads capped at 2 MB and stored privately. Each upload is recorded in the existing `PaymentProof` table; the legacy file key remains on `Payment` for existing preview code. Accounts list responses expose only `hasProof`, never the private storage key.
+- The Accounts Verify control is disabled until the reviewer opens the proof. The API independently enforces proof, active reviewer, same-tenant scope, required UTR/amount, and single pending-to-decision transition.
+- A normalized verified registration UTR is unique within an organization. The service checks before writing and migration `20261223150000_verified_registration_utr_unique` adds race-safe enforcement.
+- Approval creates a student-visible `StudentUpdate`, confirms registration, hands off eligible college applications, and notifies the student and counsellor with the decision date/time in IST. Rejection requires a reason and allows proof replacement.
 
 ## 6. Error cases
 | Code | Meaning | What to do |
@@ -43,6 +47,7 @@ Upload multipart fields include `stage`, positive `amount`, optional `utr` and `
 - `apps/web/src/lib/crm-workspace.ts`
 - `apps/web/src/app/student/portal/page.tsx`
 - `apps/web/src/app/dashboard/payments/page.tsx`
+- `prisma/migrations/20261223150000_verified_registration_utr_unique/migration.sql`
 
 ## 8. Data / DB tables
 Uses existing `Payment`, `PaymentVerification`, `AuditLog`, and `Notification` records and existing private student file storage. No migration or seed change is part of this step.
@@ -55,3 +60,4 @@ Use the test database only (`crm_permissions_test`) after it is set up. Verify a
 
 ## 11. Change history
 - 2026-12-22: Added Step 1 payment proof display, review rules, and notifications using existing APIs and storage.
+- 2026-12-23: Added private proof metadata, proof-view gate, unique verified UTR protection, student Updates, and timestamped registration notifications. The additive UTR migration was not applied because guarded Prisma migration status failed in the schema engine.

@@ -8,6 +8,7 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 
 ## 2. Who can use it
 - Admission employees: `applications:read SELF`, `applications:manage SELF`, `colleges:read SELF`; only assigned applications for colleges with current employee access are visible.
+- Application updates and uploads accept either effective `applications:manage` or `students:write`. `applications:manage SELF` remains limited to the authenticated employee's assigned applications; `students:write` allows updates across applications at colleges the authenticated employee can access. Both remain organization-scoped and require current college access. `applications:manage ALL` remains required for assignment management. The page disables mutation controls when neither update permission nor college access is present; server checks remain authoritative.
 - Admission read grants are `SELF` for new and existing Internal CRM organizations. Additive migrations repair missing or mismatched grants; application assignment and college access filters still constrain records.
 - Application assignment managers: effective `applications:manage ALL`; can view unassigned applications and assign/reassign them to an active Admission employee with access to that college. Organization Admin retains this access. No new role or permission is introduced.
 - Organization Admin: existing organization-wide college permissions; can grant/revoke college access and withdraw-and-replace a processed preference.
@@ -25,10 +26,10 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 | GET | `/api/organization/admissions/applications` | Admission / Org Admin | No | Filtered, paginated application list |
 | GET | `/api/organization/admissions/applications/:applicationId` | Admission / Org Admin | No | Authorized student/application detail and exam choices |
 | GET | `/api/organization/admissions/applications/:applicationId/assignees` | `applications:manage ALL` | No | Employees with access to the application's college |
-| PATCH | `/api/organization/admissions/applications/:applicationId/status` | Admission / Org Admin | Yes | Update application status and staff remarks |
+| PATCH | `/api/organization/admissions/applications/:applicationId/status` | `applications:manage` or `students:write`, assignment and college access | Yes | Update application status and staff remarks |
 | PATCH | `/api/organization/admissions/applications/:applicationId/documents/:documentId/review` | Assigned employee with college access or `applications:manage ALL` | Yes | Review shared student document |
-| PATCH | `/api/organization/admissions/applications/:applicationId/exam` | Admission / Org Admin | Yes | Update exam/interview type, time, mode, status, result and remarks |
-| POST | `/api/organization/admissions/applications/:applicationId/letter` | Admission / Org Admin | Yes | Upload private PDF letter; records letter and status atomically |
+| PATCH | `/api/organization/admissions/applications/:applicationId/exam` | `applications:manage` or `students:write`, assignment and college access | Yes | Update exam/interview type, time, mode, status, result and remarks |
+| POST | `/api/organization/admissions/applications/:applicationId/letter` | `applications:manage` or `students:write`, assignment and college access | Yes | Upload private PDF letter; records letter and status atomically |
 | GET | `/api/organization/admissions/applications/:applicationId/letter/file` | Admission / Org Admin | No | Authorized private letter preview |
 | GET | `/api/organization/admissions/applications/:applicationId/documents/:documentId/file` | Admission / Org Admin | No | Authorized private student-document preview |
 | POST | `/api/organization/admissions/applications/:applicationId/assignment` | `applications:manage ALL` | Yes | Assign/reassign an eligible application to an employee with college access |
@@ -47,6 +48,10 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - Student Updates contain only `{ id, collegeName, event, message, createdAt }`; internal remarks and file keys are omitted.
 
 ## 5. Business rules & edge cases
+- Admission application status lookups (`CREATED` through `WITHDRAWN`) are provisioned with the existing idempotent admission lookup seed for new organizations and by `seed-existing-lookups` for existing local organizations. Student document rejection is also seeded.
+- Status, document review, exam, invitation, visa, letter, and file actions apply the same tenant, application assignment, and college access predicate used by the application detail view. Letter upload requires `APPLIED`; exam/interview requires `ADMISSION_LETTER_RECEIVED`; invitation requires a completed exam/interview; visa requires invitation `RECEIVED`.
+- `students:write` is an additional permission for existing student/application update routes. It does not change permission records, role grants, assignment visibility, college access, or PostgreSQL RLS. `applications:manage` remains available and continues to govern assignment management.
+- Student-visible application updates include the college and new status. Exam updates include type, date/time in IST, mode, result, and exam status; internal remarks remain private.
 - Only students with a verified `REGISTRATION` payment and not cancelled are included.
 - Employee list queries filter to assigned applications in accessible colleges. Direct requests for an inaccessible college or application are denied with HTTP 403; an empty normal list remains HTTP 200.
 - `WITHDRAWN` is available only to Organization Admin in the status control and routes to the existing withdraw-and-replace flow; it is never sent to the ordinary status endpoint. The old application and history are preserved.
@@ -55,8 +60,8 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - College applications remain independent. Reordering an untouched preference updates the existing application row; an untouched, unassigned application removed from preferences may be deleted. Records with assignment, status, letter, exam, or history are protected from student preference edits. Organization Admin withdraws the old row and creates a replacement, retaining the prior record.
 - `ADMISSION_LETTER_RECEIVED` cannot be set until a private PDF letter is attached. Upload, application status, history and notifications are saved in a tenant transaction.
 - Payment approval preserves existing applications and assignments; a missing Agent college snapshot preference is created idempotently. Assignment chooses an active Admission employee with current college access and the fewest open applications. With no eligible employee, the application remains unassigned and payment approval continues.
-- A reviewer assigned to any active college application for a student may review that student's shared documents. Review status/reason, actor, application status changes, and file changes are audited.
-- Student document states use `student_document_status`, separately from college application states. `UPLOADED`, `UNDER_REVIEW`, `APPROVED`, and `RE_UPLOAD_REQUIRED` are added through the existing idempotent lookup helper; no lookup seed was run. Existing document values remain unchanged.
+- A reviewer must satisfy the application detail access predicate for the exact application whose student's shared document is reviewed. Review status/reason, actor, application status changes, and file changes are audited.
+- Student document states use `student_document_status`, separately from college application states. `UPLOADED`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`, and `RE_UPLOAD_REQUIRED` are added through the existing idempotent lookup helper. Existing local organizations can receive missing values with `npm run seed:admission-lookups:local --workspace=apps/api`; it is restricted to loopback `crm_dev` and does not reset existing values. Student re-upload is allowed after `REJECTED` or `RE_UPLOAD_REQUIRED`.
 - Student-only routes `/api/student/me/documents/:id/file?download=1` and `/api/student/me/admissions/:applicationId/:kind/file?download=1` enforce ownership. Internal student UI is `apps/web/src/app/student/portal/page.tsx` rendering `internal-portal.tsx`.
 - The backfill command `npm run backfill:admission-handoff --workspace=apps/api -- --organization=<id>` is dry-run by default; apply requires `--apply --confirm-organization=<same-id>`. It was not run. Students with no stored application preference and no Agent college snapshot are reported without inventing a preference.
 - `WITHDRAWN` remains an Org Admin-only withdraw-and-replace operation. The old application is retained and the replacement college is explicit; employee status changes never cascade to another application.
@@ -69,6 +74,7 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 ## 6. Error cases
 - `401` â†’ log in again.
 - `403` â†’ the role or permission does not allow this action.
+- `403 You do not have access to this college application.` â†’ college access is missing or changed since the page loaded; ask an Organization Admin to restore college access, then reload.
 - `404` â†’ the application is outside the caller's tenant/assignment scope or no longer available.
 - `409 LETTER_REQUIRED` â†’ attach the letter before choosing that status.
 - `409 PREFERENCE_LOCKED` â†’ the student must contact Admission; Org Admin can withdraw and replace the application.

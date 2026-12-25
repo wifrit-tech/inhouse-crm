@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { workspaceApi, type PlatformOrganization } from "../../../lib/crm-workspace";
+import { Button, ConfirmDialog, Input, Select, safeUserMessage, useToast } from "../../../components/ui";
 
 type WorkspaceType = PlatformOrganization["workspaceType"];
 
@@ -13,6 +14,8 @@ export default function OrganizationsPage() {
   const [messageIsError, setMessageIsError] = useState(false);
   const [workspaceTypeDrafts, setWorkspaceTypeDrafts] = useState<Record<string, WorkspaceType>>({});
   const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ title: string; description: string; action: () => Promise<void> } | null>(null);
+  const toast = useToast();
   const [sessionReady, setSessionReady] = useState(false);
   const [createWorkspaceType, setCreateWorkspaceType] = useState<WorkspaceType>("SAAS");
   const [form, setForm] = useState({
@@ -59,27 +62,24 @@ export default function OrganizationsPage() {
       setWorkspaceTypeDrafts({});
       setItems(Array.isArray(result.data) ? result.data : []);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Request failed");
+      const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Could not load organizations."); setMessage(text); toast({ title: text, tone: "error" });
       setMessageIsError(true);
     } finally {
       setBusy(false);
     }
   }
 
-  async function create(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (
-      !window.confirm("Create this organization and its initial administrator?")
-    )
-      return;
+  async function create() {
+    if (busy) return;
     setBusy(true);
     try {
       const result = await workspaceApi.createOrganization({ ...form, workspaceType: createWorkspaceType });
       setMessage(result.message ?? "Organization created.");
       setMessageIsError(false);
+      toast({ title: result.message ?? "Organization created.", tone: "success" });
       await load();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Request failed");
+      const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Could not create organization."); setMessage(text); toast({ title: text, tone: "error" });
       setMessageIsError(true);
     } finally {
       setBusy(false);
@@ -87,15 +87,16 @@ export default function OrganizationsPage() {
   }
 
   async function setStatus(item: PlatformOrganization, status: "ACTIVE" | "SUSPENDED") {
-    if (!window.confirm(`Set ${item.name} to ${status}?`)) return;
+    if (busy) return;
     setBusy(true);
     try {
       const result = await workspaceApi.setOrganizationStatus(item.id, status);
       setMessage(result.message ?? `Organization status changed to ${status.toLowerCase()}.`);
       setMessageIsError(false);
+      toast({ title: result.message ?? `Organization status changed to ${status.toLowerCase()}.`, tone: "success" });
       await load();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Request failed");
+      const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Could not update organization status."); setMessage(text); toast({ title: text, tone: "error" });
       setMessageIsError(true);
     } finally {
       setBusy(false);
@@ -109,18 +110,16 @@ export default function OrganizationsPage() {
       setMessageIsError(true);
       return;
     }
-    const effect = workspaceType === "SAAS"
-      ? "Study Abroad module access and permissions will be disabled for this organization. Existing grants may remain stored but will not be usable."
-      : "Study Abroad module access will be enabled. Only one INTERNAL workspace is allowed.";
-    if (!window.confirm(`Change ${item.name} from ${item.workspaceType} to ${workspaceType}? ${effect}`)) return;
+    if (busy) return;
     setBusy(true);
     try {
       const result = await workspaceApi.setOrganizationWorkspaceType(item.id, workspaceType);
       setMessage(result.message ?? `Workspace type changed to ${workspaceType}.`);
       setMessageIsError(false);
+      toast({ title: result.message ?? `Workspace type changed to ${workspaceType}.`, tone: "success" });
       await load();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Request failed");
+      const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Could not change workspace type."); setMessage(text); toast({ title: text, tone: "error" });
       setMessageIsError(true);
     } finally {
       setBusy(false);
@@ -130,19 +129,18 @@ export default function OrganizationsPage() {
   async function renewSession() {
     setBusy(true);
     try { const result = await workspaceApi.refreshPlatformSession(); setMessage(result.message ?? "Your platform session is renewed."); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Please sign in again to continue."); }
+    catch (error) { const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Please sign in again to continue."); setMessage(text); toast({ title: text, tone: "error" }); }
     finally { setBusy(false); }
   }
 
   async function logout() {
-    if (!window.confirm("Sign out platform administrator?")) return;
     try {
       await workspaceApi.platformLogout();
       setItems([]);
       localStorage.setItem("crm:platform-logout", String(Date.now()));
       router.replace("/platform/login");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Request failed");
+      const text = safeUserMessage(error instanceof Error ? error.message : undefined, "Could not sign out."); setMessage(text); toast({ title: text, tone: "error" });
     }
   }
 
@@ -166,12 +164,7 @@ export default function OrganizationsPage() {
           >
             Renew session
           </button>
-          <button
-            onClick={() => void logout()}
-            className="rounded border px-3 py-2"
-          >
-            Logout
-          </button>
+          <Button type="button" variant="secondary" onClick={() => setConfirmation({ title: "Sign out", description: "Sign out platform administrator?", action: logout })}>Logout</Button>
         </div>
       </div>
       <p className="mt-2 text-sm text-slate-600">
@@ -180,11 +173,12 @@ export default function OrganizationsPage() {
       </p>
       <section className="mt-6 rounded border p-4">
         <h2 className="font-semibold">Create organization</h2>
-        <form onSubmit={create} className="mt-3 grid gap-3 sm:grid-cols-2">
+        <form onSubmit={(event) => { event.preventDefault(); setConfirmation({ title: "Create organization", description: "Create this organization and its initial administrator?", action: create }); }} className="mt-3 grid gap-3 sm:grid-cols-2">
           {Object.entries(form).map(([key, value]) => (
-            <label className="text-sm" key={key}>
-              {key}
-              <input
+            <Input
+                key={key}
+                label={key === "adminEmail" ? "Administrator email" : key === "adminName" ? "Administrator name" : key === "name" ? "Organization name" : "Organization slug"}
+                type={key === "adminEmail" ? "email" : "text"}
                 required
                 value={value}
                 onChange={(event) =>
@@ -193,27 +187,19 @@ export default function OrganizationsPage() {
                     [key]: event.target.value,
                   }))
                 }
-                className="mt-1 w-full rounded border p-2"
+                className="p-2"
               />
-            </label>
           ))}
-          <label className="text-sm">
-            Workspace type
-            <select
+          <Select
+              label="Workspace type"
               value={createWorkspaceType}
               onChange={(event) => setCreateWorkspaceType(event.target.value as WorkspaceType)}
-              className="mt-1 w-full rounded border p-2"
+              className="p-2"
             >
               <option value="SAAS">SAAS</option>
               <option value="INTERNAL">INTERNAL</option>
-            </select>
-          </label>
-          <button
-            disabled={busy}
-            className="rounded bg-indigo-700 px-4 py-2 text-white sm:col-span-2"
-          >
-            Create
-          </button>
+            </Select>
+          <Button type="submit" loading={busy} className="sm:col-span-2">Create</Button>
         </form>
       </section>
       <section className="mt-6 rounded border p-4">
@@ -250,27 +236,30 @@ export default function OrganizationsPage() {
                     <option value="SAAS">SAAS</option>
                     <option value="INTERNAL">INTERNAL</option>
                   </select>
-                  <button
+                  <Button
+                    type="button"
                     disabled={busy || (workspaceTypeDrafts[item.id] ?? item.workspaceType) === item.workspaceType}
-                    onClick={() => void changeWorkspaceType(item)}
-                    className="rounded border px-3 py-1.5 text-sm"
+                    variant="secondary"
+                    onClick={() => setConfirmation({ title: "Change workspace type", description: `Change ${item.name} from ${item.workspaceType} to ${workspaceTypeDrafts[item.id] ?? item.workspaceType}? ${((workspaceTypeDrafts[item.id] ?? item.workspaceType) === "SAAS") ? "Study Abroad module access and permissions will be disabled for this organization. Existing grants may remain stored but will not be usable." : "Study Abroad module access will be enabled. Only one INTERNAL workspace is allowed."}`, action: () => changeWorkspaceType(item) })}
                   >
                     Change workspace type
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    type="button"
                     disabled={busy}
-                    onClick={() => void setStatus(item, "ACTIVE")}
-                    className="rounded border px-3 py-1.5 text-sm"
+                    variant="secondary"
+                    onClick={() => setConfirmation({ title: "Activate organization", description: `Set ${item.name} to ACTIVE?`, action: () => setStatus(item, "ACTIVE") })}
                   >
                     Activate
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    type="button"
                     disabled={busy}
-                    onClick={() => void setStatus(item, "SUSPENDED")}
-                    className="rounded border px-3 py-1.5 text-sm"
+                    variant="danger"
+                    onClick={() => setConfirmation({ title: "Suspend organization", description: `Set ${item.name} to SUSPENDED?`, action: () => setStatus(item, "SUSPENDED") })}
                   >
                     Suspend
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
@@ -282,6 +271,7 @@ export default function OrganizationsPage() {
           {message}
         </pre>
       )}
+      <ConfirmDialog open={Boolean(confirmation)} onClose={() => setConfirmation(null)} onConfirm={() => { const action = confirmation?.action; setConfirmation(null); if (action) void action(); }} title={confirmation?.title ?? "Confirm action"} description={confirmation?.description ?? "Continue with this action?"} loading={busy} />
       <Link
         href="/platform/login"
         className="mt-4 inline-block text-sm underline"

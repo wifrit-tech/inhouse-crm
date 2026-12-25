@@ -8,6 +8,7 @@ import {
   type Employee,
   type ManagedCollege,
 } from "../../../lib/crm-workspace";
+import { Button, safeUserMessage, useConfirm, useToast } from "../../../components/ui";
 
 type Row = {
   id: string;
@@ -33,6 +34,8 @@ type CollegeAccessHistory = {
 };
 
 export default function AdmissionAssignmentsPage() {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [colleges, setColleges] = useState<ManagedCollege[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -51,6 +54,7 @@ export default function AdmissionAssignmentsPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -94,32 +98,34 @@ export default function AdmissionAssignmentsPage() {
   }, []);
 
   const grantCollegeAccess = async () => {
-    if (!employeeId || !collegeId) return;
+    if (!employeeId || !collegeId || saving) return;
+    setSaving(true);
     setError("");
     try {
       await workspaceApi.assignCollegeEmployee(collegeId, employeeId);
       setNotice("College access granted.");
+      toast({ title: "College access granted.", tone: "success" });
       await load();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not grant college access.",
-      );
-    }
+      const message = safeUserMessage(err instanceof Error ? err.message : undefined, "Could not grant college access."); setError(message); toast({ title: message, tone: "error" });
+    } finally { setSaving(false); }
   };
 
   const assignApplication = async (row: Row, assigneeId: string) => {
+    if (saving) return;
+    if (!assigneeId && !(await confirm({ title: "Unassign application", description: `Remove the current assignee from ${row.student.fullName}'s application?` }))) return;
+    setSaving(true);
     setError("");
     try {
       if (assigneeId)
         await workspaceApi.assignAdmissionApplication(row.id, assigneeId);
       else await workspaceApi.unassignAdmissionApplication(row.id);
       setNotice("Application assignment updated.");
+      toast({ title: "Application assignment updated.", tone: "success" });
       await load();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not assign application.",
-      );
-    }
+      const message = safeUserMessage(err instanceof Error ? err.message : undefined, "Could not assign application."); setError(message); toast({ title: message, tone: "error" });
+    } finally { setSaving(false); }
   };
 
   const showAccessHistory = async () => {
@@ -213,13 +219,14 @@ export default function AdmissionAssignmentsPage() {
                 </option>
               ))}
           </select>
-          <button
+          <Button
+            type="button"
             onClick={() => void grantCollegeAccess()}
-            disabled={!employeeId || !collegeId}
-            className="rounded-lg bg-[#167c78] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            disabled={!employeeId || !collegeId || saving}
+            loading={saving}
           >
             Grant access
-          </button>
+          </Button>
           <button
             onClick={() => void showAccessHistory()}
             disabled={!collegeId}
@@ -272,6 +279,7 @@ export default function AdmissionAssignmentsPage() {
                     </div>
                     <select
                       aria-label={`Assign ${row.student.fullName}`}
+                      disabled={saving}
                       className="min-h-10 min-w-64 rounded-lg border px-3 text-sm"
                       value={row.assignedToId ?? ""}
                       onChange={(event) =>

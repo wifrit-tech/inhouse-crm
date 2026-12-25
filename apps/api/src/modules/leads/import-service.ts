@@ -64,7 +64,7 @@ type DynamicReferenceRecord = {
 type DynamicReferences = {
   sources: Array<DynamicReferenceRecord & { organizationId: string; code: string; name: string }>;
   states: Array<DynamicReferenceRecord & { name: string; countryId: string }>;
-  branches: Array<DynamicReferenceRecord & { branchName: string; stateId: string }>;
+  branches: Array<DynamicReferenceRecord & { branchName: string; stateId: string; branchNumber: number }>;
   statuses: Array<DynamicReferenceRecord & { id: string; name: string; code: string; isClosed: boolean }>;
   youTubers: Array<DynamicReferenceRecord & { name: string }>;
 };
@@ -90,6 +90,8 @@ const dynamicValueKeys: Record<LeadImportTargetField, string> = {
   state: "state",
   source: "source",
   branch: "branch",
+  areaName: "areaname",
+  pincode: "pincode",
   status: "status",
   youTuber: "youtuber",
   owner: "owner",
@@ -449,7 +451,7 @@ export const loadDynamicReferences = async (
     tx.branch.findMany({
       where: { organizationId: actor.organizationId, isActive: true },
       orderBy: { branchName: "asc" },
-      select: { id: true, branchName: true, stateId: true },
+      select: { id: true, branchName: true, stateId: true, branchNumber: true },
     }),
     tx.leadStatus.findMany({
       where: { organizationId: actor.organizationId },
@@ -469,6 +471,7 @@ export const loadDynamicReferences = async (
       id: record.id,
       branchName: record.branchName,
       stateId: record.stateId,
+      branchNumber: record.branchNumber,
       isActive: true,
     })),
     statuses: statuses.map((record) => ({ ...record, isActive: true })),
@@ -882,7 +885,10 @@ const validateDynamicRow = async (
     records: references.states,
     getName: (record) => record.name,
   });
-  const branchRecord = resolveDynamicReference({
+  const branchValue = valueFor("branch");
+  const branchRecord = /^\d+$/.test(branchValue ?? "")
+    ? references.branches.find((record) => record.branchNumber === Number(branchValue))
+    : resolveDynamicReference({
     kind: "Branch",
     code: "BRANCH_NOT_FOUND",
     field: "branch",
@@ -1038,7 +1044,9 @@ const validateDynamicRow = async (
     alternatePhone: additional.alternatePhone,
     enquiryDate: additional.enquiryDate,
     stateId: resolvedState?.id,
-    branchId: branchRecord?.id,
+    branchId: branchRecord?.id ?? (/^\d+$/.test(branchValue ?? "") ? branchValue : undefined),
+    areaName: valueFor("areaName") || undefined,
+    pincode: valueFor("pincode") || undefined,
     ownerId,
     assignedToId,
   });

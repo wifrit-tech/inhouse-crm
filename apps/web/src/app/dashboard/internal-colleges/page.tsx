@@ -9,6 +9,7 @@ import {
   type Employee,
   type ManagedCollege,
 } from "../../../lib/crm-workspace";
+import { ConfirmDialog, safeUserMessage, useToast } from "../../../components/ui";
 
 type Country = {
   id: string;
@@ -23,6 +24,8 @@ const button =
   "rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
 
 export default function CollegeManagementPage() {
+  const [deactivateTarget, setDeactivateTarget] = useState<ManagedCollege | null>(null);
+  const toast = useToast();
   const [countries, setCountries] = useState<Country[]>([]);
   const [colleges, setColleges] = useState<ManagedCollege[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -169,14 +172,13 @@ export default function CollegeManagementPage() {
       formElement.reset();
       const failedLists = await refresh();
       setNotice("Country added.");
+      toast({ title: "Country added.", tone: "success" });
       if (failedLists.length)
         setError(
           `Country added, but could not refresh ${failedLists.join(" and ")}.`,
         );
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Could not add country.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not add country."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -211,13 +213,13 @@ export default function CollegeManagementPage() {
       const failedLists = await refresh();
       setSelectedId(result.data?.id ?? "");
       setNotice("College added.");
+      toast({ title: "College added.", tone: "success" });
       if (failedLists.length)
         setError(
           `College added, but could not refresh ${failedLists.join(" and ")}.`,
         );
     } catch (reason) {
-      if (reason instanceof Error) setError(reason.message);
-      else setError("Could not add college.");
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not add college."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -262,24 +264,26 @@ export default function CollegeManagementPage() {
       setEditValues(result.data ?? editValues);
       const failedLists = await refresh();
       setNotice("College updated.");
+      toast({ title: "College updated.", tone: "success" });
       if (failedLists.length)
         setError(
           `College updated, but could not refresh ${failedLists.join(" and ")}.`,
         );
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Could not update college.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not update college."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }
   }
 
   async function deactivate(college: ManagedCollege) {
-    const confirmed = window.confirm(
-      `Deactivate ${college.name}? Existing student preferences and applications will be kept. Reactivation is not available yet.`,
-    );
-    if (!confirmed) return;
+    setDeactivateTarget(college);
+  }
+
+  async function confirmDeactivate() {
+    const college = deactivateTarget;
+    if (!college) return;
+    setDeactivateTarget(null);
     setBusy(true);
     setError("");
     setNotice("");
@@ -290,16 +294,13 @@ export default function CollegeManagementPage() {
       setNotice(
         "College deactivated. Existing student preferences and applications are kept.",
       );
+      toast({ title: "College deactivated.", description: "Existing student preferences and applications are kept.", tone: "success" });
       if (failedLists.length)
         setError(
           `College deactivated, but could not refresh ${failedLists.join(" and ")}.`,
         );
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not deactivate college.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not deactivate college."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -320,12 +321,9 @@ export default function CollegeManagementPage() {
           ? "Admission employee unassigned."
           : "Admission employee assigned.",
       );
+      toast({ title: assigned ? "Admission employee unassigned." : "Admission employee assigned.", tone: "success" });
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not update employee assignment.",
-      );
+      const message = safeUserMessage(reason instanceof Error ? reason.message : undefined, "Could not update employee assignment."); setError(message); toast({ title: message, tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -679,6 +677,7 @@ export default function CollegeManagementPage() {
           </div>
         </section>
       )}
+      <ConfirmDialog open={Boolean(deactivateTarget)} onClose={() => setDeactivateTarget(null)} onConfirm={() => void confirmDeactivate()} title="Deactivate college" description={deactivateTarget ? `Deactivate ${deactivateTarget.name}? Existing student preferences and applications will be kept. Reactivation is not available yet.` : "Confirm deactivation."} loading={busy} />
     </main>
   );
 }

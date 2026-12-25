@@ -86,6 +86,7 @@ const { platformRouter } = await import("./platform/routes.js");
 const { rolesRouter } = await import("./roles/routes.js");
 const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
+const { branchRouter } = await import("./branches/routes.js");
 
 test("registered permission middleware is marked as using the shared resolver", () => {
   for (const router of [
@@ -101,6 +102,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     rolesRouter,
     lookupRouter,
     notificationRouter,
+    branchRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -129,6 +131,10 @@ test("registered permission middleware is marked as using the shared resolver", 
 });
 
 test("leads routers expose the registered CRM handlers", () => {
+  assert.deepEqual(
+    routeRegistry(branchRouter as unknown as RouterLike, "/api/organization/branches"),
+    ["GET /api/organization/branches", "GET /api/organization/branches/reference-data", "GET /api/organization/branches/:id/team", "POST /api/organization/branches", "PUT /api/organization/branches/:id", "PUT /api/organization/branches/:id/areas", "PUT /api/organization/branches/:id/team"].sort(),
+  );
   assert.deepEqual(
     [
       ...routeRegistry(
@@ -251,6 +257,7 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       "DELETE /api/organization/admissions/applications/:applicationId/assignment",
       "GET /api/organization/admissions/applications",
       "GET /api/organization/admissions/applications/:applicationId",
+      "GET /api/organization/admissions/applications/:applicationId/assignees",
       "GET /api/organization/admissions/applications/:applicationId/assignment-history",
       "GET /api/organization/admissions/applications/:applicationId/documents/:documentId/file",
       "GET /api/organization/admissions/applications/:applicationId/invitation/file",
@@ -262,6 +269,7 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       "GET /api/organization/admissions/me",
       "GET /api/organization/admissions/overview",
       "GET /api/organization/admissions/students/:studentId/flight-ticket/file",
+      "PATCH /api/organization/admissions/applications/:applicationId/documents/:documentId/review",
       "PATCH /api/organization/admissions/applications/:applicationId/exam",
       "PATCH /api/organization/admissions/applications/:applicationId/invitation",
       "PATCH /api/organization/admissions/applications/:applicationId/status",
@@ -376,6 +384,7 @@ test("public auth validation and protected route authentication responses", asyn
   app.use("/api/platform", platformRouter);
   app.use("/api/organization/employees", employeeDirectoryRouter);
   app.use("/api/organization/colleges", collegeRouter);
+  app.use("/api/organization/branches", branchRouter);
   app.use("/api/organization/lookups", lookupRouter);
   app.use("/api/crm/leads", crmLeadRouter);
   const server = app.listen(0);

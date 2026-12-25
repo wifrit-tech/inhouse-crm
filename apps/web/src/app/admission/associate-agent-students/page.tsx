@@ -8,6 +8,7 @@ import {
   type AgentInput,
   type AgentRow,
 } from "../../../lib/crm-workspace";
+import { Button, Input, safeUserMessage, Select, useConfirm, useToast } from "../../../components/ui";
 
 type Country = { id: string; name: string; isActive: boolean };
 const emptyForm: AgentInput = {
@@ -19,6 +20,8 @@ const emptyForm: AgentInput = {
 };
 
 export default function AdmissionAgentsPage() {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [countries, setCountries] = useState<Country[]>([]);
   const [colleges, setColleges] = useState<Array<{ id: string; name: string }>>(
@@ -154,6 +157,7 @@ export default function AdmissionAgentsPage() {
   };
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -161,28 +165,28 @@ export default function AdmissionAgentsPage() {
       else await workspaceApi.createAgent(form);
       setShowForm(false);
       setNotice(editingId ? "Agent updated." : "Agent added.");
+      toast({ title: editingId ? "Agent updated" : "Agent added", tone: "success" });
       await load();
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Could not save Agent.",
-      );
+      const message = safeUserMessage(reason instanceof WorkspaceError ? reason.message : undefined, "Could not save Agent. Please try again.");
+      setError(message); toast({ title: "Could not save Agent", description: message, tone: "error" });
     } finally {
       setBusy(false);
     }
   };
   const toggleStatus = async (agent: AgentRow) => {
+    if (busy) return;
+    if (agent.isActive && !(await confirm({ title: "Deactivate Agent", description: `Deactivate ${agent.name}?`, confirmLabel: "Deactivate" }))) return;
     setBusy(true);
     setError("");
     try {
       await workspaceApi.setAgentActive(agent.id, !agent.isActive);
       setNotice(agent.isActive ? "Agent deactivated." : "Agent activated.");
+      toast({ title: agent.isActive ? "Agent deactivated" : "Agent activated", tone: "success" });
       await load();
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not change Agent status.",
-      );
+      const message = safeUserMessage(reason instanceof WorkspaceError ? reason.message : undefined, "Could not change Agent status. Please try again.");
+      setError(message); toast({ title: "Could not change Agent status", description: message, tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -260,30 +264,22 @@ export default function AdmissionAgentsPage() {
             {editingId ? "Edit Agent" : "Add Agent"}
           </h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <label className="text-sm">
-              Agent Name *
-              <input
-                className={field}
+            <Input
+                label="Agent Name"
                 required
                 maxLength={160}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
-            </label>
-            <label className="text-sm">
-              Agent Company *
-              <input
-                className={field}
+            <Input
+                label="Agent Company"
                 required
                 maxLength={200}
                 value={form.company}
                 onChange={(e) => setForm({ ...form, company: e.target.value })}
               />
-            </label>
-            <label className="text-sm">
-              Source (Handle By) *
-              <input
-                className={field}
+            <Input
+                label="Source (Handle By)"
                 required
                 maxLength={160}
                 value={form.handledBy}
@@ -291,11 +287,8 @@ export default function AdmissionAgentsPage() {
                   setForm({ ...form, handledBy: e.target.value })
                 }
               />
-            </label>
-            <label className="text-sm">
-              Country
-              <select
-                className={field}
+            <Select
+                label="Country"
                 value={form.countryId ?? ""}
                 onChange={(e) =>
                   setForm({ ...form, countryId: e.target.value || null })
@@ -307,12 +300,9 @@ export default function AdmissionAgentsPage() {
                     {country.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              College/University
-              <select
-                className={field}
+              </Select>
+            <Select
+                label="College/University"
                 value={form.collegeId ?? ""}
                 onChange={(e) =>
                   setForm({ ...form, collegeId: e.target.value || null })
@@ -324,16 +314,16 @@ export default function AdmissionAgentsPage() {
                     {college.name}
                   </option>
                 ))}
-              </select>
-            </label>
+              </Select>
           </div>
           <div className="mt-5 flex gap-2">
-            <button
+                <Button
+                  type="submit"
               disabled={busy}
-              className="rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white"
+                  loading={busy}
             >
               {busy ? "Saving…" : "Save Agent"}
-            </button>
+                </Button>
             <button
               type="button"
               disabled={busy}

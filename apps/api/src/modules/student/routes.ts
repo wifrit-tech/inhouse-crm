@@ -187,10 +187,18 @@ studentRouter.get(
           student.id,
           String(req.params.applicationId),
         ),
-        select: { invitationFileKey: true, visaFileKey: true, letterFileKey: true },
+        select: {
+          invitationFileKey: true,
+          visaFileKey: true,
+          letterFileKey: true,
+        },
       }));
     const key =
-      kind === "invitation" ? app?.invitationFileKey : kind === "visa" ? app?.visaFileKey : app?.letterFileKey;
+      kind === "invitation"
+        ? app?.invitationFileKey
+        : kind === "visa"
+          ? app?.visaFileKey
+          : app?.letterFileKey;
     if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
     await sendStudentPreview(res, key, req.query.download === "1");
   }),
@@ -298,7 +306,10 @@ studentRouter.post(
   withTenant(),
   asyncRoute(async (req, res) => {
     requireInternalWorkspace(req);
-    const upload = await parseSingleFile(req);
+    const upload = await parseSingleFile(req, {
+      maxBytes: 2 * 1024 * 1024,
+      paymentProof: true,
+    });
     const { organizationId, userId } = actor(req);
     const payment = await service.addPaymentProof(
       organizationId,

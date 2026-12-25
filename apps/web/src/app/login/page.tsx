@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, csrfFetch } from "../../lib/api";
 import { existingSessionDestination, loginDestination } from "../../lib/auth-navigation";
 import { workspaceApi } from "../../lib/crm-workspace";
+import { Button, Input, safeUserMessage, useToast } from "../../components/ui";
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -13,6 +14,7 @@ export default function LoginPage() {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
   useEffect(() => {
     let active = true;
     void workspaceApi.checkSession().then(async (valid) => {
@@ -28,6 +30,7 @@ export default function LoginPage() {
   }, [router]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -42,7 +45,9 @@ export default function LoginPage() {
       );
       const body = await response.json();
       if (!response.ok) {
-        setError("Sign-in failed. Check your details and try again.");
+        const message = safeUserMessage(body.message, "Sign-in failed. Check your details and try again.");
+        setError(message);
+        toast({ title: message, tone: "error" });
         return;
       }
       if (body.mfaRequired) {
@@ -56,6 +61,7 @@ export default function LoginPage() {
       window.location.assign(loginDestination(signedInUser, returnTo));
     } catch {
       setError("The CRM API could not be reached.");
+      toast({ title: "The CRM API could not be reached.", tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -77,28 +83,24 @@ export default function LoginPage() {
         <form className="mt-7 space-y-4" onSubmit={submit}>
           {!mfaRequired ? (
             <>
-              <label className="block text-sm font-medium">
-                Email
-                <input
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+              <Input
+                  label="Email"
+                  className="px-3 py-2"
                   type="email"
                   autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
-              </label>
-              <label className="block text-sm font-medium">
-                Password
-                <input
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+              <Input
+                  label="Password"
+                  className="px-3 py-2"
                   type="password"
                   autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
-              </label>
               <div className="text-right">
                 <Link
                   className="text-sm text-indigo-700 hover:underline"
@@ -109,32 +111,21 @@ export default function LoginPage() {
               </div>
             </>
           ) : (
-            <label className="block text-sm font-medium">
-              Authenticator or recovery code
-              <input
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+            <Input
+                label="Authenticator or recovery code"
+                className="px-3 py-2"
                 autoComplete="one-time-code"
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
               />
-            </label>
           )}
           {error && (
             <p role="alert" className="text-sm text-red-700">
               {error}
             </p>
           )}
-          <button
-            disabled={busy}
-            className="w-full rounded-lg bg-indigo-700 px-4 py-3 font-medium text-white disabled:opacity-50"
-          >
-            {busy
-              ? "Please wait…"
-              : mfaRequired
-                ? "Verify and sign in"
-                : "Sign in"}
-          </button>
+          <Button type="submit" loading={busy} className="w-full">{mfaRequired ? "Verify and sign in" : "Sign in"}</Button>
         </form>
       </section>
     </main>

@@ -40,6 +40,7 @@ import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-work
 import { errorHandler } from "./lib/errors.js";
 import { sendError } from "./lib/errors.js";
 import { notificationRouter } from "./modules/notifications/routes.js";
+import { branchRouter } from "./modules/branches/routes.js";
 assertCloudinaryConfigured();
 const app = express();
 const trustedOrigins = new Set([env.WEB_ORIGIN]);
@@ -201,6 +202,7 @@ app.use("/api/roles", rolesRouter);
 app.use("/api/platform", platformRouter);
 app.use("/api/organization/employees", employeeDirectoryRouter);
 app.use("/api/organization/colleges", collegeRouter);
+app.use("/api/organization/branches", branchRouter);
 app.use("/api/organization/lookups", lookupRouter);
 app.use("/api/student", studentRouter);
 app.use("/api/organization/students", studentStaffRouter);

@@ -15,6 +15,7 @@ import { ApiError } from "../../lib/errors.js";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_STUDENT_DOCUMENT_BYTES = 200 * 1024;
+export const MAX_PAYMENT_PROOF_BYTES = 2 * 1024 * 1024;
 
 export const STUDENT_DOCUMENT_TYPES = {
   ".pdf": "application/pdf",
@@ -185,7 +186,7 @@ export const getParsedStudentDocument = (req: Request): ParsedUpload => {
 
 export const parseSingleFile = (
   req: Request,
-  options: { maxBytes?: number; studentDocument?: boolean } = {},
+  options: { maxBytes?: number; studentDocument?: boolean; paymentProof?: boolean } = {},
 ) =>
   new Promise<ParsedUpload>((resolvePromise, reject) => {
     const maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
@@ -310,15 +311,17 @@ export const parseSingleFile = (
         return;
       }
       const file = Buffer.concat(chunks);
-      if (options.studentDocument) {
+      if (options.studentDocument || options.paymentProof) {
         const detected = detectStudentDocumentType(file);
         const extension = extname(fileName).toLowerCase();
-        if (!detected || detected.extension !== extension) {
+        const allowed: readonly string[] = options.paymentProof ? [".pdf", ".jpg", ".png"] : Object.keys(STUDENT_DOCUMENT_TYPES);
+        const extensionMatches = detected?.extension === extension || (options.paymentProof && extension === ".jpeg" && detected?.extension === ".jpg");
+        if (!detected || !extensionMatches || !allowed.includes(extension === ".jpeg" ? ".jpg" : extension)) {
           fail(
             new ApiError(
               415,
               "INVALID_FILE_TYPE",
-              "Upload a PDF, JPG, PNG, DOC, or DOCX file whose contents match its file type.",
+              options.paymentProof ? "Upload a PDF, JPG, or PNG file whose contents match its file type." : "Upload a PDF, JPG, PNG, DOC, or DOCX file whose contents match its file type.",
             ),
           );
           return;
