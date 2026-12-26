@@ -1,0 +1,54 @@
+# Student Portal
+**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Student portal
+
+## 1. What it does
+Provides a student-only dashboard, registration form, document upload and preview, downloads, payment receipt upload, and a Coming soon help desk.
+
+## 2. Who can use it
+Authenticated students use `/student-portal/*`. Student data and file endpoints resolve the student from the authenticated user and organization. Staff endpoints remain protected by the existing tenant middleware.
+
+## 3. Endpoints
+| Method | Path | Auth | CSRF | Purpose |
+|---|---|---|---|---|
+| GET | `/api/student/me` | Student session | No | Load the student's own profile, statuses, documents, payments, preferences, and issued files |
+| PUT | `/api/student/me/profile` | Student session | Yes | Save registration details, including mobile and college preferences |
+| PUT | `/api/student/me/preferences` | Student session | Yes | Save college preferences |
+| POST | `/api/student/me/documents` | Student session | Yes | Upload an own document |
+| GET | `/api/student/me/documents/:id/file` | Student session | No | Preview an own document |
+| POST | `/api/student/me/payments/proof` | Student session | Yes | Submit a payment receipt |
+| GET | `/api/student/me/registration-letter` | Student session | No | Generate and download the registration letter |
+| GET | `/api/student/me/admissions/:applicationId/:kind/file` | Student session | No | Preview or download own admission, invitation, or visa file |
+| GET | `/api/student/me/flight-ticket/file` | Student session | No | Preview or download own flight ticket |
+
+## 4. Request / Response examples
+`PUT /api/student/me/profile` accepts the existing validated registration fields plus `phone`. Email is not accepted by this API. `GET /api/student/me` includes student document `sizeBytes` and the most recent active batch assignment when present.
+
+## 5. Business rules & edge cases
+- Profile and file access stay scoped to authenticated organization and student.
+- The dashboard tracker and progress percentage derive from the same invitation, visa, verified payment, flight ticket, and batch data.
+- Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
+- Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
+- Student document upload limits and supported formats are unchanged. Payment receipt upload remains available.
+
+## 6. Error cases
+Existing student API validation, ownership, storage, and authorization errors apply. Staff API access from a student session returns 403.
+
+## 7. Files involved
+- `apps/web/src/app/student-portal/`
+- `apps/api/src/modules/student/routes.ts`
+- `apps/api/src/modules/student/service.ts`
+- `apps/api/src/modules/employees/permissions.integration.test.ts`
+
+## 8. Data / DB tables
+Uses existing Student, StudentDocument, Payment, CollegeApplication, BatchStudent, Batch, and LookupValue records. No database migration is required.
+
+## 9. Security notes
+No client-supplied student or organization identifier is used for student profile/file access. The existing `withTenant` middleware blocks student sessions from staff API paths. Email remains read-only in the portal and is not accepted by profile update validation.
+
+## 10. How to test
+1. Run `npm run typecheck --workspace=apps/web` and `npm run build --workspace=apps/api`.
+2. Run the guarded API test suite against local `crm_permissions_test`; the integration test directly requests `/api/organization/students` with a student session and expects 403.
+3. Sign in as a student and verify each portal route, own document previews, receipt submission, and available downloads. Sign in as staff and verify existing dashboard and routes.
+
+## 11. Change history
+- 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.

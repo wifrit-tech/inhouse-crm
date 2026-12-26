@@ -12,6 +12,7 @@
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
+| Student portal | In progress | `/api/student/me/*` | [Student portal](student-portal.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |

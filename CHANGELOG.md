@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-26
+- Added a separate student portal with dashboard, profile update, document upload/preview, downloads, receipt upload, and Help Desk pages. Mobile is editable while login email remains read-only. Extended the existing student response with document sizes and active batch data; no database migration.
+- Added direct integration coverage that a student session receives 403 from a staff student API.
+
 ## 2026-12-24
 - Unified admission application update authorization: existing `students:write` and `applications:manage` permissions can update assigned applications while preserving organization, assignment, college access, and RLS checks. Assignment management still requires `applications:manage ALL`. Split the admission route registrations into focused modules; no database migration or permission record changes.
 

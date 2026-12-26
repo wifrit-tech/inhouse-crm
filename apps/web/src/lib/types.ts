@@ -139,6 +139,7 @@ export interface AdmissionApplication {
 export interface StudentDocument {
   id: string;
   fileName?: string;
+  sizeBytes?: number | null;
   kind?: string;
   docType?: { id?: string; name?: string; label?: string } | string | null;
   status?: { code?: string; label?: string } | string | null;
@@ -157,7 +158,12 @@ export interface StudentDetail {
   fullName?: string;
   name?: string;
   fatherName?: string | null;
+  fatherMobile?: string | null;
   motherName?: string | null;
+  motherMobile?: string | null;
+  hsPassYear?: number | null;
+  hsMarks?: number | string | null;
+  neetScore?: number | null;
   phone?: string;
   email?: string | null;
   dob?: string | null;
@@ -188,6 +194,7 @@ export interface StudentDetail {
     status?: CodeLabel | string | null;
     fileUrl?: string | null;
   } | null;
+  batch?: { name?: string | null; status?: CodeLabel | string | null } | null;
   documents?: StudentDocument[];
   payments?: PaymentRecord[];
   colleges?: CollegeRecord[];
@@ -207,8 +214,12 @@ export interface StudentDetail {
 
 export interface StudentPortalPreference {
   id: string;
-  college?: { id: string; name: string } | null;
+  preference?: number;
+  collegeId?: string;
+  college?: { id: string; name: string; city?: string; country?: string } | null;
   status?: CodeLabel | string | null;
+  invitationStatus?: CodeLabel | string | null;
+  visaStatus?: CodeLabel | string | null;
   letterFileUrl?: string | null;
   hasLetter?: boolean;
   invitationFileUrl?: string | null;
@@ -230,6 +241,7 @@ export interface StudentPortalData {
     label: string;
     isRequired?: boolean;
   }>;
+  counsellor?: { id?: string; name?: string } | null;
   registrationConfirmed?: boolean;
 }
 

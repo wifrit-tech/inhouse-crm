@@ -101,10 +101,11 @@ const documentsForStudent = (
       fileName: true,
       kind: true,
       mimeType: true,
+      sizeBytes: true,
       version: true,
       createdAt: true,
       status: { select: { label: true, code: true } },
-      docType: { select: { code: true, label: true, isRequired: true } },
+      docType: { select: { id: true, code: true, label: true, isRequired: true } },
       rejectReason: true,
     },
   });
@@ -141,6 +142,7 @@ const mapDocument = (
   fileName: document.fileName,
   kind: document.kind,
   mimeType: document.mimeType,
+  sizeBytes: document.sizeBytes,
   version: document.version,
   status: document.status?.label ?? null,
   ...(internal
@@ -258,9 +260,18 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         registrationId: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true,
         ticketStatus: { select: { code: true, label: true } }, ticketFileKey: true,
+        batchLinks: {
+          where: { cancelledAt: null },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: {
+            status: { select: { code: true, label: true } },
+            batch: { select: { name: true, status: { select: { code: true, label: true } } } },
+          },
+        },
         createdAt: true,
         branch: { select: { branchName: true } },
-        state: { select: { name: true } },
+        state: { select: { id: true, name: true } },
         user: { select: { email: true } },
         lead: {
           select: {
@@ -315,11 +326,13 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       profile: {
         ...basicProfile,
         flightTicket: { airline: profile.airline, flightNumber: profile.flightNumber, fromAirport: profile.fromAirport, toAirport: profile.toAirport, departureAt: profile.departureAt, reference: profile.ticketRef, status: profile.ticketStatus, fileUrl: profile.ticketFileKey ? "/api/student/me/flight-ticket/file" : null },
+        batch: profile.batchLinks[0] ? { name: profile.batchLinks[0].batch.name, status: profile.batchLinks[0].status ?? profile.batchLinks[0].batch.status } : null,
         ...(internal
           ? {
               firstName: profile.firstName,
               middleName: profile.middleName,
               lastName: profile.lastName,
+              phone: profile.phone,
               photoFileKey: profile.photoFileKey,
               fatherName: profile.fatherName,
               fatherMobile: profile.fatherMobile,
@@ -542,6 +555,7 @@ export const saveStudentProfile = (
     firstName: string;
     middleName?: string | null;
     lastName: string;
+    phone: string;
     gender: string;
     dob: string;
     fatherName: string;
@@ -574,6 +588,7 @@ export const saveStudentProfile = (
         firstName: input.firstName,
         middleName: input.middleName || null,
         lastName: input.lastName,
+        phone: input.phone,
         fullName: [input.firstName, input.middleName, input.lastName]
           .filter(Boolean)
           .join(" "),
@@ -771,10 +786,11 @@ export const addStudentDocument = (
         fileName: true,
         kind: true,
         mimeType: true,
+        sizeBytes: true,
         version: true,
         createdAt: true,
         status: { select: { label: true, code: true } },
-        docType: { select: { code: true, label: true, isRequired: true } },
+        docType: { select: { id: true, code: true, label: true, isRequired: true } },
         rejectReason: true,
       },
     });

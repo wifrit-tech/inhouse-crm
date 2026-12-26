@@ -44,6 +44,7 @@ const profileSchema = z
     firstName: z.string().trim().min(1).max(120),
     middleName: z.string().trim().max(120).optional().nullable(),
     lastName: z.string().trim().min(1).max(120),
+    phone: z.string().trim().min(1).max(40),
     gender: z.string().trim().min(1).max(40),
     dob: z.string().date(),
     fatherName: z.string().trim().min(1).max(160),
@@ -216,7 +217,7 @@ studentRouter.get(
     });
     if (!student?.ticketFileKey)
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentPreview(res, student.ticketFileKey);
+    await sendStudentPreview(res, student.ticketFileKey, req.query.download === "1");
   }),
 );
 

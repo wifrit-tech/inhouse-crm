@@ -1,384 +1,75 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { CheckCircle2, CreditCard, Download, FileText, Plane, Upload } from "lucide-react";
-import { AppShell } from "@/components/layout/AppShell";
-import { PageHeader } from "@/components/layout/PageHeader";
-import { Card } from "@/components/ui/Card";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Check, Circle, FileText, Upload, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { StatusBadge } from "@/components/ui/Badge";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
-import { Input, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData } from "@/lib/api-client";
-import { formatCurrency, statusLabelOf } from "@/lib/cn";
 import type { StudentPortalData } from "@/lib/types";
+import { portalStages } from "./portal-model";
 
-const STEPPER = [
-  "Registered",
-  "Docs Uploaded",
-  "Under Review",
-  "Admission Letter",
-  "Flight Ticket",
-];
-
-export default function StudentPortalPage() {
-  const toast = useToast();
-  const [data, setData] = useState<Record<string, unknown> | null>(null);
-  const [payOpen, setPayOpen] = useState(false);
-  const [payAmount, setPayAmount] = useState("");
-  const [payUtr, setPayUtr] = useState("");
-  const [payStage, setPayStage] = useState("REGISTRATION");
-  const [payFile, setPayFile] = useState<File | null>(null);
-  const [docTypeId, setDocTypeId] = useState("");
+export default function StudentDashboardPage() {
+  const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const [busy, setBusy] = useState(false);
-  const [portalLoading, setPortalLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentFile, setPaymentFile] = useState<File | null>(null);
+  const [amount, setAmount] = useState("");
+  const [utr, setUtr] = useState("");
+  const [stage, setStage] = useState("REGISTRATION");
+  const toast = useToast();
+  const load = async () => setPortal(unwrapData<StudentPortalData>(await studentsApi.portalMe()));
+  useEffect(() => { void load().catch(() => toast.error("Could not load student data")); }, []);
+  const stages = useMemo(() => portal ? portalStages(portal) : [], [portal]);
+  const progress = stages.length ? Math.round(stages.filter((item) => item.status === "Completed").length / stages.length * 100) : 0;
+  const profile = portal?.profile;
+  const proofs = portal?.payments || [];
 
-  const load = async () => {
-    setPortalLoading(true);
-    setLoadError("");
-    try {
-      const res = await studentsApi.portalMe();
-      setData(unwrapData<Record<string, unknown>>(res));
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Unable to load the student portal.");
-    } finally {
-      setPortalLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  // Backend /api/student/me returns data:{profile, documents, payments, preferences, documentTypes, ...}
-  const portal = data as unknown as StudentPortalData | null;
-  const student = portal?.profile || null;
-  const documents = portal?.documents || student?.documents || [];
-  const payments = portal?.payments || student?.payments || [];
-  const preferences = portal?.preferences || [];
-  const documentTypes = portal?.documentTypes || [];
-  const firstName =
-    student?.firstName || student?.fullName?.split(" ")[0] || student?.name?.split(" ")[0] || "";
-  const flightTicket = student?.flightTicket || null;
-
-  const openFile = async (path: string) => {
-    try {
-      await openBlob(path);
-    } catch (err) {
-      toast.error("Could not open file", err instanceof Error ? err.message : "Error");
-    }
-  };
-
-  const handleUploadPayProof = async () => {
-    if (!payFile || !payAmount) {
-      toast.error("Receipt file and amount are required");
-      return;
-    }
+  const submitPayment = async () => {
+    if (!paymentFile || !amount) { toast.error("Receipt file and amount are required"); return; }
     setBusy(true);
     try {
-      await studentsApi.uploadPaymentProof(payFile, {
-        amount: payAmount,
-        stage: payStage,
-        utr: payUtr || undefined,
-      });
-      toast.success("Payment proof submitted", "Accounts team will verify it shortly.");
-      setPayOpen(false);
-      setPayFile(null);
-      setPayAmount("");
-      setPayUtr("");
-      load();
-    } catch (err) {
-      toast.error("Upload failed", err instanceof Error ? err.message : "Error");
-    } finally {
-      setBusy(false);
-    }
+      await studentsApi.uploadPaymentProof(paymentFile, { amount, stage, utr: utr || undefined });
+      toast.success("Payment proof submitted", "It will be reviewed by the Accounts team.");
+      setPaymentOpen(false); setPaymentFile(null); setAmount(""); setUtr(""); await load();
+    } catch (error) { toast.error("Upload failed", error instanceof Error ? error.message : "Please try again."); }
+    finally { setBusy(false); }
   };
 
-  const activeStep = flightTicket?.airline || flightTicket?.fileUrl
-    ? 4
-    : documents.length > 0
-      ? 2
-      : student
-        ? 1
-        : 0;
-
-  if (portalLoading) {
-    return (
-      <AppShell>
-        <PageHeader title="Student Portal" subtitle="Loading your admission journey…" />
-        <Card className="p-5">
-          <p className="text-sm text-ink-secondary">Loading your student portal…</p>
-        </Card>
-      </AppShell>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <AppShell>
-        <PageHeader title="Student Portal" subtitle="Your portal data could not be loaded." />
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
-          <p className="text-sm text-ink-secondary">{loadError}</p>
-          <Button variant="secondary" onClick={load}>Retry</Button>
-        </Card>
-      </AppShell>
-    );
-  }
-
-  return (
-    <AppShell>
-      <PageHeader
-        title={`Welcome back${firstName ? `, ${firstName}` : ""} 👋`}
-        subtitle="Track your admission journey, upload academic documents, and download letters."
-      />
-
-      {portal && portal.isStudent === false && (
-        <Card className="mb-6 p-5">
-          <p className="text-sm text-ink-secondary">
-            No student profile is linked to this account yet. Please contact your counsellor if you expected portal access.
-          </p>
-        </Card>
-      )}
-
-      {/* 5-Step Progress Stepper */}
-      <Card className="mb-6 p-5">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {STEPPER.map((label, idx) => (
-            <div key={label} className="flex items-center gap-2">
-              <div
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                  idx <= activeStep
-                    ? "bg-brand text-white"
-                    : "bg-slate-100 text-ink-muted"
-                }`}
-              >
-                {idx < activeStep ? <CheckCircle2 className="h-4 w-4" /> : idx + 1}
-              </div>
-              <span
-                className={`text-xs font-medium ${
-                  idx <= activeStep ? "text-ink" : "text-ink-muted"
-                }`}
-              >
-                {label}
-              </span>
-            </div>
-          ))}
-        </div>
+  return <div className="space-y-6">
+    <div><h2 className="text-3xl font-semibold tracking-tight text-ink">Welcome back{profile?.firstName ? `, ${profile.firstName}` : ""}</h2><p className="mt-1 text-sm text-ink-secondary">Here&apos;s an overview of your application progress.</p></div>
+    <Card className="p-5 sm:p-6">
+      <h2 className="text-lg font-semibold text-ink">Application Process Tracker</h2>
+      <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+        {stages.map((item, index) => <div key={item.label} className="relative flex flex-col items-center text-center">
+          <span className={`z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 ${item.status === "Completed" ? "border-brand bg-brand text-white" : item.status === "In progress" ? "border-brand bg-white text-brand" : "border-slate-300 bg-white text-slate-300"}`}>{item.status === "Completed" ? <Check className="h-4 w-4" /> : <Circle className="h-3 w-3 fill-current" />}</span>
+          {index < stages.length - 1 && <span className={`absolute left-1/2 top-4 hidden h-0.5 w-full md:block ${item.status === "Completed" ? "bg-brand" : "border-t-2 border-dashed border-slate-300"}`} />}
+          <span className="mt-2 text-sm font-medium text-ink">{item.label}</span><span className="mt-1 text-xs text-ink-muted">{item.detail}</span>
+        </div>)}
+      </div>
+    </Card>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <Card className="p-5 sm:p-6"><h2 className="flex items-center gap-2 text-lg font-semibold text-ink"><UserRound className="h-5 w-5" />Student Profile</h2>
+        <dl className="mt-4 divide-y divide-borderline">
+          {[["Student ID", profile?.registrationId], ["Country", portal?.preferences?.[0]?.college?.country], ["University", portal?.preferences?.[0]?.college?.name], ["City", portal?.preferences?.[0]?.college?.city], ["Counsellor", portal?.counsellor?.name]].map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-3 text-sm"><dt className="text-ink-secondary">{label}</dt><dd className="text-right font-medium text-ink">{value || "Not available"}</dd></div>)}
+        </dl><Link className="mt-2 inline-block text-sm font-medium text-brand hover:underline" href="/student-portal/form-update">Update registration details</Link>
       </Card>
-
-      {/* 2x2 Action Cards matching Figma Design */}
-      <div className="grid gap-5 md:grid-cols-2">
-        <Card className="p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <FileText className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Academic Documents</h2>
-                <p className="text-xs text-ink-muted">{documents.length} uploaded</p>
-              </div>
-            </div>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover">
-              <Upload className="h-3.5 w-3.5" /> Upload
-              <input
-                type="file"
-                accept=".pdf,.jpg,.png,.doc,.docx"
-                className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  if (documentTypes.length > 0 && !docTypeId) {
-                    toast.error("Choose a document type", "Select the document type before uploading.");
-                    e.target.value = "";
-                    return;
-                  }
-                  try {
-                    await studentsApi.uploadDocument(f, "UPLOAD", docTypeId || undefined);
-                    toast.success("Document uploaded");
-                    load();
-                  } catch (err) {
-                    toast.error("Upload failed", err instanceof Error ? err.message : "Error");
-                  }
-                }}
-              />
-            </label>
-          </div>
-          {documentTypes.length > 0 && (
-            <Select
-              label="Document Type"
-              placeholder="Select document type"
-              value={docTypeId}
-              onChange={(e) => setDocTypeId(e.target.value)}
-              options={documentTypes.map((t) => ({ value: t.id, label: t.label }))}
-            />
-          )}
-          <div className="divide-y divide-borderline">
-            {documents.length === 0 ? (
-              <p className="py-4 text-xs text-ink-muted">No documents uploaded yet (max 200 KB PDF/JPG/PNG).</p>
-            ) : (
-              documents.map((d) => (
-                <div key={d.id} className="flex items-center justify-between py-2 text-xs">
-                  <span className="truncate font-medium text-ink">{d.fileName || "Document"}</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    {d.fileUrl && (
-                      <a
-                        href={d.fileUrl}
-                        onClick={(e) => { e.preventDefault(); openFile(d.fileUrl as string); }}
-                        className="font-medium text-brand hover:underline"
-                      >
-                        Preview
-                      </a>
-                    )}
-                    <StatusBadge status={typeof d.status === "string" ? d.status : d.status?.label} />
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+      <div className="space-y-5">
+        <Card className="p-5 sm:p-6"><div className="flex items-center justify-between"><h2 className="text-lg font-semibold text-ink">Student Current Status</h2><span className="font-semibold text-ink">{progress}%</span></div>
+          <div className="mt-3 h-2 rounded-full bg-slate-200"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${progress}%` }} /></div>
+          <div className="mt-4 space-y-3">{stages.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 text-sm"><span className="text-ink">{item.label}</span><span className={`rounded-full px-2.5 py-1 text-xs ${item.status === "Completed" ? "bg-emerald-50 text-emerald-700" : item.status === "In progress" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>{item.status}</span></div>)}</div>
         </Card>
-
-        <Card className="p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-              <Download className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Letters & Downloads</h2>
-              <p className="text-xs text-ink-muted">Registration & admission PDFs</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Download className="h-3.5 w-3.5" />}
-              onClick={() => openFile("/api/student/me/registration-letter")}
-            >
-              Registration Letter
-            </Button>
-            {preferences.flatMap((pref) => {
-              const collegeName = pref.college?.name || "College";
-              const items: Array<{ key: string; label: string; url: string }> = [];
-              if (pref.letterFileUrl) items.push({ key: `${pref.id}-letter`, label: `${collegeName} — Admission Letter`, url: pref.letterFileUrl });
-              if (pref.invitationFileUrl) items.push({ key: `${pref.id}-invitation`, label: `${collegeName} — Invitation`, url: pref.invitationFileUrl });
-              if (pref.visaFileUrl) items.push({ key: `${pref.id}-visa`, label: `${collegeName} — Visa`, url: pref.visaFileUrl });
-              return items;
-            }).map((item) => (
-              <Button
-                key={item.key}
-                size="sm"
-                variant="secondary"
-                icon={<Download className="h-3.5 w-3.5" />}
-                onClick={() => openFile(item.url)}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
-        </Card>
-
-        <Card className="p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <CreditCard className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Payment Proofs</h2>
-                <p className="text-xs text-ink-muted">{payments.length} submitted</p>
-              </div>
-            </div>
-            <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPayOpen(true)}>
-              Upload Receipt
-            </Button>
-          </div>
-          <div className="divide-y divide-borderline">
-            {payments.length === 0 ? (
-              <p className="py-4 text-xs text-ink-muted">No payment receipts submitted yet.</p>
-            ) : (
-              payments.map((p) => (
-                <div key={p.id} className="flex items-center justify-between py-2 text-xs">
-                  <span className="font-medium text-ink">{formatCurrency(p.amountPaid ?? p.amount)}</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    {p.proofUrl && (
-                      <a
-                        href={p.proofUrl}
-                        onClick={(e) => { e.preventDefault(); openFile(p.proofUrl as string); }}
-                        className="font-medium text-brand hover:underline"
-                      >
-                        Receipt
-                      </a>
-                    )}
-                    <StatusBadge status={p.status} />
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-
-        <Card className="p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-              <Plane className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Flight Ticket</h2>
-              <p className="text-xs text-ink-muted">
-                {flightTicket?.airline
-                  ? `${flightTicket.airline} • ${flightTicket.flightNumber || ""}${flightTicket.reference ? ` • Ref ${flightTicket.reference}` : ""}${statusLabelOf(flightTicket.status) ? ` • ${statusLabelOf(flightTicket.status)}` : ""}`
-                  : "Not issued yet"}
-              </p>
-            </div>
-          </div>
-          {flightTicket?.fileUrl && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Download className="h-3.5 w-3.5" />}
-              onClick={() => openFile(flightTicket.fileUrl as string)}
-            >
-              Download Ticket
-            </Button>
-          )}
+        <Card className="p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-ink">Payment Proofs</h2><Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPaymentOpen(true)}>Upload Receipt</Button></div>
+          {proofs.length ? <div className="mt-3 divide-y divide-borderline">{proofs.map((payment) => <div key={payment.id} className="flex items-center justify-between gap-3 py-3 text-sm"><span className="flex min-w-0 items-center gap-2"><FileText className="h-4 w-4 shrink-0 text-ink-muted" />{payment.stage || "Payment"} · ₹{payment.amountPaid ?? payment.amount ?? "Not available"}</span><span className="flex items-center gap-3"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-700">{payment.status || "Not available"}</span>{payment.proofUrl && <button className="text-brand" onClick={() => void openBlob(payment.proofUrl!)}>Receipt</button>}</span></div>)}</div> : <p className="mt-4 text-sm text-ink-muted">No payment receipts submitted yet.</p>}
         </Card>
       </div>
-
-      <Modal
-        open={payOpen}
-        onClose={() => setPayOpen(false)}
-        title="Upload Payment Proof"
-        subtitle="Accepted formats: PDF, JPG, PNG (max 2 MB)."
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPayOpen(false)}>Cancel</Button>
-            <Button loading={busy} onClick={handleUploadPayProof}>Submit Proof</Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Select
-            label="Payment Stage"
-            value={payStage}
-            onChange={(e) => setPayStage(e.target.value)}
-            options={[
-              { value: "REGISTRATION", label: "Registration Fee" },
-              { value: "REMAINING", label: "Remaining Fee" },
-            ]}
-          />
-          <Input label="Amount Paid (INR)" type="number" required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
-          <Input label="UTR / Transaction Ref" value={payUtr} onChange={(e) => setPayUtr(e.target.value)} />
-          <div>
-            <label className="text-xs font-medium text-ink">Receipt File</label>
-            <input type="file" className="mt-1 block text-xs" onChange={(e) => setPayFile(e.target.files?.[0] || null)} />
-          </div>
-        </div>
-      </Modal>
-    </AppShell>
-  );
+    </div>
+    <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Upload Payment Receipt" subtitle="Accepted formats: PDF, JPG, PNG (max 2 MB)." size="sm" footer={<><Button variant="secondary" onClick={() => setPaymentOpen(false)}>Cancel</Button><Button loading={busy} onClick={submitPayment}>Submit Receipt</Button></>}>
+      <div className="space-y-3"><label className="block text-xs font-medium text-ink">Payment stage<select className="mt-1 h-9 w-full rounded-lg border border-borderline bg-white px-3 text-sm" value={stage} onChange={(event) => setStage(event.target.value)}><option value="REGISTRATION">Registration Fee</option><option value="REMAINING">Remaining Fee</option></select></label><Input label="Amount Paid (INR)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Input label="UTR / Transaction Ref" value={utr} onChange={(event) => setUtr(event.target.value)} /><label className="block text-xs font-medium text-ink">Receipt file<input className="mt-1 block w-full text-xs" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setPaymentFile(event.target.files?.[0] || null)} /></label></div>
+    </Modal>
+  </div>;
 }

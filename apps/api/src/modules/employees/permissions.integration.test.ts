@@ -16,6 +16,7 @@ const { runWithTenant, tenantPrisma, prisma } = await import("../../lib/prisma.j
 const { authRouter } = await import("../auth/routes.js");
 const { employeeDirectoryRouter } = await import("./routes.js");
 const { rolesRouter } = await import("../roles/routes.js");
+const { studentStaffRouter } = await import("../student/staff-routes.js");
 const { withTenant } = await import("../../middleware/with-tenant.js");
 const { withLeadPermission } = await import("../leads/auth.js");
 
@@ -26,6 +27,7 @@ app.use(cookieParser());
 app.use("/api/auth", authRouter);
 app.use("/api/organization/employees", employeeDirectoryRouter);
 app.use("/api/roles", rolesRouter);
+app.use("/api/organization/students", studentStaffRouter);
 app.get("/api/test/leads", withLeadPermission("leads:read"), (req, res) => res.json({ scope: req.recordScope }));
 app.get("/api/test/users", withTenant("users:manage"), (_req, res) => res.json({ allowed: true }));
 app.get("/api/test/export", withLeadPermission("leads:export"), (req, res) => res.json({ allowed: true, scope: req.recordScope }));
@@ -37,14 +39,14 @@ const orgA = randomUUID();
 const orgB = randomUUID();
 const customRoleId = randomUUID();
 const ids = {
-  admin: randomUUID(), admin2: randomUUID(), employee: randomUUID(), nonAdmin: randomUUID(), customEmployee: randomUUID(), foreignAdmin: randomUUID(),
+  admin: randomUUID(), admin2: randomUUID(), employee: randomUUID(), nonAdmin: randomUUID(), customEmployee: randomUUID(), foreignAdmin: randomUUID(), student: randomUUID(),
 };
 const families = new Map<string, string>();
 const tokens = new Map<string, string>();
 let baseUrl = "";
 let server: ReturnType<typeof app.listen>;
 
-const createUser = async (tx: PrismaClient, organizationId: string, id: string, email: string, role: "CRM_ORGANIZATION_ADMIN" | "ADMISSION" | "COUNSELLOR") => {
+const createUser = async (tx: PrismaClient, organizationId: string, id: string, email: string, role: "CRM_ORGANIZATION_ADMIN" | "ADMISSION" | "COUNSELLOR" | "STUDENT") => {
   await tx.user.create({ data: { id, organizationId, email, name: email, role, status: "ACTIVE", mustChangePassword: false } });
   const familyId = randomUUID();
   families.set(id, familyId);
@@ -52,7 +54,7 @@ const createUser = async (tx: PrismaClient, organizationId: string, id: string, 
   tokens.set(id, accessToken({ userId: id, organizationId, role, sessionId: familyId }));
 };
 
-const setupOrganization = async (organizationId: string, slug: string, users: Array<{ id: string; email: string; role: "CRM_ORGANIZATION_ADMIN" | "ADMISSION" | "COUNSELLOR" }>) => {
+const setupOrganization = async (organizationId: string, slug: string, users: Array<{ id: string; email: string; role: "CRM_ORGANIZATION_ADMIN" | "ADMISSION" | "COUNSELLOR" | "STUDENT" }>) => {
   await migrationClient.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
     await tx.organization.create({ data: { id: organizationId, name: slug, slug, workspaceType: "SAAS" } });
@@ -80,6 +82,7 @@ test("user permissions API, role grant cleanup, and RLS integration", async (t) 
     { id: ids.employee, email: `${ids.employee}@test.invalid`, role: "COUNSELLOR" },
     { id: ids.nonAdmin, email: `${ids.nonAdmin}@test.invalid`, role: "COUNSELLOR" },
     { id: ids.customEmployee, email: `${ids.customEmployee}@test.invalid`, role: "ADMISSION" },
+    { id: ids.student, email: `${ids.student}@test.invalid`, role: "STUDENT" },
   ]);
   await setupOrganization(orgB, `perm-test-${orgB}`, [
     { id: ids.foreignAdmin, email: `${ids.foreignAdmin}@test.invalid`, role: "CRM_ORGANIZATION_ADMIN" },
@@ -96,6 +99,13 @@ test("user permissions API, role grant cleanup, and RLS integration", async (t) 
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   baseUrl = `http://127.0.0.1:${address.port}`;
+
+  await t.test("student sessions are denied directly by staff student APIs", async () => {
+    for (const path of ["/api/organization/students", "/api/organization/employees", "/api/test/users", "/api/test/leads"]) {
+      const response = await request(ids.student, path);
+      assert.equal(response.status, 403, path);
+    }
+  });
 
   await t.test("migration default leaves users in inherit mode", async () => {
     const defaults = await prisma.$queryRaw<Array<{ column_default: string | null }>>`

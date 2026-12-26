@@ -1,6 +1,6 @@
 # Project Memory
 
-**Updated:** 2026-12-22
+**Updated:** 2026-12-26
 
 ## Stack and layout
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
@@ -9,6 +9,10 @@
 
 ## Employee permission overrides
 - Organization Admins can edit another same-organization employee's effective permissions using `PUT /api/organization/employees/:employeeId/permissions`. ALLOW is stored only when enabling a permission absent from the active role; DENY is stored only when disabling a role grant. Matching role defaults create no override row and preserve SELF/TEAM scope. Reset removes all overrides. ALLOW resolves to ALL inside the organization; platform permissions and `roles:manage` cannot be granted.
+
+## Student portal
+- The student-only portal routes live under `apps/web/src/app/student-portal`: Dashboard, Form Update, File Upload, Downloads, and Help Desk use a route-local shell. Student email is read-only; mobile updates through `PUT /api/student/me/profile`. The API response supplies existing student data plus active batch assignment and document size metadata; no database migration is needed.
+- The dashboard tracker and percentage use the same invitation, visa, verified payment, flight ticket, and batch status data. Existing private upload/preview and receipt endpoints remain in use. `withTenant` blocks student sessions from staff API paths; `apps/api/src/modules/employees/permissions.integration.test.ts` directly checks a student session against `/api/organization/students`.
 
 ## Admission portal
 - Payment approval runs application handoff inside its existing transaction. Existing applications and assignees are preserved; a missing Agent college snapshot preference can be created idempotently and assigned to the active Admission employee with college access and fewest open applications. If no employee has access, it stays unassigned and is visible to `applications:manage ALL`; payment approval continues. `apps/api/src/modules/admissions/backfill-handoff.ts` defaults to dry-run and requires `--apply` plus matching organization confirmation; it has not been run.
