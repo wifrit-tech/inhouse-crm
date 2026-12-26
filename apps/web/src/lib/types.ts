@@ -46,6 +46,15 @@ export interface NotificationItem {
   createdAt?: string;
 }
 
+export type StudentLoginChannel = "VIEW" | "COPY" | "WHATSAPP" | "EMAIL";
+
+export interface LeadStudent {
+  id: string;
+  registrationId?: string | null;
+  loginStatus: "NOT_SET" | "TEMPORARY" | "EXPIRED" | "SET_BY_STUDENT" | "CANCELLED";
+  loginExpiresAt?: string | null;
+}
+
 export interface LeadRecord {
   id: string;
   name?: string;
@@ -69,6 +78,8 @@ export interface LeadRecord {
   notes?: string | Array<{ content?: string }> | null;
   assignedToId?: string | null;
   assignedTo?: { id: string; name: string; email?: string } | null;
+  /** Only in the lead detail, not in lists. */
+  studentProfiles?: LeadStudent[];
   nextFollowUpAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -170,7 +181,17 @@ export interface StudentDocument {
   reviewedBy?: { id: string; name: string } | null;
 }
 
+export interface PaymentLink {
+  id: string;
+  amount: number;
+  status: "CREATING" | "ACTIVE" | "PAID" | "EXPIRED" | "CANCELLED" | "FAILED" | "REVIEW";
+  shortUrl: string | null;
+  expiresAt: string;
+}
+
 export interface StudentDetail {
+  paymentLink?: PaymentLink | null;
+  registrationPaid?: boolean;
   id: string;
   firstName?: string;
   middleName?: string | null;
@@ -263,6 +284,7 @@ export interface StudentPortalData {
   }>;
   counsellor?: { id?: string; name?: string } | null;
   registrationConfirmed?: boolean;
+  paymentLink?: PaymentLink | null;
 }
 
 export interface AgentRecord {
@@ -289,6 +311,7 @@ export interface PaymentRecord {
   utr?: string | null;
   paidOn?: string | null;
   hasProof?: boolean;
+  paidOnline?: boolean;
   proofUrl?: string | null;
   remarks?: string | null;
   reason?: string | null;

@@ -1,6 +1,6 @@
 # Project Memory
 
-**Updated:** 2026-12-26
+**Updated:** 2026-12-27
 
 ## Stack and layout
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
@@ -10,8 +10,14 @@
 ## Employee permission overrides
 - Organization Admins can edit another same-organization employee's effective permissions using `PUT /api/organization/employees/:employeeId/permissions`. ALLOW is stored only when enabling a permission absent from the active role; DENY is stored only when disabling a role grant. Matching role defaults create no override row and preserve SELF/TEAM scope. Reset removes all overrides. ALLOW resolves to ALL inside the organization; platform permissions and `roles:manage` cannot be granted.
 
-## Counsellor navigation and student access
-- `apps/web/src/lib/nav-access.ts` maps staff pages to permissions for COUNSELLOR only; `AppShell`, the dashboard, Org Hub tabs and the root `RouteGuard` use it. A new staff page must be added there, because unlisted paths are open. The API stays the real check.
+## Pending
+- **SAAS admin: Add Branch and Add College return 403.** Found 2026-12-26, not fixed; the user asked to leave it for now.
+  - College is a deliberate rule: `colleges:*` belongs to the `study_abroad` module, which SAAS does not have (`permission-modules.ts`, covered by its test). The defect is only that the Colleges tab and Add College button still show, because `can()` is always true for an Organization Admin.
+  - Branch is a bug: `branches:*` is allowed for SAAS, and new SAAS organizations are seeded with it, but migration `20261223160000_branch_admin_permissions` granted it to existing INTERNAL organizations only. Older SAAS admins have no grant row. The fix is a role-grant backfill, which needs its own approval.
+
+## Navigation and student access
+- `apps/web/src/lib/nav-access.ts` holds the page rules for every role (permissions, accepted built-in roles, INTERNAL-only); `AppShell`, the dashboard and the root `RouteGuard` use `canOpenPath`, and Org Hub tabs use `hasAnyPermission`. A new staff page must be added there, because unlisted paths are open. The API stays the real check.
+- Admissions reads accept only `ADMISSION` and Organization Admin, and Agents routes the same, so in the staff app those pages are for the admin only. Admission accounts may use MFA and session settings without a grant (`withTenant` allows it), so the UI checks them with `canUseSecurity`, not `can()`.
 - Action buttons are shown with `can("<permission>")`, or `isOrgAdmin(session)` from `nav-access.ts` for actions the API keeps for admins. Match the API route exactly: `can()` is always true for an Organization Admin and ignores scope, but college changes need `colleges:manage` with scope `ALL`, and registering a student or setting a student password in INTERNAL needs the assigned counsellor.
 - `staff-routes.ts` requires `students:read` for counsellor reads and `students:write` for changes, on top of the assigned-lead filter. Student registration and password setting intentionally check only role and assignment. `list-counsellor-access.ts` is a read-only report of counsellors who lack either permission.
 - `useToast()` returns the same object on every render, so `load()` functions may depend on it. A message never reloads a page: each save must refresh its own list or drawer. `RouteGuard` sits above the pages so a restricted page never calls the API.
@@ -44,10 +50,17 @@
 - The three payment read routes accept `payments:read` or `payments:verify`, because the built-in Accounts role has `payments:verify ALL` but `payments:read NONE`. Role grants are unchanged.
 - Student Fee Profiles is not built: no installment or due-date data exists, and the payments API returns only the `REGISTRATION` stage.
 
+## Online payments (Razorpay)
+- `syncPaymentLink` in `apps/api/src/modules/payments/link-service.ts` is the only code that settles a link; the webhook, Check status, cancel and `link-worker.ts` all call it, and it always reads the result from Razorpay. `completeRegistration` in `payments/service.ts` holds the steps shared by Accounts approval and online payment.
+- Links, proof uploads and registration cancellation share one per-student lock (`lockStudentPayments`). Any new code that changes a registration payment must take it.
+- Online payments are `Payment` rows with the Razorpay payment ID as `utr`, an empty `proofFileKey` and no `PaymentVerification`. Links needing a refund decision have status `REVIEW`; there is no screen for them beyond the Accounts notification.
+- Only one INTERNAL workspace can exist (unique index), so one Razorpay account in `apps/api/.env` is enough. See `docs/features/razorpay-payments.md`.
+- The local `crm_permissions_test` login is `test`, not `crm_app`. New tables need a manual grant to `test` before API tests can use them.
+
 ## API security and tenant data
 - Refresh tokens are single use, and reuse revokes the organization session family. All web requests must therefore go through `apps/web/src/lib/api-client.ts`, which runs one refresh at a time (Web Locks across tabs) and signals `onSessionEnded` only on `INVALID_SESSION`. Refresh limits (300 per 15 minutes) are separate from sign-in limits (10). The API does not set `trust proxy`, so limits behind the Next.js proxy are probably shared by all users.
 - Test commands use `apps/api/scripts/assert-test-database.mjs` before loading their env into test processes; the guard requires every database URL to be local and target `crm_permissions_test`. Test-only admission lookup seeding uses root `.env.test`; `apps/api/.env.test` remains unsafe and is not loaded by test commands. Normal Prisma seed and migration configuration is intentionally unchanged and still selects development/hosted URLs from `.env`.
-- Notification API routes are mounted at `/api/notifications`; list and mark-read scope by session organization and user. Shared notification bell appears in staff dashboard/portal shell and both student portal variants, refreshing unread count every 60 seconds.
+- Notification API routes are mounted at `/api/notifications`; list and mark-read scope by session organization and user. One shared `NotificationBell` appears in the staff, Accounts and Admission screens and refreshes every 30 seconds while visible. Student sessions cannot read notifications.
 - Employee permission editor uses `UserPermission.effect=DENY` overrides only; Organization Admins can remove current role grants for another employee or reset them. Role grants remain shared and unchanged. `/api/auth/me`, `withTenant`, lead middleware, and direct permission helpers resolve current DENY rows per request. Migration `20261223120000_employee_permission_overrides` preserves current effective scopes, discards legacy inert selections/INHERIT rows, validates before/after equality, and was tested with seeded built-in/custom-role users on `crm_permissions_test`; never apply it to `crm_dev` without explicit confirmation.
 - `apps/api/src/index.ts` applies security headers, CORS/origin validation, JSON parsing, cookies, then CSRF validation before mounting routes.
 - Lead and integration data access uses `tenantTransaction(organizationId, ...)` from `apps/api/src/lib/prisma.ts`; organization scope is applied through PostgreSQL RLS.
@@ -63,7 +76,7 @@
 - Manual assignment validates active COUNSELLOR targets and retains transactional `LeadAssignment` history. `/api/crm/leads/assignable-counsellors` returns targets within the caller's `leads:assign` scope.
 - Lead detail uses `GET /api/crm/leads/:id`; Internal CRM student registration derives email/name from the lead and requires only the active COUNSELLOR role plus assignment to the caller. Admins and other roles are denied. Lead detail includes the safe registration ID for existing students.
 - Lead detail result-bearing CALL submissions reuse `POST /api/crm/leads/:id/follow-ups`: the API completes one pending CALL or records a completed CALL entry, cancels extra pending CALLs, then creates one next CALL transactionally. All call outcomes can schedule the next date; LEAD_DECLINE still requires `leads:mark-lost`. Calls without results and non-call follow-ups keep their existing schedule path; the Follow-ups page is unchanged.
-- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
+- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
 - Internal counsellor lead creation and import auto-assign to the creator with assignment history; INTERNAL round-robin targets counsellors only. SaaS assignment behavior is unchanged.
 
 ## Lead CSV import
@@ -82,6 +95,7 @@
 
 ## Runtime configuration and verification
 - Database selection uses `LOCAL_DATABASE_URL` when `NODE_ENV` is not `production`, and `NEON_DATABASE_URL` when it is `production`; API runtime and Prisma CLI apply the same selection. Keep production credentials in the deployment environment and use local PostgreSQL credentials in `.env`.
+- `scripts/db` holds `db:setup` (fresh local database with demo data), `db:pull` (Neon to local) and `db:verify`. Only localhost is ever changed. Dumps and counts need an owner or administrator role because of forced RLS, and grants are copied from the source after a restore. See `docs/features/database-configuration.md`.
 - Database, auth, email, MFA, API port, and Meta worker settings are parsed by `apps/api/src/lib/tokens.ts`.
 - Google course question mapping uses `GOOGLE_COURSE_FIELD_KEYS`; local simulator configuration uses `GOOGLE_LEADS_FORM_ID` and `GOOGLE_LEADS_KEY`.
 - Google webhook body size is capped at 32 KB and rate limited. Test events are tagged with `GOOGLE_TEST` in campaign data.

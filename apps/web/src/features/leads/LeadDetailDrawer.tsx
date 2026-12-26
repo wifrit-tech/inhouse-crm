@@ -9,10 +9,12 @@ import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
-import { authApi, leadsApi } from "@/lib/api";
+import { leadsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
+import { isOrgAdmin } from "@/lib/nav-access";
+import { StudentLoginDialog } from "./StudentLoginDialog";
 import type { ActivityRecord, FollowUpRecord, LeadRecord } from "@/lib/types";
 
 interface LeadDetailDrawerProps {
@@ -62,10 +64,7 @@ export function LeadDetailDrawer({
   const [fuNotes, setFuNotes] = useState("");
   const [savingFu, setSavingFu] = useState(false);
   const [registering, setRegistering] = useState(false);
-  const [pwOpen, setPwOpen] = useState(false);
-  const [studentPw, setStudentPw] = useState("");
-  const [sendEmail, setSendEmail] = useState(false);
-  const [savingPw, setSavingPw] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [fuActionFor, setFuActionFor] = useState<FollowUpRecord | null>(null);
   const [fuAction, setFuAction] = useState("COMPLETE");
   const [fuOutcome, setFuOutcome] = useState("CALL_PICKUP");
@@ -95,6 +94,7 @@ export function LeadDetailDrawer({
     if (lead) {
       setDetail(lead);
       setTab("overview");
+      setLoginOpen(false);
       loadDetail(lead.id);
     }
   }, [lead, loadDetail]);
@@ -129,35 +129,14 @@ export function LeadDetailDrawer({
     setRegistering(true);
     try {
       await leadsApi.registerStudent(lead.id);
-      toast.success("Student registered", "Lead has been converted to a student record.");
+      toast.success("Student registered", "Now set a temporary password and send the login details.");
       await loadDetail(lead.id);
+      setLoginOpen(true);
       onChanged();
     } catch (err) {
       toast.error("Registration failed", err instanceof Error ? err.message : "Error");
     } finally {
       setRegistering(false);
-    }
-  };
-
-  const handleSetPassword = async () => {
-    if (!lead || studentPw.length < 6) {
-      toast.error("Password must be at least 6 characters");
-      return;
-    }
-    setSavingPw(true);
-    try {
-      await authApi.setStudentPassword({
-        leadId: lead.id,
-        password: studentPw,
-        sendByEmail: sendEmail,
-      });
-      setPwOpen(false);
-      setStudentPw("");
-      toast.success("Student portal password set");
-    } catch (err) {
-      toast.error("Could not set password", err instanceof Error ? err.message : "Error");
-    } finally {
-      setSavingPw(false);
     }
   };
 
@@ -204,7 +183,10 @@ export function LeadDetailDrawer({
   // In INTERNAL workspaces the API accepts only the counsellor this lead is assigned to, not even an admin.
   const assignedToMe = Boolean(session) && (current?.assignedToId ?? current?.assignedTo?.id) === session?.user.id;
   const isLeadCounsellor = isInternal && session?.user.role === "COUNSELLOR" && assignedToMe;
-  const canSetPassword = isInternal ? isLeadCounsellor : assignedToMe || can("students:write");
+  const student = current?.studentProfiles?.[0];
+  const loginStatus = student?.loginStatus;
+  const canSendLogin = loginStatus === "TEMPORARY" && isInternal && (isLeadCounsellor || isOrgAdmin(session));
+  const canSetPassword = isLeadCounsellor && loginStatus !== "TEMPORARY" && loginStatus !== "CANCELLED";
   const notesText = Array.isArray(current?.notes)
     ? current.notes.map((n) => n.content || "").filter(Boolean).join("\n")
     : current?.notes || "";
@@ -232,17 +214,25 @@ export function LeadDetailDrawer({
                   </Button>
                 </>
               )}
-              {canSetPassword && (
-                <Button size="sm" variant="secondary" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPwOpen(true)}>
-                  Set Student Password
+              {student && (canSendLogin || canSetPassword) && (
+                <Button size="sm" variant="secondary" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setLoginOpen(true)}>
+                  {canSendLogin ? "Resend Login Details" : loginStatus === "SET_BY_STUDENT" ? "Reset Password" : "Set Temporary Password"}
                 </Button>
               )}
-              {isLeadCounsellor && (
+              {isLeadCounsellor && current.studentProfiles && !student && (
                 <Button size="sm" loading={registering} icon={<UserPlus className="h-3.5 w-3.5" />} onClick={handleRegisterStudent}>
                   Register Student
                 </Button>
               )}
             </div>
+            {student && (
+              <p className="text-xs text-ink-secondary">
+                Registered · {student.registrationId || "—"}
+                {loginStatus === "SET_BY_STUDENT" && " · Password set by student"}
+                {loginStatus === "EXPIRED" && " · Temporary password expired"}
+                {loginStatus === "CANCELLED" && " · Registration cancelled"}
+              </p>
+            )}
 
             <Tabs
               variant="underline"
@@ -424,37 +414,15 @@ export function LeadDetailDrawer({
         </div>
       </Modal>
 
-      <Modal
-        open={pwOpen}
-        onClose={() => setPwOpen(false)}
-        title="Set Student Portal Password"
-        subtitle="Creates or updates the student login credentials for this lead."
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" disabled={savingPw} onClick={() => setPwOpen(false)}>Cancel</Button>
-            <Button loading={savingPw} onClick={handleSetPassword}>Save Password</Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Input
-            label="Temporary Password (min 6 chars)"
-            type="password"
-            value={studentPw}
-            onChange={(e) => setStudentPw(e.target.value)}
-          />
-          <label className="flex items-center gap-2 text-xs text-ink-secondary">
-            <input
-              type="checkbox"
-              checked={sendEmail}
-              onChange={(e) => setSendEmail(e.target.checked)}
-              className="rounded border-slate-300 text-brand"
-            />
-            Send credentials by email
-          </label>
-        </div>
-      </Modal>
+      {loginOpen && current && student && (
+        <StudentLoginDialog
+          lead={current}
+          student={student}
+          canSet={isLeadCounsellor}
+          onClose={() => setLoginOpen(false)}
+          onChanged={() => loadDetail(current.id)}
+        />
+      )}
     </>
   );
 }

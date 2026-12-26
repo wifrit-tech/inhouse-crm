@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Bell,
   Building2,
   CalendarClock,
   CreditCard,
@@ -25,11 +24,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
-import { notificationsApi } from "@/lib/api";
-import { unwrapList } from "@/lib/api-client";
 import { canOpenPath } from "@/lib/nav-access";
-import type { NotificationItem } from "@/lib/types";
 import { Badge } from "@/components/ui/Badge";
+import { NotificationBell } from "@/components/layout/NotificationBell";
 
 interface NavItem {
   label: string;
@@ -111,8 +108,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { session, loading, logout, can } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const isStudent = session?.user.role.toUpperCase() === "STUDENT";
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
@@ -135,19 +130,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!isStudent && pathname === "/student-portal") router.replace("/");
   }, [isAdmission, isStudent, loading, pathname, router, session]);
 
-  useEffect(() => {
-    if (!session) return;
-    notificationsApi
-      .list()
-      .then((res) => setNotifications(unwrapList<NotificationItem>(res).items))
-      .catch(() => {});
-  }, [session, pathname]);
-
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.isRead && !n.readAt).length,
-    [notifications],
-  );
-
   const visibleGroups = useMemo(
     () =>
       navGroups
@@ -162,17 +144,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;
   }
-
-  const markRead = async (id: string) => {
-    try {
-      await notificationsApi.markRead(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, isRead: true, readAt: new Date().toISOString() } : n)),
-      );
-    } catch {
-      // ignore
-    }
-  };
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,62 +291,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Badge>
             )}
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setNotifOpen((prev) => !prev)}
-                className="relative rounded-lg border border-borderline bg-white p-2 text-ink-secondary hover:bg-subtle hover:text-ink"
-                aria-label="Notifications"
-              >
-                <Bell className="h-4 w-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold text-white">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 overflow-hidden rounded-xl border border-borderline bg-white shadow-floating">
-                  <div className="flex items-center justify-between border-b border-borderline px-4 py-2.5">
-                    <span className="text-xs font-semibold text-ink">Notifications</span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-xs text-ink-muted hover:text-ink"
-                    >
-                      Close
-                    </button>
-                  </div>
-                  <div className="max-h-72 divide-y divide-borderline overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <p className="px-4 py-6 text-center text-xs text-ink-muted">
-                        You are all caught up.
-                      </p>
-                    ) : (
-                      notifications.slice(0, 8).map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => markRead(n.id)}
-                          className={cn(
-                            "flex w-full flex-col gap-0.5 px-4 py-3 text-left transition-colors hover:bg-slate-50",
-                            !n.isRead && !n.readAt && "bg-brand-soft/35",
-                          )}
-                        >
-                          <p className="text-xs font-semibold text-ink">
-                            {n.title || (n.type ? n.type.replaceAll("_", " ") : "Notification")}
-                          </p>
-                          <p className="text-xs text-ink-secondary">
-                            {n.payload?.message || n.message || n.body || ""}
-                          </p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {!isStudent && <NotificationBell />}
           </div>
         </header>
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CreditCard, LayoutDashboard, LogOut, UserCheck, Wallet } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/cn";
 
@@ -106,10 +107,13 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
             <span>•</span>
             <span className="truncate">Accounts Department</span>
           </div>
-          <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 sm:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
-            ACCOUNTS PORTAL
-          </span>
+          <div className="flex shrink-0 items-center gap-3">
+            <span className="hidden items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
+              ACCOUNTS PORTAL
+            </span>
+            <NotificationBell />
+          </div>
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 p-6">{children}</main>
       </div>

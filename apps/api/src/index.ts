@@ -37,6 +37,7 @@ import { backfillStudentRoles } from "./lib/access/student-role.js";
 import { startLeadImportWorker } from "./modules/leads/import-worker.js";
 import { startFollowUpWorker } from "./modules/leads/follow-up-worker.js";
 import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-worker.js";
+import { startPaymentLinkWorker } from "./modules/payments/link-worker.js";
 import { errorHandler } from "./lib/errors.js";
 import { sendError } from "./lib/errors.js";
 import { notificationRouter } from "./modules/notifications/routes.js";
@@ -102,6 +103,7 @@ app.use(
           "/api/webhooks/google-leads",
           "/api/webhooks/whatsapp",
           "/api/webhooks/website-leads",
+          "/api/webhooks/razorpay",
         ].includes(req.url?.split("?")[0] ?? "");
       const contentType = req.headers["content-type"]
         ?.split(";")[0]
@@ -241,6 +243,7 @@ const stopMetaWebhookWorker = startMetaWebhookWorker({
   batchSize: env.META_WORKER_BATCH_SIZE,
   leaseTimeoutMs: env.META_WORKER_LEASE_TIMEOUT_MS,
 });
+const stopPaymentLinkWorker = startPaymentLinkWorker();
 
 const server = app.listen(env.API_PORT, () =>
   console.log(`CRM API listening on ${env.API_PORT}`),
@@ -252,6 +255,7 @@ const shutdown = async () => {
   await stopMetaWebhookWorker();
   await stopLeadImportWorker();
   stopFollowUpWorker();
+  stopPaymentLinkWorker();
   await serverClosed;
   await prisma.$disconnect();
   process.exit(0);

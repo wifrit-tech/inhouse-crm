@@ -2,7 +2,18 @@ import { randomUUID } from "node:crypto";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { studentAdmissionUpdates } from "../admissions/service.js";
-import { isListedPayment, MIN_PAYMENT_AMOUNT } from "../payments/service.js";
+import {
+  hasOpenPaymentLink,
+  lockStudentPayments,
+  paymentLinkSelect,
+  toPublicPaymentLink,
+} from "../payments/link-service.js";
+import {
+  handoffToAdmission,
+  isListedPayment,
+  MIN_PAYMENT_AMOUNT,
+  notifyRole,
+} from "../payments/service.js";
 import {
   destroyCloudinaryStudentDocument,
   getCloudinaryDocumentExtension,
@@ -287,10 +298,14 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
     if (!profile)
       throw new ApiError(404, "NOT_FOUND", "Student profile was not found.");
 
-    const [preferences, documents, payments, updates] = await Promise.all([
+    const [preferences, documents, payments, paymentLink, updates] = await Promise.all([
       preferencesForStudent(tx, organizationId, student.id),
       documentsForStudent(tx, organizationId, student.id),
       paymentsForStudent(tx, organizationId, student.id),
+      tx.paymentLink.findFirst({
+        where: { organizationId, studentId: student.id, status: "ACTIVE" },
+        select: paymentLinkSelect,
+      }),
       studentAdmissionUpdates(organizationId, student.id, tx),
     ]);
 
@@ -369,10 +384,28 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
           })),
       documents: documents.map((document) => mapDocument(document, internal)),
       payments: payments.filter(isListedPayment).map(mapPayment),
+      paymentLink: paymentLink ? toPublicPaymentLink(paymentLink) : null,
       registrationConfirmed: payments.some((payment) => payment.stage === "REGISTRATION" && payment.status === "VERIFIED"),
       updates: internal ? updates : [],
     };
   });
+
+/** A student who paid before choosing a college reaches Admission as soon as they choose one. */
+const saveCollegeChoice = async (
+  tx: Tx,
+  organizationId: string,
+  student: { id: string; userId: string | null },
+  collegeIds: string[],
+) => {
+  const changed = await reconcileStudentCollegeApplications(tx, organizationId, student.id, collegeIds);
+  if (!changed) return;
+  const paid = await tx.payment.findFirst({
+    where: { organizationId, studentId: student.id, stage: "REGISTRATION", status: "VERIFIED" },
+    select: { id: true },
+  });
+  if (paid)
+    await handoffToAdmission(tx, { organizationId, studentId: student.id, actorUserId: student.userId });
+};
 
 export const savePreferences = (
   organizationId: string,
@@ -406,12 +439,7 @@ export const savePreferences = (
         "Selected colleges must be active in your organization.",
       );
 
-    await reconcileStudentCollegeApplications(
-      tx,
-      organizationId,
-      student.id,
-      collegeIds,
-    );
+    await saveCollegeChoice(tx, organizationId, student, collegeIds);
     return preferencesForStudent(tx, organizationId, student.id);
   });
 
@@ -491,7 +519,7 @@ export const reconcileStudentCollegeApplications = async (
         application.preference === desired[index]?.preference,
     )
   )
-    return;
+    return false;
 
   for (const application of existing) {
     if (!preferenceHasProcessing(application)) continue;
@@ -547,6 +575,7 @@ export const reconcileStudentCollegeApplications = async (
         preference,
       })),
     });
+  return true;
 };
 
 export const saveStudentProfile = (
@@ -667,12 +696,7 @@ export const saveStudentProfile = (
         "VALIDATION_ERROR",
         "The selected college must match its country.",
       );
-    await reconcileStudentCollegeApplications(
-      tx,
-      organizationId,
-      student.id,
-      ids,
-    );
+    await saveCollegeChoice(tx, organizationId, student, ids);
     return {
       fullName: [input.firstName, input.middleName, input.lastName]
         .filter(Boolean)
@@ -817,6 +841,35 @@ export const addStudentDocument = (
   });
 };
 
+const requireProofReference = (fields: ParsedUpload["fields"]) => {
+  const utr = fields.utr?.trim();
+  if (!utr || utr.length > 100)
+    throw new ApiError(400, "VALIDATION_ERROR", "Enter the UTR or transaction reference from your payment.");
+  const paidOn = new Date(fields.paidOn ?? "");
+  // One day of tolerance: the date is sent without a time zone.
+  if (Number.isNaN(paidOn.getTime()) || paidOn.getTime() > Date.now() + 24 * 60 * 60 * 1000)
+    throw new ApiError(400, "VALIDATION_ERROR", "Enter the date you paid. It cannot be in the future.");
+  return { utr, paidOn };
+};
+
+const assertProofAllowed = async (tx: Tx, organizationId: string, studentId: string, stage: "REGISTRATION" | "REMAINING", utr: string) => {
+  if (stage === "REGISTRATION" && (await hasOpenPaymentLink(tx, organizationId, studentId)))
+    throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "You have an online payment link. Pay with it, or ask your counsellor to cancel it before uploading a proof.");
+  if (stage === "REGISTRATION" && (await tx.payment.findFirst({ where: { organizationId, studentId, stage, status: "VERIFIED" }, select: { id: true } })))
+    throw new ApiError(409, "REGISTRATION_ALREADY_PAID", "Your registration fee is already paid.");
+  const used = await tx.payment.findFirst({
+    where: {
+      organizationId,
+      utr: { equals: utr, mode: "insensitive" },
+      // Students may resubmit their own proof for the same payment.
+      OR: [{ status: "VERIFIED" }, { status: "PENDING", NOT: { studentId, stage } }],
+    },
+    select: { id: true },
+  });
+  if (used)
+    throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been submitted. Check the number and try again.");
+};
+
 export const addPaymentProof = (
   organizationId: string,
   userId: string,
@@ -835,18 +888,11 @@ export const addPaymentProof = (
       );
     if (!upload.file.length)
       throw new ApiError(400, "FILE_REQUIRED", "Choose a file to upload.");
-    const paidOn = upload.fields.paidOn
-      ? new Date(upload.fields.paidOn)
-      : new Date();
-    if (Number.isNaN(paidOn.getTime()))
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "The payment date is invalid.",
-      );
+    const { utr, paidOn } = requireProofReference(upload.fields);
 
     // Two uploads at once must not both create the first payment for this stage.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-proof:${organizationId}:${student.id}`}, 0))`;
+    await lockStudentPayments(tx, organizationId, student.id);
+    await assertProofAllowed(tx, organizationId, student.id, stage, utr);
     const fileKey = await storeStudentFile({
       organizationId,
       studentId: student.id,
@@ -862,7 +908,7 @@ export const addPaymentProof = (
     const data = paymentProofResubmissionData({
       amount,
       paidOn,
-      utr: upload.fields.utr?.trim() || null,
+      utr,
       proofFileKey: fileKey,
     });
     const payment =
@@ -909,19 +955,11 @@ export const addPaymentProof = (
             },
           });
     await tx.paymentProof.create({ data: { organizationId, paymentId: payment.id, storageKey: fileKey, fileName: upload.fileName, mimeType: upload.mimeType, sizeBytes: upload.file.length, uploadedById: userId } });
-    const accountUsers = await tx.user.findMany({
-      where: { organizationId, status: "ACTIVE", role: "ACCOUNTS" },
-      select: { id: true },
+    await notifyRole(tx, organizationId, "ACCOUNTS", "payment.registration_proof_uploaded", {
+      paymentId: payment.id,
+      studentId: student.id,
+      message: "A student uploaded a payment proof. Open Payments to review it.",
     });
-    if (accountUsers.length)
-      await tx.notification.createMany({
-        data: accountUsers.map(({ id }) => ({
-          organizationId,
-          userId: id,
-          type: "payment.registration_proof_uploaded",
-          payload: { paymentId: payment.id, studentId: student.id, link: `/dashboard/payments?paymentId=${payment.id}` },
-        })),
-      });
     return mapPayment(payment);
   });
 

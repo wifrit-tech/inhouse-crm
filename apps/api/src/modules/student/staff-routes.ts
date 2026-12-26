@@ -14,6 +14,13 @@ import {
   restoreStudentRegistrationInTransaction,
 } from "./registration-cancellation.js";
 import {
+  cancelPaymentLink,
+  checkPaymentLink,
+  createPaymentLink,
+  paymentLinkSelect,
+  toPublicPaymentLink,
+} from "../payments/link-service.js";
+import {
   internalCollegeCreateSchema,
   createCollege,
 } from "../colleges/service.js";
@@ -69,6 +76,19 @@ const studentWhere = (
   ...(id ? { id } : {}),
   ...(role === "COUNSELLOR" ? { lead: { assignedToId: userId } } : {}),
 });
+const assignedCounsellor = async (req: Request) => {
+  const a = await allowed(req, "students:write");
+  if (a.role !== "COUNSELLOR")
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "Only the assigned counsellor can manage payment links.",
+    );
+  return a;
+};
+const paymentLinkSchema = z
+  .object({ amount: z.number().min(1).max(9_999_999_999.99).multipleOf(0.01) })
+  .strict();
 const listQuerySchema = z
   .object({
     search: z.string().trim().max(200).optional(),
@@ -197,6 +217,40 @@ studentStaffRouter.post(
       ),
     );
     sendResponse(res, 200, "Student registration restored.", result);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/payment-links",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const body = paymentLinkSchema.safeParse(req.body);
+    if (!body.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Enter an amount of at least ₹1, with no more than two decimals.",
+      );
+    const link = await createPaymentLink(a, String(req.params.studentId), body.data.amount);
+    sendResponse(res, 201, "Payment link created.", link);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/payment-links/:linkId/cancel",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const link = await cancelPaymentLink(a, String(req.params.studentId), String(req.params.linkId));
+    sendResponse(res, 200, "Payment link updated.", link);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/payment-links/:linkId/check",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const link = await checkPaymentLink(a, String(req.params.studentId), String(req.params.linkId));
+    sendResponse(res, 200, "Payment status checked.", link);
   }),
 );
 studentStaffRouter.get(
@@ -359,10 +413,17 @@ studentStaffRouter.get(
             status: { select: { code: true, label: true } },
           },
         },
+        paymentLinks: { orderBy: { createdAt: "desc" }, take: 1, select: paymentLinkSelect },
+        payments: { where: { stage: "REGISTRATION", status: "VERIFIED" }, take: 1, select: { id: true } },
       },
     });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-    sendResponse(res, 200, "Student retrieved successfully.", student);
+    const { paymentLinks: [link], payments, ...detail } = student;
+    sendResponse(res, 200, "Student retrieved successfully.", {
+      ...detail,
+      paymentLink: link ? toPublicPaymentLink(link) : null,
+      registrationPaid: payments.length > 0,
+    });
   }),
 );
 studentStaffRouter.patch(

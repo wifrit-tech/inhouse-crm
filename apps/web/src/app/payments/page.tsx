@@ -50,7 +50,7 @@ export default function PaymentsPage() {
   }, [load]);
 
   const openVerify = (p: PaymentRecord) => {
-    if (!canDecide) return;
+    if (!canDecide || p.paidOnline) return;
     setActive(p);
   };
 
@@ -74,7 +74,7 @@ export default function PaymentsPage() {
           {
             key: "action",
             header: "Review",
-            render: (r: PaymentRecord) => (
+            render: (r: PaymentRecord) => r.paidOnline ? "Paid online" : (
               <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); openVerify(r); }}>
                 Review Proof
               </Button>

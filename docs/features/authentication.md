@@ -15,6 +15,8 @@ MFA settings are hidden in the account security pages when the user lacks `secur
 
 Users stay signed in when the 15-minute access session expires: the web client refreshes once, shares the result with waiting requests, and retries each request once. Tabs take turns, because each refresh token works only once and reuse ends the session. The user is signed out only when the API confirms the session is invalid, not on network errors, 429, or 500. Refresh has its own limit of 300 requests per 15 minutes per address; sign-in limits are unchanged. Details are in the [Authentication API notes](../auth.md).
 
+A counsellor-set student password is temporary for 72 hours. An encrypted copy can be resent until the student changes it or uses Forgot password; both delete the copy and end the temporary state. See [Lead management](leads-management.md).
+
 ## Files involved
 - `packages/shared/src/roles.ts`
 - `apps/api/src/modules/auth/routes.ts`
@@ -32,5 +34,6 @@ Grant `security:mfa` to a test role and confirm MFA settings are visible and mut
 Session refresh: sign in, delete only the `crm_access` cookie, and reload `/leads`. The page should load with one successful `/api/auth/refresh` call. Repeat with two tabs open. Then delete `crm_refresh` as well and reload; the login page should open.
 
 ## Change history
+- 2026-12-26: Forgot password now ends a student's temporary password. `POST /api/auth/set-password` applies the full password rules and has its own limit of 60 requests per 15 minutes per user, separate from sign-in.
 - 2026-12-26: Fixed sign-outs after access expiry by sharing one refresh between requests and tabs, keeping the session on temporary failures, and giving refresh its own rate limit.
 - 2026-12-10: Added role-controlled MFA settings access while preserving MFA login verification.

@@ -247,9 +247,10 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const request = (userId: string, path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
       ...init, headers: { ...init.headers, Cookie: `crm_access=${encodeURIComponent(tokens.get(userId)!)}` },
     });
-    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf) => {
+    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf, reference: { utr?: string; paidOn?: string } = { utr: `UTR-${userId}`, paidOn: "2026-12-01" }) => {
       const body = new FormData();
       if (amount !== undefined) body.set("amount", amount);
+      for (const [name, value] of Object.entries(reference)) body.set(name, value);
       if (file) body.set("file", new Blob([new Uint8Array(file)], { type: "application/pdf" }), "proof.pdf");
       return request(userId, "student/me/payments/proof", { method: "POST", body });
     };
@@ -258,6 +259,9 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     for (const userId of [fromLead.studentUserId!, oldUser]) {
       for (const amount of [undefined, "", "0", "-5", "0.004", "0.009", "abc"])
         assert.equal((await submit(userId, amount)).status, 400, `amount ${amount}`);
+      assert.equal((await submit(userId, "100", pdf, { paidOn: "2026-12-01" })).status, 400, "no UTR");
+      assert.equal((await submit(userId, "100", pdf, { utr: "UTR-X" })).status, 400, "no payment date");
+      assert.equal((await submit(userId, "100", pdf, { utr: "UTR-X", paidOn: "2999-01-01" })).status, 400, "future payment date");
       assert.equal((await submit(userId, "100", null)).status, 400, "no file");
       assert.equal((await submit(userId, "100", Buffer.alloc(0))).status, 415, "empty file");
       assert.equal((await submit(userId, "100", Buffer.from("not a receipt"))).status, 415, "wrong file");
@@ -291,6 +295,11 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const shared = await payments(fromForm.studentId);
     assert.equal(shared.length, 1);
     assert.equal(shared[0]?._count.proofs, 2);
+
+    // A UTR that another student already submitted is refused, whatever its letter case.
+    const reusedUtr = await submit(oldUser, "250.50", pdf, { utr: `utr-${formUser}`, paidOn: "2026-12-01" });
+    assert.equal(reusedUtr.status, 409);
+    assert.equal(((await reusedUtr.json()) as { error: string }).error, "UTR_ALREADY_USED");
 
     // A student with an old empty row submits normally; the same row becomes the payment.
     assert.equal((await submit(oldUser, "250.50")).status, 201);

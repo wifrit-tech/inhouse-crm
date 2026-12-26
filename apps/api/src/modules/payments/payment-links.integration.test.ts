@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+import cookieParser from "cookie-parser";
+import express from "express";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../../generated/prisma/client.js";
+import type { PaymentLinkGateway, RemotePaymentLink } from "./razorpay-client.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
+const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRouter }, { paymentsRouter }, links, { sweepPaymentLinks }, { createIntegrationWebhookRouter }, { notifyCounsellorOfStudentLogin }, { savePreferences, addPaymentProof, getStudentPortal }] = await Promise.all([
+  import("../../lib/tokens.js"),
+  import("../../lib/prisma.js"),
+  import("../../lib/errors.js"),
+  import("../student/staff-routes.js"),
+  import("./routes.js"),
+  import("./link-service.js"),
+  import("./link-worker.js"),
+  import("../integrations/routes.js"),
+  import("../notifications/service.js"),
+  import("../student/service.js"),
+]);
+const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+const orgA = randomUUID();
+const orgB = randomUUID();
+const user = (organizationId: string, role: string, permissions: string[] = []) => ({ id: randomUUID(), organizationId, role, permissions });
+const write = ["students:read", "students:write"];
+const users = {
+  admin: user(orgA, "CRM_ORGANIZATION_ADMIN"),
+  counsellor: user(orgA, "COUNSELLOR", write),
+  otherCounsellor: user(orgA, "COUNSELLOR", write),
+  readOnly: user(orgA, "COUNSELLOR", ["students:read"]),
+  accounts: user(orgA, "ACCOUNTS", ["payments:verify"]),
+  admission: user(orgA, "ADMISSION", write),
+  foreign: user(orgB, "COUNSELLOR", write),
+  foreignAdmin: user(orgB, "CRM_ORGANIZATION_ADMIN"),
+};
+type Who = keyof typeof users;
+const tokens = new Map<Who, string>();
+const actor = { organizationId: orgA, userId: users.counsellor.id };
+let countryId = "";
+let place = { branchId: "", stateId: "" };
+let collegeId = "";
+let openCollegeId = "";
+
+const inOrg = <T>(organizationId: string, run: (tx: any) => Promise<T>) => client.$transaction(async (tx) => {
+  await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+  return run(tx);
+}, { timeout: 20_000 });
+
+/** Stands in for Razorpay. `remote` is what Razorpay would report for each link. */
+const remote = new Map<string, RemotePaymentLink>();
+const gateway: PaymentLinkGateway = {
+  create: async ({ referenceId, amountInPaise }) => {
+    const id = `plink_${referenceId}`;
+    remote.set(id, { id, status: "created", amount: amountInPaise, amount_paid: 0, currency: "INR", short_url: `https://rzp.io/i/${referenceId}`, payments: null });
+    return remote.get(id)!;
+  },
+  fetch: async (id) => remote.get(id)!,
+  cancel: async (id) => {
+    if (remote.get(id)!.status !== "created") throw new ApiError(400, "PAYMENT_LINK_REJECTED", "not cancellable");
+    remote.set(id, { ...remote.get(id)!, status: "cancelled" });
+    return remote.get(id)!;
+  },
+};
+const pay = (linkId: string, change: Partial<RemotePaymentLink> = {}) => {
+  const link = remote.get(`plink_${linkId}`)!;
+  remote.set(link.id, { ...link, status: "paid", amount_paid: link.amount, payments: [{ payment_id: `pay_${linkId}`, amount: link.amount, status: "captured" }], ...change });
+};
+const sync = (linkId: string) => links.syncPaymentLink(orgA, linkId, { gateway });
+const reasonIs = (reason: string) => (error: unknown) => error instanceof ApiError && error.reason === reason;
+
+const webhookSecret = "integration-secret";
+const app = express();
+app.use((req, _res, next) => {
+  Object.defineProperty(req, "workspaceType", { get: () => "INTERNAL", set: () => undefined });
+  next();
+});
+app.use("/api/webhooks", createIntegrationWebhookRouter({ razorpayWebhookSecret: webhookSecret, razorpay: { findLink: (id) => links.findLinkByRazorpayId(id, async () => [orgB, orgA]), syncLink: (organizationId, linkId) => links.syncPaymentLink(organizationId, linkId, { gateway }), logCode: () => undefined } }));
+app.use(express.json());
+app.use(cookieParser());
+app.use("/api/organization/students", studentStaffRouter);
+app.use("/api/organization/payments", paymentsRouter);
+app.use(errorHandler);
+const server = app.listen(0);
+const address = server.address();
+assert.ok(address && typeof address !== "string");
+const baseUrl = `http://127.0.0.1:${address.port}/api`;
+const request = (who: Who, path: string, method = "GET", body?: unknown) => fetch(`${baseUrl}${path}`, {
+  method,
+  headers: { Cookie: `crm_access=${encodeURIComponent(tokens.get(who)!)}`, "Content-Type": "application/json" },
+  ...(body ? { body: JSON.stringify(body) } : {}),
+});
+const webhook = (linkId: string) => {
+  const body = JSON.stringify({ event: "payment_link.paid", payload: { payment_link: { entity: { id: `plink_${linkId}` } } } });
+  return fetch(`${baseUrl}/webhooks/razorpay`, { method: "POST", headers: { "X-Razorpay-Signature": createHmac("sha256", webhookSecret).update(body).digest("hex") }, body });
+};
+
+let studentCount = 0;
+const addStudent = (options: { collegeId?: string; counsellorId?: string } = {}) => inOrg(orgA, async (tx) => {
+  const id = randomUUID(), userId = randomUUID(), leadId = randomUUID();
+  const phone = `91${String(studentCount += 1).padStart(8, "0")}`;
+  const counsellorId = options.counsellorId ?? users.counsellor.id;
+  await tx.user.create({ data: { id: userId, organizationId: orgA, email: `${userId}@test.invalid`, name: "Student", role: "STUDENT", status: "ACTIVE", mustChangePassword: false } });
+  await tx.lead.create({ data: { id: leadId, organizationId: orgA, ownerId: counsellorId, assignedToId: counsellorId, name: "Student", phone, ...place } });
+  await tx.student.create({ data: { id, organizationId: orgA, userId, leadId, ...place, fullName: `Student ${phone}`, phone, registrationNo: id, registrationId: id } });
+  if (options.collegeId) await tx.collegeApplication.create({ data: { organizationId: orgA, studentId: id, collegeId: options.collegeId, preference: 1 } });
+  return { id, userId };
+});
+const recordsFor = (studentId: string) => inOrg(orgA, async (tx) => ({
+  payments: await tx.payment.findMany({ where: { studentId }, orderBy: { attemptNo: "asc" } }),
+  links: await tx.paymentLink.findMany({ where: { studentId }, orderBy: { createdAt: "asc" } }),
+  applications: await tx.collegeApplication.findMany({ where: { studentId } }),
+  updates: await tx.studentUpdate.count({ where: { studentId } }),
+  audits: (await tx.auditLog.findMany({ where: { metadata: { path: ["studentId"], equals: studentId } } })).map(({ action }: { action: string }) => action).sort(),
+  notices: (await tx.notification.findMany({ where: { payload: { path: ["studentId"], equals: studentId } } })).map(({ userId, type }: { userId: string; type: string }) => ({ userId, type })),
+}));
+
+after(async () => {
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  for (const organizationId of [orgA, orgB])
+    await inOrg(organizationId, async (tx) => {
+      const where = { organizationId };
+      for (const model of ["notification", "auditLog", "studentUpdate", "collegeApplicationAssignmentHistory", "collegeApplication", "paymentLink", "paymentProof", "payment", "student", "lead", "employeeCollegeAccess", "college", "lookupValue", "branch", "userPermission", "refreshToken", "user"])
+        await tx[model].deleteMany({ where: model === "refreshToken" ? { user: where } : where });
+      await tx.organization.deleteMany({ where: { id: organizationId } });
+    });
+  // Another test running at the same time may have picked this state. Wait until it has cleaned up.
+  for (let attempt = 1; countryId; attempt += 1)
+    try {
+      await inOrg(orgA, async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "State" IN ACCESS EXCLUSIVE MODE`;
+        await tx.state.deleteMany({ where: { countryId } });
+        await tx.country.delete({ where: { id: countryId } });
+      });
+      break;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "P2003" || attempt === 40) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  await client.$disconnect();
+  await prisma.$disconnect();
+});
+
+test("online registration payments", async (t) => {
+  for (const organizationId of [orgA, orgB])
+    await inOrg(organizationId, async (tx) => {
+      await tx.organization.create({ data: { id: organizationId, name: organizationId, slug: `links-${organizationId}`, workspaceType: "SAAS" } });
+      const members = Object.entries(users).filter(([, member]) => member.organizationId === organizationId);
+      for (const [name, member] of members) {
+        const familyId = randomUUID();
+        await tx.user.create({ data: { id: member.id, organizationId, email: `${member.id}@test.invalid`, name, role: member.role, status: "ACTIVE", mustChangePassword: false } });
+        await tx.refreshToken.create({ data: { id: randomUUID(), userId: member.id, familyId, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) } });
+        tokens.set(name as Who, accessToken({ userId: member.id, organizationId, role: member.role as never, sessionId: familyId }));
+      }
+      const admin = members.find(([, member]) => member.role === "CRM_ORGANIZATION_ADMIN")![1];
+      await tx.userPermission.createMany({ data: members.flatMap(([, member]) => member.permissions.map((permissionId) => ({ organizationId, userId: member.id, permissionId, effect: "ALLOW", grantedBy: admin.id }))) });
+      for (const code of ["VERIFIED", "REJECTED"]) await tx.lookupValue.create({ data: { organizationId, category: "payment.verification_decision", code, label: code } });
+    });
+  await inOrg(orgA, async (tx) => {
+    const country = await tx.country.create({ data: { name: `Test ${orgA}`, isoCode: orgA.slice(0, 8) } });
+    countryId = country.id;
+    const state = await tx.state.create({ data: { countryId, name: `Test ${orgA}`, stateCode: "ZX" } });
+    const branchId = randomUUID();
+    await tx.branch.create({ data: { id: branchId, organizationId: orgA, stateId: state.id, branchName: "Test", branchCode: `L-${branchId.slice(0, 6)}`, branchNumber: 1 } });
+    place = { branchId, stateId: state.id };
+    collegeId = (await tx.college.create({ data: { organizationId: orgA, name: "Staffed", city: "Test", country: "Test" } })).id;
+    openCollegeId = (await tx.college.create({ data: { organizationId: orgA, name: "Unstaffed", city: "Test", country: "Test" } })).id;
+    await tx.employeeCollegeAccess.create({ data: { organizationId: orgA, collegeId, employeeId: users.admission.id } });
+  });
+
+  await t.test("only the assigned counsellor with students:write can use the three link routes", async () => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 500, gateway);
+    const denied: Array<[Who, number]> = [["admin", 403], ["accounts", 403], ["admission", 403], ["readOnly", 403], ["otherCounsellor", 404], ["foreign", 404], ["foreignAdmin", 403]];
+    for (const [who, status] of denied)
+      for (const [path, body] of [["", { amount: 100 }], [`/${link.id}/cancel`, {}], [`/${link.id}/check`, {}]] as const)
+        assert.equal((await request(who, `/organization/students/${student.id}/payment-links${path}`, "POST", body)).status, status, `${who} ${path}`);
+    const records = await recordsFor(student.id);
+    assert.deepEqual(records.links.map(({ status }: { status: string }) => status), ["ACTIVE"]);
+    // A link of one student cannot be reached through another student.
+    const sibling = await addStudent();
+    await assert.rejects(links.cancelPaymentLink(actor, sibling.id, link.id, gateway), reasonIs("NOT_FOUND"));
+    const detail = await (await request("counsellor", `/organization/students/${student.id}`)).json() as { data: Record<string, any> };
+    assert.equal(detail.data.paymentLink.amount, 500);
+    assert.equal(detail.data.registrationPaid, false);
+    assert.equal("razorpayLinkId" in detail.data.paymentLink, false);
+    assert.equal("payments" in detail.data, false);
+  });
+
+  await t.test("invalid amounts and client-supplied organizations are refused", async () => {
+    const student = await addStudent();
+    for (const body of [{}, { amount: 0 }, { amount: 0.99 }, { amount: -5 }, { amount: 10.001 }, { amount: "100" }, { amount: 1e12 }, { amount: 100, organizationId: orgB }])
+      assert.equal((await request("counsellor", `/organization/students/${student.id}/payment-links`, "POST", body)).status, 400, JSON.stringify(body));
+    assert.equal((await recordsFor(student.id)).links.length, 0);
+  });
+
+  await t.test("any amount from ₹1 is stored exactly and sent in paise, whatever fee is on the student", async () => {
+    for (const [amount, paise] of [[1, 100], [1234.56, 123456], [4.35, 435], [250000, 25000000]] as const) {
+      const student = await addStudent();
+      await inOrg(orgA, (tx) => tx.student.update({ where: { id: student.id }, data: { registrationFee: 9999, remainingFee: 1 } }));
+      const link = await links.createPaymentLink(actor, student.id, amount, gateway);
+      assert.equal(remote.get(`plink_${link.id}`)?.amount, paise);
+      pay(link.id);
+      assert.equal((await sync(link.id)).status, "PAID");
+      const { payments: [payment] } = await recordsFor(student.id);
+      assert.equal(Number(payment.amount), amount);
+      assert.equal(Number(payment.amountPaid), amount);
+    }
+  });
+
+  await t.test("a student has one active link, even when two are created at once", async () => {
+    const student = await addStudent();
+    const results = await Promise.allSettled([1, 2, 3].map(() => links.createPaymentLink(actor, student.id, 100, gateway)));
+    assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1);
+    for (const result of results) if (result.status === "rejected") assert.ok(reasonIs("PAYMENT_LINK_ACTIVE")(result.reason));
+    // The database refuses a second one too, without the service checks.
+    await assert.rejects(inOrg(orgA, (tx) => tx.paymentLink.create({ data: { organizationId: orgA, studentId: student.id, stage: "REGISTRATION", amount: 5, status: "ACTIVE", expiresAt: new Date(), createdById: users.counsellor.id } })));
+  });
+
+  await t.test("a Razorpay failure leaves no active link behind", async () => {
+    const student = await addStudent();
+    const broken = { ...gateway, create: async () => { throw new ApiError(502, "PAYMENT_SERVICE_UNAVAILABLE", "down"); } };
+    await assert.rejects(links.createPaymentLink(actor, student.id, 100, broken), reasonIs("PAYMENT_SERVICE_UNAVAILABLE"));
+    assert.equal((await recordsFor(student.id)).links[0].status, "FAILED");
+    assert.equal((await links.createPaymentLink(actor, student.id, 100, gateway)).status, "ACTIVE");
+  });
+
+  await t.test("a paid link completes registration once, however often it is reported", async () => {
+    const student = await addStudent({ collegeId });
+    const link = await links.createPaymentLink(actor, student.id, 15000, gateway);
+    assert.equal((await sync(link.id)).status, "ACTIVE", "not paid yet");
+    pay(link.id);
+    const responses = await Promise.all([webhook(link.id), webhook(link.id), webhook(link.id), sync(link.id), links.checkPaymentLink(actor, student.id, link.id, gateway)]);
+    for (const response of responses.slice(0, 3)) assert.equal((response as Response).status, 200);
+    assert.equal((await webhook(link.id)).status, 200);
+    const records = await recordsFor(student.id);
+    assert.equal(records.payments.length, 1);
+    assert.equal(records.payments[0].status, "VERIFIED");
+    assert.equal(records.payments[0].utr, `pay_${link.id}`);
+    assert.equal(records.links[0].paymentId, records.payments[0].id);
+    assert.equal(records.applications.length, 1);
+    assert.equal(records.applications[0].assignedToId, users.admission.id);
+    assert.equal(records.updates, 1);
+    assert.equal(records.audits.filter((action: string) => action === "payment_link.paid").length, 1);
+    for (const [userId, type] of [[users.counsellor.id, "payment.registration_verified"], [users.accounts.id, "payment.online_received"], [users.admission.id, "admission.application_assigned"]])
+      assert.equal(records.notices.filter((notice: { userId: string; type: string }) => notice.userId === userId && notice.type === type).length, 1, type);
+    await assert.rejects(links.createPaymentLink(actor, student.id, 100, gateway), reasonIs("REGISTRATION_ALREADY_PAID"));
+    const list = await (await request("accounts", "/organization/payments")).json() as { data: { payments: Array<Record<string, unknown>> } };
+    const listed = list.data.payments.find(({ studentId }) => studentId === student.id);
+    assert.equal(listed?.paidOnline, true);
+    assert.equal("paymentLink" in listed!, false);
+  });
+
+  await t.test("a wrong amount, currency, link or partial payment confirms nothing and alerts Accounts once", async () => {
+    for (const change of [{ amount_paid: 100 }, { amount: 100, amount_paid: 100 }, { currency: "USD" }, { id: "plink_other" }, { status: "partially_paid", amount_paid: 100 }] as Array<Partial<RemotePaymentLink>>) {
+      const student = await addStudent({ collegeId });
+      const link = await links.createPaymentLink(actor, student.id, 5000, gateway);
+      const reported = { ...remote.get(`plink_${link.id}`)!, status: "paid" as const, amount_paid: 500000, payments: [{ payment_id: `pay_${link.id}`, amount: 500000, status: "captured" }], ...change };
+      remote.set(`plink_${link.id}`, reported);
+      for (let attempt = 0; attempt < 2; attempt += 1) assert.equal((await sync(link.id)).status, "REVIEW", JSON.stringify(change));
+      const records = await recordsFor(student.id);
+      assert.equal(records.payments.length, 0);
+      assert.equal(records.applications[0].assignedToId, null);
+      assert.deepEqual(records.notices, [{ userId: users.accounts.id, type: "payment.online_needs_review" }]);
+    }
+  });
+
+  await t.test("a paid link without a captured payment stays active until Razorpay reports one", async () => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 700, gateway);
+    pay(link.id, { payments: null });
+    assert.equal((await sync(link.id)).status, "ACTIVE");
+    pay(link.id);
+    assert.equal((await sync(link.id)).status, "PAID");
+  });
+
+  await t.test("cancelling closes the link, but a payment that arrived first is kept", async () => {
+    const student = await addStudent();
+    const first = await links.createPaymentLink(actor, student.id, 300, gateway);
+    assert.equal((await links.cancelPaymentLink(actor, student.id, first.id, gateway)).status, "CANCELLED");
+    await assert.rejects(links.cancelPaymentLink(actor, student.id, first.id, gateway), reasonIs("PAYMENT_LINK_CLOSED"));
+    const second = await links.createPaymentLink(actor, student.id, 400, gateway);
+    pay(second.id);
+    assert.equal((await links.cancelPaymentLink(actor, student.id, second.id, gateway)).status, "PAID");
+    // Money on the cancelled link is flagged for a refund, not counted as a second payment.
+    pay(first.id);
+    assert.equal((await webhook(first.id)).status, 200);
+    const records = await recordsFor(student.id);
+    assert.equal(records.payments.length, 1);
+    assert.equal(records.links[0].status, "REVIEW");
+    assert.equal(records.links[0].reviewReason, "LINK_CLOSED");
+  });
+
+  await t.test("a link and a proof block each other", async () => {
+    const student = await addStudent();
+    const upload = { fields: { amount: "100", utr: `UTR-${student.id}`, paidOn: "2026-12-01" }, file: Buffer.from("%PDF-1.4\n%%EOF"), fileName: "proof.pdf", mimeType: "application/pdf" } as never;
+    const link = await links.createPaymentLink(actor, student.id, 100, gateway);
+    await assert.rejects(addPaymentProof(orgA, student.userId, upload), reasonIs("PAYMENT_LINK_ACTIVE"));
+    assert.equal((await request("counsellor", `/organization/students/${student.id}/cancel-registration`, "POST", { reason: "Test" })).status, 409);
+    const portal = await getStudentPortal(orgA, student.userId) as { paymentLink?: { shortUrl: string | null } | null };
+    assert.equal(portal.paymentLink?.shortUrl, `https://rzp.io/i/${link.id}`);
+    await links.cancelPaymentLink(actor, student.id, link.id, gateway);
+    await inOrg(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REGISTRATION", amount: 100, proofFileKey: "proof", attemptNo: 1, status: "PENDING" } }));
+    await assert.rejects(links.createPaymentLink(actor, student.id, 100, gateway), reasonIs("PAYMENT_PROOF_UNDER_REVIEW"));
+  });
+
+  await t.test("the background check confirms missed payments, expires links and releases unfinished ones", async () => {
+    const [paid, expired, stuck] = [await addStudent(), await addStudent(), await addStudent()];
+    const paidLink = await links.createPaymentLink(actor, paid.id, 100, gateway);
+    const expiredLink = await links.createPaymentLink(actor, expired.id, 100, gateway);
+    pay(paidLink.id);
+    remote.set(`plink_${expiredLink.id}`, { ...remote.get(`plink_${expiredLink.id}`)!, status: "expired" });
+    await inOrg(orgA, (tx) => tx.paymentLink.create({ data: { organizationId: orgA, studentId: stuck.id, stage: "REGISTRATION", amount: 5, status: "CREATING", expiresAt: new Date(), createdById: users.counsellor.id, createdAt: new Date(Date.now() - 11 * 60_000) } }));
+    await sweepPaymentLinks(orgA, new Date(), gateway);
+    assert.equal((await recordsFor(paid.id)).payments.length, 1);
+    assert.equal((await recordsFor(expired.id)).links[0].status, "EXPIRED");
+    assert.equal((await recordsFor(stuck.id)).links[0].status, "FAILED");
+  });
+
+  await t.test("a student who paid first reaches Admission when they choose a college", async () => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 100, gateway);
+    pay(link.id);
+    await sync(link.id);
+    assert.equal((await recordsFor(student.id)).applications.length, 0);
+    await savePreferences(orgA, student.userId, [collegeId, openCollegeId]);
+    const records = await recordsFor(student.id);
+    const assignee = (id: string) => records.applications.find((item: { collegeId: string }) => item.collegeId === id).assignedToId;
+    assert.equal(assignee(collegeId), users.admission.id);
+    assert.equal(assignee(openCollegeId), null);
+    const unassigned = () => recordsFor(student.id).then(({ notices }) => notices.filter(({ type }: { type: string }) => type === "admission.application_unassigned"));
+    assert.deepEqual(await unassigned(), [{ userId: users.admin.id, type: "admission.application_unassigned" }]);
+    // Saving the same choice again does not repeat the alert.
+    await savePreferences(orgA, student.userId, [collegeId, openCollegeId]);
+    assert.equal((await unassigned()).length, 1);
+  });
+
+  await t.test("the assigned counsellor gets one login alert per student every 30 minutes", async () => {
+    const [student, other] = [await addStudent(), await addStudent({ counsellorId: users.otherCounsellor.id })];
+    for (let login = 0; login < 3; login += 1) await notifyCounsellorOfStudentLogin(orgA, student.userId);
+    await notifyCounsellorOfStudentLogin(orgA, other.userId);
+    assert.deepEqual((await recordsFor(student.id)).notices, [{ userId: users.counsellor.id, type: "student.logged_in" }]);
+    assert.deepEqual((await recordsFor(other.id)).notices, [{ userId: users.otherCounsellor.id, type: "student.logged_in" }]);
+    await inOrg(orgA, (tx) => tx.notification.updateMany({ where: { userId: users.counsellor.id, type: "student.logged_in" }, data: { createdAt: new Date(Date.now() - 31 * 60_000) } }));
+    await notifyCounsellorOfStudentLogin(orgA, student.userId);
+    assert.equal((await recordsFor(student.id)).notices.length, 2);
+    // Staff and unknown users trigger nothing and never throw.
+    await notifyCounsellorOfStudentLogin(orgA, users.accounts.id);
+    await notifyCounsellorOfStudentLogin(orgB, student.userId);
+  });
+
+  await t.test("another organization cannot read or change these links", async () => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 100, gateway);
+    assert.equal(await inOrg(orgB, (tx) => tx.paymentLink.count()), 0);
+    assert.equal((await inOrg<{ count: number }>(orgB, (tx) => tx.paymentLink.updateMany({ where: { id: link.id }, data: { status: "PAID" } }))).count, 0);
+    await assert.rejects(links.syncPaymentLink(orgB, link.id, { gateway }), reasonIs("NOT_FOUND"));
+    await assert.rejects(inOrg(orgB, (tx) => tx.paymentLink.create({ data: { organizationId: orgA, studentId: student.id, stage: "REMAINING", amount: 5, expiresAt: new Date(), createdById: users.counsellor.id } })));
+  });
+});

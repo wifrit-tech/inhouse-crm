@@ -36,6 +36,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "Student",
   "StudentDocument",
   "Payment",
+  "PaymentLink",
   "CollegeApplication",
   "CollegeApplicationHistory",
   "CollegeApplicationAssignmentHistory",

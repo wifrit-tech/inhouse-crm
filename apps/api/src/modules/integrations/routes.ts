@@ -18,6 +18,10 @@ import {
   createWhatsAppHandshakeHandler,
   createWhatsAppWebhookHandler,
 } from "./whatsapp-webhook.js";
+import {
+  createRazorpayWebhookHandler,
+  type RazorpayWebhookOptions,
+} from "../payments/razorpay-webhook.js";
 
 type MockTokenClaims = {
   organizationId: string;
@@ -38,6 +42,8 @@ type RouterOptions = {
   whatsappVerifyToken?: string;
   whatsappAppSecret?: string;
   whatsappLead?: Parameters<typeof createWhatsAppWebhookHandler>[1];
+  razorpayWebhookSecret?: string;
+  razorpay?: RazorpayWebhookOptions;
 };
 
 export const isMockWebhookCsrfExempt = (method: string, path: string) =>
@@ -51,6 +57,7 @@ export const isIntegrationWebhookCsrfExempt = (
   (method === "POST" && path === "/api/webhooks/meta") ||
   (method === "POST" && path === "/api/webhooks/google-leads") ||
   (method === "POST" && path === "/api/webhooks/whatsapp") ||
+  (method === "POST" && path === "/api/webhooks/razorpay") ||
   (method === "POST" && path === "/api/webhooks/website-leads");
 
 const secretIsUsable = (secret: string | undefined) =>
@@ -236,6 +243,13 @@ export const createIntegrationWebhookRouter = (
     }),
     express.raw({ type: "*/*", limit: "1mb" }),
     createWhatsAppWebhookHandler(whatsappAppSecret, options.whatsappLead),
+  );
+
+  router.post(
+    "/razorpay",
+    rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),
+    express.raw({ type: "*/*", limit: "1mb" }),
+    createRazorpayWebhookHandler(options.razorpayWebhookSecret ?? process.env.RAZORPAY_WEBHOOK_SECRET, options.razorpay),
   );
 
   const googleJsonParser = express.json({ limit: "32kb", strict: true });

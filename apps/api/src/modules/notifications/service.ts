@@ -34,6 +34,37 @@ export const listNotificationsInTransaction = async (
 export const listNotifications = (organizationId: string, userId: string) =>
   tenantTransaction(organizationId, (tx) => listNotificationsInTransaction(tx, organizationId, userId));
 
+const LOGIN_ALERT_INTERVAL_MS = 30 * 60 * 1000;
+
+/** Tells the assigned counsellor that their student signed in. A failed alert never blocks the login. */
+export const notifyCounsellorOfStudentLogin = async (organizationId: string, userId: string) => {
+  try {
+    await tenantTransaction(organizationId, async (tx) => {
+      const student = await tx.student.findFirst({
+        where: { organizationId, userId, cancelledAt: null },
+        select: { id: true, fullName: true, lead: { select: { assignedToId: true } } },
+      });
+      const counsellorId = student?.lead?.assignedToId;
+      if (!student || !counsellorId) return;
+      const alert = { organizationId, userId: counsellorId, type: "student.logged_in" };
+      const recent = await tx.notification.findFirst({
+        where: {
+          ...alert,
+          createdAt: { gt: new Date(Date.now() - LOGIN_ALERT_INTERVAL_MS) },
+          payload: { path: ["studentId"], equals: student.id },
+        },
+        select: { id: true },
+      });
+      if (recent) return;
+      await tx.notification.create({
+        data: { ...alert, payload: { studentId: student.id, message: `${student.fullName} signed in to the student portal.` } },
+      });
+    });
+  } catch (error) {
+    console.error("STUDENT_LOGIN_ALERT_FAILED", error instanceof Error ? error.name : "UNKNOWN");
+  }
+};
+
 export const markNotificationReadInTransaction = async (
   tx: Pick<PrismaClient, "notification">,
   organizationId: string,

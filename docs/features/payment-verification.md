@@ -18,7 +18,7 @@ Students can upload and view only their own proofs. Users with `payments:read` o
 | PATCH | `/api/organization/payments/:paymentId/verify` | Tenant session; `payments:verify` | Yes | Approve or reject a submitted payment |
 
 ## 4. Request / Response examples
-Upload multipart fields include `stage`, positive `amount`, optional `utr` and `paidOn`, and one `file`. Approval requires `{ "decision": "VERIFIED", "utr": "bank-reference", "amountPaid": 25000 }`. If received and submitted amounts differ, include `reason`. Rejection requires `{ "decision": "REJECTED", "reason": "Proof is unreadable" }`.
+Upload multipart fields are `stage`, positive `amount`, `utr`, `paidOn` (not in the future) and one `file`. Approval requires `{ "decision": "VERIFIED", "utr": "bank-reference", "amountPaid": 25000 }`. If received and submitted amounts differ, include `reason`. Rejection requires `{ "decision": "REJECTED", "reason": "Proof is unreadable" }`.
 
 ## 5. Business rules & edge cases
 - Registration creates no payment. The first `POST /api/student/me/payments/proof` for a stage creates it, and needs a valid file and an amount of at least ₹0.01. Uploads by the same student are handled one at a time, so simultaneous first uploads share one payment.
@@ -27,6 +27,10 @@ Upload multipart fields include `stage`, positive `amount`, optional `utr` and `
 - Approval requires a proof, UTR, and a received amount of at least ₹0.01. Differing amounts require remarks. Rejection requires a reason.
 - Only an active same-organization user with effective `payments:verify` can decide; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
 - Registration confirmation is returned only after a VERIFIED registration payment.
+- A UTR that is already verified, or pending for another student or stage, is refused in any letter case. Two students submitting the same UTR at the same instant can both be pending; the unique index still stops the second approval.
+- A registration proof is refused while the student has an open [payment link](razorpay-payments.md), or once registration is paid.
+- Online payments appear in the list as verified with `paidOnline: true` and need no review.
+- If no Admission employee can take an application, organization administrators are notified.
 - Proof upload notifies active same-organization Accounts users. Decisions notify the student and linked counsellor; rejection includes the reason.
 - The list returns `submittedAt`: the latest proof upload time, falling back to `paidOn`, then `createdAt`.
 - Re-upload resets a rejected/pending payment to pending and clears prior decision remarks.
@@ -42,6 +46,9 @@ Upload multipart fields include `stage`, positive `amount`, optional `utr` and `
 | `PAYMENT_ALREADY_REVIEWED` | Payment is no longer pending | Refresh the payment list |
 | `VALIDATION_ERROR` | Required UTR, amount, reason, or amount-difference remarks are missing | Correct the review fields |
 | `FORBIDDEN` | Caller lacks `payments:verify`, or is an organization administrator | Ask an organization administrator to grant the permission to an eligible employee |
+| `UTR_ALREADY_USED` | The UTR was already submitted | Check the number |
+| `PAYMENT_LINK_ACTIVE` | The student has an open payment link | Pay it, or ask the counsellor to cancel it |
+| `REGISTRATION_ALREADY_PAID` | Registration is already verified | Nothing to do |
 
 ## 7. Files involved
 - `apps/api/src/modules/student/service.ts`
@@ -69,3 +76,4 @@ Use the test database only (`crm_permissions_test`) after it is set up. Verify a
 - 2026-12-23: Added private proof metadata, proof-view gate, unique verified UTR protection, student Updates, and timestamped registration notifications. The additive UTR migration was not applied because guarded Prisma migration status failed in the schema engine.
 - 2026-12-26: Payment read routes also accept `payments:verify`, added `submittedAt`, and moved the review modal to a shared component for the [Accounts portal](accounts-portal.md). No migration.
 - 2026-12-26: Payments are created only when a student submits proof of at least ₹0.01; registration no longer adds an empty row. Removed the `NOT_SUBMITTED` filter and an unused approval function in the admissions service. No migration and no existing rows changed.
+- 2026-12-26: UTR and payment date are now required for proofs, and reused UTRs are refused at upload. Added online payments through [Razorpay payment links](razorpay-payments.md).

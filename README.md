@@ -2,6 +2,47 @@
 
 Multi-tenant CRM workspace with a Next.js web app, Express API, shared Zod contracts, and Prisma/PostgreSQL.
 
+## Quick start for a fresh clone
+
+You need Git, Node.js with npm, and PostgreSQL running on your computer. PostgreSQL must be the same major version as Neon or newer, otherwise `db:pull` stops.
+
+1. Clone the project and switch to the `vanshcrm` branch:
+
+   ```sh
+   git clone https://github.com/wifrit-tech/inhouse-crm.git
+   cd inhouse-crm
+   git switch vanshcrm
+   ```
+
+2. Install packages with `npm install`.
+3. Copy `.env.example` to `.env` in the project root and fill it in:
+   - `LOCAL_ADMIN_DATABASE_URL`: the password of your local `postgres` user.
+   - `LOCAL_DATABASE_URL` and `MIGRATION_DATABASE_URL`: choose a password for each role. `db:setup` creates the roles with them.
+   - `JWT_*` and `MFA_*`: random values of at least 32 characters.
+   - `CLOUDINARY_*`: the API does not start while these are empty. Any text works until you upload student documents.
+4. Copy the finished `.env` to `apps/api/.env` as well. The API reads that copy, so repeat this step whenever you change `.env`.
+5. Run `npm run db:setup`. It creates the local database, all tables and demo data, and lists the demo logins. Their password is `DEMO_USER_PASSWORD` from `.env`.
+6. Optional: run `npm run db:pull` to replace the local data with a copy of Neon. Set `NEON_ADMIN_DATABASE_URL` first.
+7. Start the app with `npm run dev` and open http://localhost:3000.
+
+| Command | What it does |
+|---|---|
+| `npm run db:setup` | Creates the local database, applies migrations and adds demo data. Safe to run again: it keeps existing rows and passwords, and adds no demo data if other organizations exist. |
+| `npm run db:pull` | Backs up the local database to `db-backups/`, then replaces it with a copy of Neon. It asks first and only reads from Neon. |
+| `npm run db:verify` | Compares local and Neon: tables, row counts, sequences, indexes, constraints, policies and permissions. It changes nothing. |
+
+`db:setup` and `db:pull` refuse to change a database that is not on localhost.
+
+After `db:pull`:
+
+- The local database holds real customer data. Do not share it or its backups.
+- Sign in with a production account; the demo logins are gone.
+- Set `META_WORKER_ENABLED=false` in `apps/api/.env`, so your computer does not process copied lead events.
+- Two-factor sign-in and saved integration credentials work only with the production `MFA_ENCRYPTION_KEY`.
+- Files in `apps/api/uploads` are not part of the database and are not copied.
+
+The demo counsellor starts without permissions, like every new counsellor. Sign in as the demo admin and grant them from the employee directory.
+
 ## Setup
 
 1. Copy `.env.example` to `.env` and set database and signing secrets. Keep

@@ -432,6 +432,8 @@ test("staff list, detail, and document endpoints enforce assigned counsellor sco
             branch: null,
             user: null,
             documents: [],
+            paymentLinks: [],
+            payments: [],
           }
         : null;
     };

@@ -13,6 +13,8 @@ No new endpoints. The portal uses `/api/organization/payments`, `/api/organizati
 ## 4. Business rules
 - Both pages read one shared payment list (`PaymentsProvider`). Cards, tab counts and recent activity are calculated from it, and it reloads when a page opens and after each decision.
 - The list is not paginated, so counts and totals cover every registration payment in the organization.
+- Online payments show "Paid online" instead of a review button and count towards Total Amount Collected.
+- The header has the shared notification bell.
 - Rows with no submitted proof (pending, with a zero amount or no proof) are excluded.
 - Total Amount Collected is the sum of verified received amounts. `REMAINING` stage payments are not returned by the API and are not included.
 - Submitted shows `submittedAt`: the latest proof upload time, or the payment date, or the row creation date for older records.
@@ -36,3 +38,4 @@ Student Fee Profiles (installments and due dates) needs new tables and a separat
 
 ## 9. Change history
 - 2026-12-26: Added the portal with Dashboard and Payments.
+- 2026-12-26: Added online payments and the notification bell.

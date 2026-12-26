@@ -18,6 +18,7 @@ const makeTransaction = (
     userRole?: string;
     userStatus?: string;
     paid?: boolean;
+    openPaymentLink?: boolean;
   } = {},
 ) => {
   const state = {
@@ -41,6 +42,8 @@ const makeTransaction = (
     audits: [] as Array<{ data: Record<string, unknown> }>,
   };
   const tx = {
+    $executeRaw: async () => 1,
+    paymentLink: { findFirst: async () => (options.openPaymentLink ? { id: "link-a" } : null) },
     student: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         if (
@@ -129,6 +132,15 @@ test("cancellation is tenant-scoped and denies cross-organization students", asy
     ),
     (error: { status?: number }) => error.status === 404,
   );
+});
+
+test("an active payment link blocks cancellation so the student cannot pay for a cancelled registration", async () => {
+  const { tx, state } = makeTransaction({ openPaymentLink: true });
+  await assert.rejects(
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "PAYMENT_LINK_ACTIVE",
+  );
+  assert.equal(state.student.cancelledAt, null);
 });
 
 test("only organization admins and counsellors can cancel; counsellors must be assigned", async () => {

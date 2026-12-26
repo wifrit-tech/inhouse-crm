@@ -1,5 +1,6 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
+import { hasOpenPaymentLink, lockStudentPayments } from "../payments/link-service.js";
 
 export type StudentRegistrationActor = {
   organizationId: string;
@@ -33,6 +34,9 @@ export const cancelStudentRegistrationInTransaction = async (
   if (!student) throw new ApiError(404, "NOT_FOUND", "Student registration not found.");
   if (student.cancelledAt) throw new ApiError(409, "REGISTRATION_ALREADY_CANCELLED", "This student registration is already cancelled.");
 
+  await lockStudentPayments(tx, actor.organizationId, student.id);
+  if (await hasOpenPaymentLink(tx, actor.organizationId, student.id))
+    throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "This student has an active payment link. Cancel the link before cancelling the registration.");
   const verifiedRegistrationPayment = await tx.payment.findFirst({
     where: {
       organizationId: actor.organizationId,

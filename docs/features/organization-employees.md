@@ -29,9 +29,11 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - Permission edits are Organization Admin only, cannot target the acting admin, and never target another organization. Platform and `roles:manage` permissions cannot be overridden.
 - UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
 - Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
-- For the built-in Counsellor role, the sidebar, dashboard, Org Hub tabs, header lead search and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`. Other roles see the same navigation as before.
+- For every role, the sidebar, dashboard, Org Hub tabs, header lead search and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`.
 - For every role, buttons on Leads, Follow-ups, Students, Org Hub and Security appear only when the user has the permission the API requires. The Roles & Grants tab, employee Permissions and college Employees buttons are for the Organization Admin only.
-- Agents, Integrations, Student Portal and Platform Admin are never shown to counsellors, whatever their permissions.
+- Admissions, Agents, Integrations and Platform Admin appear only for the Organization Admin, whatever permissions others hold. Students appears for the admin and for counsellors with `students:read`. Admission employees work in their own portal.
+- Admissions, Agents, Students and Payments never appear in SAAS workspaces, because the API refuses them there.
+- A role with no permissions, such as Batch by default, sees only the Dashboard.
 
 ## 6. Error cases
 | Code | Message | What to do |
@@ -67,6 +69,6 @@ Use the API test cases in `apps/api/src/modules/employees/directory.test.ts`; ve
 Permission override migration and behavior are covered in `apps/api/src/modules/employees/permissions.integration.test.ts`.
 
 ## 11. Change history
-- 2026-12-26: Counsellor navigation and page access now follow effective permissions.
+- 2026-12-26: Navigation and page access now follow effective permissions, first for counsellors and then for every role.
 - 2026-12-01: Added the organization employee listing endpoint.
 - 2026-12-22: Added employee-level ALLOW/DENY overrides and reset; role-matching permissions retain their original role scope and create no override row.

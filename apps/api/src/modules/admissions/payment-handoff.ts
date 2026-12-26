@@ -1,12 +1,13 @@
-import { tenantTransaction } from "../../lib/prisma.js";
+import type { Prisma } from "../../generated/prisma/client.js";
 
-type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
+type Tx = Prisma.TransactionClient;
 
 /** Reuses saved college preferences and only creates the Agent snapshot preference when its application is absent. */
 export const handoffVerifiedStudent = async (tx: Tx, input: {
   organizationId: string;
   studentId: string;
-  actorUserId: string;
+  /** Null when Razorpay, not a person, confirmed the payment. */
+  actorUserId: string | null;
 }) => {
   const student = await tx.student.findFirst({
     where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null },

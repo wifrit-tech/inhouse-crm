@@ -87,6 +87,7 @@ const { rolesRouter } = await import("./roles/routes.js");
 const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
+const { studentStaffRouter } = await import("./student/staff-routes.js");
 
 test("registered permission middleware is marked as using the shared resolver", () => {
   for (const router of [
@@ -186,6 +187,7 @@ test("webhook handlers are registered separately from the leads routers", () => 
       "POST /api/webhooks/google-leads",
       "POST /api/webhooks/meta",
       "POST /api/webhooks/mock/lead",
+      "POST /api/webhooks/razorpay",
       "POST /api/webhooks/website-leads",
       "POST /api/webhooks/whatsapp",
     ],
@@ -367,6 +369,28 @@ test("lookup routers expose lookup values and field binding handlers", () => {
       "PATCH /api/organization/lookups/:id/deactivate",
       "POST /api/organization/lookups",
       "PUT /api/organization/lookups/field-bindings/:fieldKey",
+    ].sort(),
+  );
+});
+
+test("staff student routes include only the approved payment link actions", () => {
+  assert.deepEqual(
+    routeRegistry(studentStaffRouter as unknown as RouterLike, "/api/organization/students"),
+    [
+      "GET /api/organization/students",
+      "GET /api/organization/students/:id",
+      "GET /api/organization/students/:studentId/documents/:documentId/file",
+      "GET /api/organization/students/colleges",
+      "GET /api/organization/students/countries",
+      "PATCH /api/organization/students/:studentId/documents/:documentId/review",
+      "POST /api/organization/students/:studentId/admission-letter",
+      "POST /api/organization/students/:studentId/cancel-registration",
+      "POST /api/organization/students/:studentId/payment-links",
+      "POST /api/organization/students/:studentId/payment-links/:linkId/cancel",
+      "POST /api/organization/students/:studentId/payment-links/:linkId/check",
+      "POST /api/organization/students/:studentId/restore-registration",
+      "POST /api/organization/students/colleges",
+      "POST /api/organization/students/countries",
     ].sort(),
   );
 });

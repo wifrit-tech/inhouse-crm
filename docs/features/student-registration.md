@@ -80,5 +80,6 @@ It reads `LOCAL_DATABASE_URL`, or `NEON_DATABASE_URL` when `NODE_ENV=production`
 
 ## 11. Change history
 - 2026-12-17: Applied the additive cancellation migration to local `crm_dev`; staff cancellation/restoration actions now match the database schema.
+- 2026-12-26: A registration cannot be cancelled while the student has an open [payment link](razorpay-payments.md); the student detail returns `paymentLink` and `registrationPaid`.
 - 2026-12-26: Registration no longer creates an empty registration payment.
 - 2026-12-26: Counsellors now need `students:read` or `students:write` in the staff Students API; added a read-only report of counsellors who lack them. Organization admins are unchanged.

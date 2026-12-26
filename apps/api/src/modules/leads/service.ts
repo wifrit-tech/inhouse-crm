@@ -1122,6 +1122,20 @@ export const getLeadStats = async (
   return { summary, byStatus, bySource, byCounsellor };
 };
 
+/** Says where the student's login stands. The password itself is never part of a lead. */
+const studentLoginState = (
+  cancelledAt: Date | null,
+  user: { mustChangePassword: boolean; temporaryPassword: { expiresAt: Date } | null } | null,
+  now: Date,
+) => {
+  const expiresAt = user?.temporaryPassword?.expiresAt ?? null;
+  const loginStatus = cancelledAt ? "CANCELLED"
+    : expiresAt ? (expiresAt > now ? "TEMPORARY" : "EXPIRED")
+    : user && !user.mustChangePassword ? "SET_BY_STUDENT"
+    : "NOT_SET";
+  return { loginStatus, loginExpiresAt: expiresAt };
+};
+
 export const getLead = (actor: RequestActor, id: string) =>
   tenantTransaction(actor.organizationId, async (tx) => {
     const scopeWhere = await leadScopeWhere(tx, actor);
@@ -1134,7 +1148,14 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true } },
-        studentProfiles: { select: { id: true, registrationId: true } },
+        studentProfiles: {
+          select: {
+            id: true,
+            registrationId: true,
+            cancelledAt: true,
+            user: { select: { mustChangePassword: true, temporaryPassword: { select: { expiresAt: true } } } },
+          },
+        },
         assignments: {
           orderBy: { createdAt: "desc" },
           include: {
@@ -1168,6 +1189,11 @@ export const getLead = (actor: RequestActor, id: string) =>
     return {
       ...data,
       status: lifecycleStatus,
+      studentProfiles: lead.studentProfiles.map(({ id, registrationId, cancelledAt, user }) => ({
+        id,
+        registrationId,
+        ...studentLoginState(cancelledAt, user, now),
+      })),
       followUps: lead.followUps.map((followUp) => ({
         ...followUp,
         isOverdue: followUpIsOverdue(followUp, now),

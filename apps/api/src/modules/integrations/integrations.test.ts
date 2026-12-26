@@ -1000,7 +1000,7 @@ test("mock webhook router is absent in production and token-bound outside produc
     productionRouter.stack.flatMap((layer) =>
       "route" in layer && layer.route ? [layer.route.path] : [],
     ),
-    ["/meta", "/meta", "/whatsapp", "/whatsapp", "/google-leads", "/website-leads"],
+    ["/meta", "/meta", "/whatsapp", "/whatsapp", "/razorpay", "/google-leads", "/website-leads"],
   );
 
   let ingested = false;

@@ -43,3 +43,9 @@ apps/web/src/lib/crm-workspace.ts.bak
 *.tsbuildinfo
 .codex/
 .vscode/
+
+# Database dumps and pulled data
+db-backups/
+*.dump
+*.backup
+*.sql.gz

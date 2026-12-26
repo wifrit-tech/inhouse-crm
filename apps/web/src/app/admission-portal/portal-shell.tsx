@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { FileText, GraduationCap, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import { NotificationBell } from "@/components/layout/NotificationBell";
 import { cn } from "@/lib/cn";
 
 const items = [
@@ -49,7 +50,7 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
       <main className="min-w-0 flex-1">
         <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between border-b border-borderline bg-white px-5 sm:px-8">
           <h1 className="text-xl font-semibold text-ink">{title}</h1>
-          <div className="flex items-center gap-3 text-sm text-ink-secondary"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 font-semibold text-ink">{(session.user.name || "A").slice(0, 1).toUpperCase()}</span><span className="hidden sm:block">{session.user.name || "Admission Staff"}</span></div>
+          <div className="flex items-center gap-3 text-sm text-ink-secondary"><NotificationBell /><span className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 font-semibold text-ink">{(session.user.name || "A").slice(0, 1).toUpperCase()}</span><span className="hidden sm:block">{session.user.name || "Admission Staff"}</span></div>
         </header>
         <div className="mx-auto w-full max-w-[1480px] p-5 sm:p-8">{children}</div>
       </main>

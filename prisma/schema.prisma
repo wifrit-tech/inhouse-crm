@@ -200,6 +200,16 @@ enum PaymentStage {
   REMAINING
 }
 
+enum PaymentLinkStatus {
+  CREATING
+  ACTIVE
+  PAID
+  EXPIRED
+  CANCELLED
+  FAILED
+  REVIEW
+}
+
 enum PaymentStatus {
   PENDING
   VERIFIED
@@ -290,6 +300,7 @@ model Organization {
   payments                              Payment[]
   paymentProofs                         PaymentProof[]
   paymentVerifications                  PaymentVerification[]
+  paymentLinks                          PaymentLink[]
   paymentLedgers                        PaymentLedger[]
   studentUpdates                        StudentUpdate[]
   collegeApplications                   CollegeApplication[]
@@ -427,6 +438,7 @@ model User {
   refreshTokens                             RefreshToken[]
   authTokens                                AuthToken[]
   mfaFactor                                 MfaFactor?
+  temporaryPassword                         StudentTemporaryPassword?
   recoveryCodes                             MfaRecoveryCode[]
   teamLinks                                 TeamMember[]
   leads                                     Lead[]                                @relation("LeadOwner")
@@ -471,6 +483,7 @@ model User {
   verifiedPayments                          Payment[]                             @relation("PaymentVerifiedBy")
   uploadedPaymentProofs                     PaymentProof[]                        @relation("PaymentProofUploader")
   paymentVerifications                      PaymentVerification[]                 @relation("PaymentVerificationDecider")
+  createdPaymentLinks                       PaymentLink[]                         @relation("PaymentLinkCreator")
   createdStudentUpdates                     StudentUpdate[]                       @relation("StudentUpdateCreator")
   assignedCollegeApplications               CollegeApplication[]                  @relation("CollegeApplicationAssignee")
   collegeApplicationHistoryActors           CollegeApplicationHistory[]           @relation("CollegeApplicationHistoryActor")
@@ -555,6 +568,17 @@ model MfaFactor {
   confirmedAt  DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+}
+
+/// Encrypted copy of a password set by a counsellor. Deleted when the student sets their own.
+model StudentTemporaryPassword {
+  userId         String   @id
+  organizationId String
+  passwordCipher String
+  expiresAt      DateTime
+  user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
 }
 
 model MfaRecoveryCode {
@@ -1626,6 +1650,7 @@ model Student {
   documents             StudentDocument[]
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
+  paymentLinks          PaymentLink[]
   studentUpdates        StudentUpdate[]
   applications          CollegeApplication[]
   movements             DocumentMovement[]
@@ -1711,6 +1736,7 @@ model Payment {
   stageLookup     LookupValue?          @relation("PaymentStageLookup", fields: [stageLookupId, organizationId], references: [id, organizationId], onDelete: Restrict)
   proofs          PaymentProof[]
   verifications   PaymentVerification[]
+  paymentLink     PaymentLink?
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, stage, attemptNo])
@@ -1720,6 +1746,35 @@ model Payment {
 }
 
 // Accounts payments and student updates: additive tables and relations.
+model PaymentLink {
+  id                String            @id @default(cuid())
+  organizationId    String
+  studentId         String
+  stage             PaymentStage
+  amount            Decimal           @db.Decimal(12, 2)
+  status            PaymentLinkStatus @default(CREATING)
+  razorpayLinkId    String?           @unique
+  razorpayPaymentId String?
+  shortUrl          String?
+  reviewReason      String?
+  paymentId         String?
+  expiresAt         DateTime
+  lastCheckedAt     DateTime?
+  createdById       String
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student           Student           @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  payment           Payment?          @relation(fields: [paymentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy         User              @relation("PaymentLinkCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([paymentId, organizationId])
+  @@unique([organizationId, studentId, stage], map: "PaymentLink_one_active_per_student_stage", where: raw("\"status\" IN ('CREATING', 'ACTIVE')"))
+  @@index([organizationId, studentId, createdAt])
+  @@index([organizationId, status, lastCheckedAt])
+}
+
 model PaymentProof {
   id             String       @id @default(cuid())
   organizationId String

@@ -1,5 +1,5 @@
 ﻿import { Router, type Request } from "express";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import QRCode from "qrcode";
 import {
   CRM_PERMISSIONS,
@@ -53,6 +53,14 @@ const accountLimiter = rateLimit({
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60_000,
   limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+// Setting and sending student logins must not use up the shared sign-in limit above.
+const studentLoginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  keyGenerator: (req) => (req as AuthRequest).auth?.userId ?? ipKeyGenerator(req.ip ?? "unknown"),
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -276,27 +284,36 @@ authRouter.post("/reset-password", limiter, async (req, res) => {
       });
   }
 });
+// With `password` this sets a student's temporary password. With `share` instead,
+// it returns or emails the saved one and changes nothing.
 authRouter.post(
   "/set-password",
-  limiter,
   requireAuth,
+  studentLoginLimiter,
   async (req, res) => {
-    const { leadId, password, sendByEmail = false } = (req.body ?? {}) as {
+    res.setHeader("Cache-Control", "no-store");
+    const { leadId, password, sendByEmail = false, share } = (req.body ?? {}) as {
       leadId: string;
-      password: string;
+      password?: string;
       sendByEmail?: boolean;
+      share?: string;
     };
-    if (typeof leadId !== "string" || !leadId || typeof password !== "string" || !password) {
+    const channel = parse(service.shareChannelSchema, share);
+    if (share !== undefined && (!channel || password !== undefined)) {
+      res.status(400).json({ error: "VALIDATION_ERROR", message: "Choose how to share the login details, without a new password." });
+      return;
+    }
+    if (typeof leadId !== "string" || !leadId || (!channel && (typeof password !== "string" || !password))) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
         message: "leadId and password are required",
       });
       return;
     }
-    if (password.length < 6) {
+    if (!channel && !passwordSchema.safeParse(password).success) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
-        message: "Password must be at least 6 characters",
+        message: "Use 12 to 72 characters with an uppercase letter, a lowercase letter, a number and a special character.",
       });
       return;
     }
@@ -305,9 +322,14 @@ authRouter.post(
       return;
     }
     try {
+      if (channel) {
+        const login = await service.shareTemporaryPassword(leadId, channel, meta(req), userId(req), organizationId(req));
+        res.status(200).json({ ok: true, ...login });
+        return;
+      }
       const result = await service.setPassword(
         leadId,
-        password,
+        password!,
         meta(req),
         userId(req),
         organizationId(req),
@@ -325,6 +347,11 @@ authRouter.post(
         res.status(404).json({
           error: "USER_NOT_FOUND",
           message: "Student user not found.",
+        });
+      } else if (err.message === "TEMPORARY_PASSWORD_UNAVAILABLE") {
+        res.status(409).json({
+          error: "TEMPORARY_PASSWORD_UNAVAILABLE",
+          message: "There is no active temporary password for this student. The assigned counsellor can set a new one.",
         });
       } else if (err.message === "STUDENT_ACCOUNT_CONFLICT") {
         res.status(409).json({

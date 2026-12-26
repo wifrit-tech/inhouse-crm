@@ -1,7 +1,7 @@
 "use client";
 
 import { apiRequest } from "./api-client";
-import type { SessionInfo, WorkspaceType } from "./types";
+import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
 
 export const authApi = {
   me: () => apiRequest<SessionInfo>("/api/auth/me"),
@@ -35,6 +35,9 @@ export const authApi = {
     password: string;
     sendByEmail?: boolean;
   }) => apiRequest("/api/auth/set-password", { method: "POST", body }),
+  /** Returns or emails the saved temporary password. It does not change it. */
+  shareStudentLogin: (leadId: string, share: StudentLoginChannel) =>
+    apiRequest<{ loginId: string; password?: string; message?: string }>("/api/auth/set-password", { method: "POST", body: { leadId, share } }),
   inviteUser: (body: { email: string; role?: string; customRoleId?: string }) =>
     apiRequest("/api/auth/invite", { method: "POST", body }),
   getMfa: () =>
@@ -377,14 +380,14 @@ export const studentsApi = {
   },
   uploadPaymentProof: (
     file: File,
-    meta: { stage?: string; amount: string; paidOn?: string; utr?: string },
+    meta: { stage?: string; amount: string; paidOn: string; utr: string },
   ) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("amount", meta.amount);
     if (meta.stage) fd.append("stage", meta.stage);
-    if (meta.paidOn) fd.append("paidOn", meta.paidOn);
-    if (meta.utr) fd.append("utr", meta.utr);
+    fd.append("paidOn", meta.paidOn);
+    fd.append("utr", meta.utr);
     return apiRequest("/api/student/me/payments/proof", {
       method: "POST",
       body: fd,
@@ -393,6 +396,15 @@ export const studentsApi = {
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),
   getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
+  createPaymentLink: (studentId: string, amount: number) =>
+    apiRequest(`/api/organization/students/${studentId}/payment-links`, {
+      method: "POST",
+      body: { amount },
+    }),
+  updatePaymentLink: (studentId: string, linkId: string, action: "check" | "cancel") =>
+    apiRequest(`/api/organization/students/${studentId}/payment-links/${linkId}/${action}`, {
+      method: "POST",
+    }),
   cancelRegistration: (studentId: string, reason: string) =>
     apiRequest(`/api/organization/students/${studentId}/cancel-registration`, {
       method: "POST",

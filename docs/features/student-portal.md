@@ -28,7 +28,8 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - The dashboard tracker and progress percentage derive from the same invitation, visa, verified payment, flight ticket, and batch data.
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
-- Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file and an amount of at least ₹0.01.
+- Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
+- When the counsellor has created a payment link, the dashboard shows the amount and a Pay online button, and registration proof upload is refused until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
 - Before any proof is submitted, the tracker shows the Consultancy Fee as "Not submitted" and the payment list is empty.
 
 ## 6. Error cases
@@ -41,7 +42,7 @@ Existing student API validation, ownership, storage, and authorization errors ap
 - `apps/api/src/modules/employees/permissions.integration.test.ts`
 
 ## 8. Data / DB tables
-Uses existing Student, StudentDocument, Payment, CollegeApplication, BatchStudent, Batch, and LookupValue records. No database migration is required.
+Uses existing Student, StudentDocument, Payment, CollegeApplication, BatchStudent, Batch, and LookupValue records. The portal pages needed no migration; `PaymentLink` was added for online payments.
 
 ## 9. Security notes
 No client-supplied student or organization identifier is used for student profile/file access. The existing `withTenant` middleware blocks student sessions from staff API paths. Email remains read-only in the portal and is not accepted by profile update validation.
@@ -54,3 +55,4 @@ No client-supplied student or organization identifier is used for student profil
 ## 11. Change history
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.
 - 2026-12-26: Show "Not submitted" for the fee until proof is submitted, and hide empty payment rows left by older registrations.
+- 2026-12-26: Added the Pay online button; UTR and payment date are required for receipts.

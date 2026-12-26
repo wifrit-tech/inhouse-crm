@@ -12,6 +12,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
+import { PaymentLinkPanel } from "@/features/payments/PaymentLinkPanel";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, statusCodeOf } from "@/lib/cn";
@@ -290,6 +291,13 @@ export default function StudentsStaffPage() {
                 />
               </label>}
             </div>
+
+            <PaymentLinkPanel
+              key={active.id}
+              student={active}
+              canManage={canReviewDocs && !isCancelled(active)}
+              onChanged={() => openStudent(active)}
+            />
 
             <div className="space-y-3">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
