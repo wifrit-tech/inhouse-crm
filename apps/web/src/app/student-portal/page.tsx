@@ -33,13 +33,19 @@ export default function StudentPortalPage() {
   const [payFile, setPayFile] = useState<File | null>(null);
   const [docTypeId, setDocTypeId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [portalLoading, setPortalLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const load = async () => {
+    setPortalLoading(true);
+    setLoadError("");
     try {
       const res = await studentsApi.portalMe();
       setData(unwrapData<Record<string, unknown>>(res));
-    } catch {
-      // ignore if staff account visits
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Unable to load the student portal.");
+    } finally {
+      setPortalLoading(false);
     }
   };
 
@@ -98,6 +104,29 @@ export default function StudentPortalPage() {
       : student
         ? 1
         : 0;
+
+  if (portalLoading) {
+    return (
+      <AppShell>
+        <PageHeader title="Student Portal" subtitle="Loading your admission journey…" />
+        <Card className="p-5">
+          <p className="text-sm text-ink-secondary">Loading your student portal…</p>
+        </Card>
+      </AppShell>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <AppShell>
+        <PageHeader title="Student Portal" subtitle="Your portal data could not be loaded." />
+        <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+          <p className="text-sm text-ink-secondary">{loadError}</p>
+          <Button variant="secondary" onClick={load}>Retry</Button>
+        </Card>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

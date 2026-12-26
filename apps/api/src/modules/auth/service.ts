@@ -802,7 +802,7 @@ export async function setPassword(
     });
 
     if (sendByEmail) {
-      const portalUrl = `${env.FRONTEND_URL}/student/portal`;
+      const portalUrl = `${env.FRONTEND_URL}/student-portal`;
       const delivery = await sendAuthEmail(
         resolved.studentEmail,
         "Student portal login details",

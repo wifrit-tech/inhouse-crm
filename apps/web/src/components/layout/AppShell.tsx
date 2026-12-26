@@ -118,6 +118,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const isStudent = session?.user.role.toUpperCase() === "STUDENT";
+
+  useEffect(() => {
+    if (loading) return;
+    if (!session) {
+      router.replace("/login");
+      return;
+    }
+    if (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") {
+      router.replace("/student-portal");
+      return;
+    }
+    if (!isStudent && pathname === "/student-portal") router.replace("/");
+  }, [isStudent, loading, pathname, router, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -144,6 +158,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         .filter((group) => group.items.length > 0),
     [isInternal],
   );
+
+  if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal")) {
+    return <div className="min-h-screen bg-canvas" />;
+  }
 
   const markRead = async (id: string) => {
     try {

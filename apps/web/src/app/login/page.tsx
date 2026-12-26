@@ -39,7 +39,7 @@ export default function LoginPage() {
         toast.warning("MFA code required", "Enter the 6-digit code from your authenticator app.");
         return;
       }
-      const loginUser = (res as { data?: { user?: { mustChangePassword?: boolean } } })?.data?.user;
+      const loginUser = (res as { data?: { user?: { role?: string; mustChangePassword?: boolean } } })?.data?.user;
       await refresh();
       if (loginUser?.mustChangePassword) {
         toast.warning("Password change required", "Set a new password to continue.");
@@ -47,7 +47,7 @@ export default function LoginPage() {
         return;
       }
       toast.success("Signed in successfully", "Session is now active.");
-      router.push("/");
+      router.push(loginUser?.role?.toLowerCase() === "student" ? "/student-portal" : "/");
     } catch (err) {
       toast.error("Sign in failed", err instanceof Error ? err.message : "Invalid credentials.");
     } finally {
@@ -60,7 +60,7 @@ export default function LoginPage() {
     setMfaLoading(true);
     try {
       const mfaRes = await authApi.verifyMfa(mfaCode.trim());
-      const mfaUser = (mfaRes as { data?: { user?: { mustChangePassword?: boolean } } })?.data?.user;
+      const mfaUser = (mfaRes as { data?: { user?: { role?: string; mustChangePassword?: boolean } } })?.data?.user;
       await refresh();
       setMfaOpen(false);
       if (mfaUser?.mustChangePassword) {
@@ -69,7 +69,7 @@ export default function LoginPage() {
         return;
       }
       toast.success("MFA verified", "Welcome back to EduFlow CRM.");
-      router.push("/");
+      router.push(mfaUser?.role?.toLowerCase() === "student" ? "/student-portal" : "/");
     } catch (err) {
       toast.error("Invalid MFA code", err instanceof Error ? err.message : "Try again.");
     } finally {
