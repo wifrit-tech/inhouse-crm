@@ -553,10 +553,14 @@ export const workspaceApi = {
     const payload = await response.clone().json().catch(() => ({}));
     return payload?.error === "ACCESS_TOKEN_EXPIRED" ? null : false;
   },
-  listLeads: (query = "") =>
-    request<Lead[]>(
-      `/api/crm/leads?page=1&limit=50${query ? `&search=${encodeURIComponent(query)}` : ""}`,
-    ),
+  listLeads: (query = "", page = 1, limit = 20) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    if (query) params.set("search", query);
+    return request<Lead[]>(`/api/crm/leads?${params}`);
+  },
   getLead: (id: string) =>
     request<Lead & { assignments?: unknown[]; followUps?: FollowUp[]; assignedTo?: Employee | null }>(
       `/api/crm/leads/${encodeURIComponent(id)}`,

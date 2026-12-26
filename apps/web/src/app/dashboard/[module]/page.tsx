@@ -120,6 +120,9 @@ export default function WorkspaceModulePage() {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
+  const [leadPage, setLeadPage] = useState(1);
+  const [leadPageSize, setLeadPageSize] = useState(20);
+  const [leadTotal, setLeadTotal] = useState(0);
   const [showLeadForm, setShowLeadForm] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [leadForm, setLeadForm] = useState({
@@ -208,16 +211,23 @@ export default function WorkspaceModulePage() {
       setWorkspaceType(profile.data?.workspaceType);
       if (sectionKey === "leads") {
         const [leadResult, employeeResult] = await Promise.allSettled([
-          workspaceApi.listLeads(search),
+          workspaceApi.listLeads(search, leadPage, leadPageSize),
           hasGrant(grants, "leads:assign")
             ? workspaceApi.assignableCounsellors()
             : hasGrant(grants, "users:manage")
               ? workspaceApi.employees()
               : Promise.resolve(null),
         ]);
-        if (leadResult.status === "fulfilled")
+        if (leadResult.status === "fulfilled") {
+          const total = Number(leadResult.value.meta?.total ?? 0);
           setLeads(unwrapList<Lead>(leadResult.value.data));
-        else throw leadResult.reason;
+          setLeadTotal(total);
+          // Bulk deletes or status changes can shrink the result set below the
+          // current offset; clamp so the user is never stranded on an empty
+          // trailing page.
+          const lastPage = Math.max(1, Math.ceil(total / leadPageSize));
+          if (leadPage > lastPage) setLeadPage(lastPage);
+        } else throw leadResult.reason;
         if (employeeResult.status === "fulfilled" && employeeResult.value)
           setEmployees(unwrapList<Employee>(employeeResult.value.data));
       } else if (sectionKey === "follow-ups")
@@ -283,7 +293,7 @@ export default function WorkspaceModulePage() {
     } finally {
       setLoading(false);
     }
-  }, [sectionKey, search]);
+  }, [sectionKey, search, leadPage, leadPageSize]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -292,6 +302,19 @@ export default function WorkspaceModulePage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  const leadTotalPages = Math.max(1, Math.ceil(leadTotal / leadPageSize));
+  const leadRangeStart = leads.length === 0 ? 0 : (leadPage - 1) * leadPageSize + 1;
+  const leadRangeEnd = leadRangeStart === 0 ? 0 : leadRangeStart + leads.length - 1;
+  // Selection is per page: the checkboxes only ever cover the rows now on screen.
+  const goToLeadPage = (next: number) => {
+    const target = Math.min(Math.max(1, next), leadTotalPages);
+    if (target === leadPage) return;
+    setLoading(true);
+    setSelected([]);
+    setLeadPage(target);
+  };
+
   useEffect(() => {
     let active = true;
     const refreshPermissions = () => {
@@ -1123,7 +1146,9 @@ export default function WorkspaceModulePage() {
               <div>
                 <h2 className="font-semibold">Lead pipeline</h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  {leads.length} leads in your current view
+                  {leadTotal === 0
+                    ? "No leads in your current view"
+                    : `Showing ${leadRangeStart}–${leadRangeEnd} of ${leadTotal} leads`}
                 </p>
               </div>
               <form
@@ -1131,6 +1156,9 @@ export default function WorkspaceModulePage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   setLoading(true);
+                  // A new search invalidates the current offset, so restart at page 1.
+                  setLeadPage(1);
+                  setSelected([]);
                   setSearch(searchInput);
                 }}
               >
@@ -1349,6 +1377,53 @@ export default function WorkspaceModulePage() {
                   </tbody>
                 </table>
               </div>
+            )}
+            {leadTotal > 0 && (
+              <nav
+                aria-label="Lead pagination"
+                className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"
+              >
+                <label className="flex items-center gap-2 text-xs text-slate-500">
+                  Rows per page
+                  <select
+                    className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+                    value={leadPageSize}
+                    onChange={(e) => {
+                      setLoading(true);
+                      setSelected([]);
+                      setLeadPage(1);
+                      setLeadPageSize(Number(e.target.value));
+                    }}
+                  >
+                    {[10, 20, 50, 100].map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className={secondary}
+                    disabled={loading || leadPage <= 1}
+                    onClick={() => goToLeadPage(leadPage - 1)}
+                  >
+                    Previous
+                  </button>
+                  <span aria-live="polite" className="text-sm text-slate-600">
+                    Page {leadPage} of {leadTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className={secondary}
+                    disabled={loading || leadPage >= leadTotalPages}
+                    onClick={() => goToLeadPage(leadPage + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              </nav>
             )}
             {activityLead && (
               <div className="mt-4 rounded-lg bg-slate-50 p-4">
