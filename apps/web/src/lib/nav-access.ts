@@ -6,40 +6,70 @@ interface Access {
   can: (permission: string) => boolean;
 }
 
+interface PageRule {
+  /** Any one of these is enough. */
+  permissions?: readonly string[];
+  /** Built-in roles the API accepts, whatever permissions others hold. Empty means no staff. */
+  roles?: readonly string[];
+  /** The API refuses SAAS workspaces, including their admins. */
+  internalOnly?: boolean;
+}
+
+const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
+
 /**
- * Permissions that open each staff page for a counsellor; any one is enough.
- * They match the checks in the API, which remains the real protection.
- * An empty list means counsellors never get the page. Unlisted paths, such as
- * the dashboard and sign-in pages, are open. Add new staff pages here.
+ * Who can open each staff page. The rules match the checks in the API, which
+ * remains the real protection. Unlisted paths, such as the dashboard, sign-in
+ * pages and the Admission and Accounts portals, are open here; the portals
+ * check the role themselves. Add new staff pages here.
  */
-const COUNSELLOR_PAGES: Record<string, readonly string[]> = {
-  "/leads": ["leads:read"],
-  "/leads/import": ["leads:import"],
-  "/follow-ups": ["leads:read"],
-  "/admissions": ["applications:read"],
-  "/agents": [],
-  "/students": ["students:read"],
-  "/student-portal": [],
-  "/payments": ["payments:read", "payments:verify"],
-  "/organization": ["branches:read", "colleges:read", "users:manage", "lookups:read"],
-  "/integrations": [],
-  "/settings/security": ["security:mfa", "security:sessions"],
-  "/platform": [],
+const STAFF_PAGES: Record<string, PageRule> = {
+  "/leads": { permissions: ["leads:read"] },
+  "/leads/import": { permissions: ["leads:import"] },
+  "/follow-ups": { permissions: ["leads:read"] },
+  "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
+  "/agents": { roles: [ORG_ADMIN], internalOnly: true },
+  "/students": { roles: [ORG_ADMIN, "COUNSELLOR"], permissions: ["students:read"], internalOnly: true },
+  "/student-portal": { roles: [] },
+  "/payments": { permissions: ["payments:read", "payments:verify"], internalOnly: true },
+  "/organization": { permissions: ["branches:read", "colleges:read", "users:manage", "lookups:read"] },
+  "/integrations": { roles: [ORG_ADMIN] },
+  "/settings/security": { permissions: ["security:mfa", "security:sessions"] },
+  "/platform": { roles: [ORG_ADMIN] },
 };
+
+/** Students change their password on the security page, so they need it without a permission. */
+const STUDENT_PAGES = ["/student-portal", "/settings/security"];
 
 /** For actions the API keeps for the Organization Admin, whatever permissions others hold. */
 export function isOrgAdmin(session: SessionInfo | null): boolean {
-  return session?.user.role === "CRM_ORGANIZATION_ADMIN";
+  return session?.user.role === ORG_ADMIN;
 }
 
-/** Roles other than Counsellor are not restricted here. */
-export function hasAnyPermission({ session, can }: Access, permissions: readonly string[]): boolean {
-  return session?.user.role.toUpperCase() !== "COUNSELLOR" || permissions.some(can);
+/** The API lets Admission accounts manage their own MFA and sessions without a permission. */
+export function canUseSecurity({ session, can }: Access, permission: "security:mfa" | "security:sessions"): boolean {
+  return session?.user.role.toUpperCase() === "ADMISSION" || can(permission);
+}
+
+export function hasAnyPermission({ can }: Pick<Access, "can">, permissions: readonly string[]): boolean {
+  return permissions.some(can);
 }
 
 export function canOpenPath(access: Access, path: string): boolean {
-  const page = Object.keys(COUNSELLOR_PAGES)
+  const { session } = access;
+  // Pages send visitors without a session to sign in.
+  if (!session) return true;
+  const page = Object.keys(STAFF_PAGES)
     .filter((prefix) => path === prefix || path.startsWith(`${prefix}/`))
     .sort((a, b) => b.length - a.length)[0];
-  return !page || hasAnyPermission(access, COUNSELLOR_PAGES[page]!);
+  if (!page) return true;
+
+  const role = session.user.role.toUpperCase();
+  if (role === "STUDENT") return STUDENT_PAGES.includes(page);
+  if (role === "ADMISSION" && page === "/settings/security") return true;
+
+  const { permissions, roles, internalOnly } = STAFF_PAGES[page]!;
+  if (internalOnly && session.workspaceType !== "INTERNAL") return false;
+  if (roles && !roles.includes(role)) return false;
+  return !permissions || hasAnyPermission(access, permissions);
 }

@@ -22,19 +22,25 @@ import { canOpenPath, hasAnyPermission } from "@/lib/nav-access";
 export default function DashboardPage() {
   const auth = useAuth();
   const { session } = auth;
+  const showLeadStats = hasAnyPermission(auth, ["reports:read"]);
+  const showApplications = canOpenPath(auth, "/admissions");
+  const showPayments = canOpenPath(auth, "/payments");
   const [leadStats, setLeadStats] = useState<Record<string, number>>({});
   const [admOverview, setAdmOverview] = useState<Record<string, number>>({});
   const [payCounts, setPayCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    leadsApi
-      .stats()
-      .then((res) => {
-        const s = unwrapData<Record<string, unknown>>(res) || {};
-        setLeadStats((s.summary as Record<string, number>) || (s as Record<string, number>));
-      })
-      .catch(() => {});
-    if (!session || session.workspaceType === "INTERNAL") {
+    if (!session) return;
+    if (showLeadStats) {
+      leadsApi
+        .stats()
+        .then((res) => {
+          const s = unwrapData<Record<string, unknown>>(res) || {};
+          setLeadStats((s.summary as Record<string, number>) || (s as Record<string, number>));
+        })
+        .catch(() => {});
+    }
+    if (showApplications) {
       admissionsApi
         .overview()
         .then((res) => {
@@ -43,11 +49,13 @@ export default function DashboardPage() {
         })
         .catch(() => {});
     }
-    paymentsApi
-      .counts()
-      .then((res) => setPayCounts((unwrapData<Record<string, number>>(res)) || {}))
-      .catch(() => {});
-  }, [session]);
+    if (showPayments) {
+      paymentsApi
+        .counts()
+        .then((res) => setPayCounts((unwrapData<Record<string, number>>(res)) || {}))
+        .catch(() => {});
+    }
+  }, [session, showApplications, showLeadStats, showPayments]);
 
   const modules = [
     {
@@ -93,9 +101,6 @@ export default function DashboardPage() {
       bg: "bg-indigo-50",
     },
   ].filter((m) => canOpenPath(auth, m.href));
-  const showLeadStats = hasAnyPermission(auth, ["reports:read"]);
-  const showApplications = hasAnyPermission(auth, ["applications:read"]);
-  const showPayments = hasAnyPermission(auth, ["payments:read", "payments:verify"]);
 
   return (
     <AppShell>

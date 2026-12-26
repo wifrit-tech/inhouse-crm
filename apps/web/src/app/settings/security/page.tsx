@@ -15,13 +15,15 @@ import { authApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapList } from "@/lib/api-client";
 import { formatDateTime, passwordPolicyError } from "@/lib/cn";
+import { canUseSecurity } from "@/lib/nav-access";
 import type { SessionRecord } from "@/lib/types";
 
 export default function SecurityPage() {
   const toast = useToast();
-  const { session, logout, can } = useAuth();
-  const canMfa = can("security:mfa");
-  const canSessions = can("security:sessions");
+  const auth = useAuth();
+  const { session, logout } = auth;
+  const canMfa = canUseSecurity(auth, "security:mfa");
+  const canSessions = canUseSecurity(auth, "security:sessions");
   // Backend change-password is only for forced-change INTERNAL students.
   const showChangePassword =
     session?.workspaceType === "INTERNAL" && session?.user?.role === "STUDENT";

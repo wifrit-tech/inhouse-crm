@@ -35,7 +35,6 @@ interface NavItem {
   label: string;
   href: string;
   icon: React.ReactNode;
-  internalOnly?: boolean;
 }
 
 interface NavGroup {
@@ -65,13 +64,11 @@ const navGroups: NavGroup[] = [
         label: "Overview",
         href: "/admissions",
         icon: <GraduationCap className="h-4 w-4" />,
-        internalOnly: true,
       },
       {
         label: "Applications",
         href: "/admissions/applications",
         icon: <Sparkles className="h-4 w-4" />,
-        internalOnly: true,
       },
     ],
   },
@@ -82,13 +79,11 @@ const navGroups: NavGroup[] = [
         label: "Agents Directory",
         href: "/agents",
         icon: <Handshake className="h-4 w-4" />,
-        internalOnly: true,
       },
       {
         label: "Agent Students",
         href: "/agents/students",
         icon: <UserCheck className="h-4 w-4" />,
-        internalOnly: true,
       },
     ],
   },
@@ -153,19 +148,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [notifications],
   );
 
-  const isInternal = session?.workspaceType === "INTERNAL";
-
   const visibleGroups = useMemo(
     () =>
       navGroups
         .map((group) => ({
           ...group,
-          items: group.items.filter(
-            (item) => (!item.internalOnly || isInternal) && canOpenPath({ session, can }, item.href),
-          ),
+          items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
         }))
         .filter((group) => group.items.length > 0),
-    [can, isInternal, session],
+    [can, session],
   );
 
   if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
