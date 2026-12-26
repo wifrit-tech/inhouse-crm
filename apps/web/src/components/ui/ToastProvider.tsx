@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { cn } from "@/lib/cn";
 
@@ -62,13 +62,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [dismiss],
   );
 
-  const value: ToastContextValue = {
-    toast,
-    success: (t, d) => toast("success", t, d),
-    error: (t, d) => toast("error", t, d),
-    warning: (t, d) => toast("warning", t, d),
-    info: (t, d) => toast("info", t, d),
-  };
+  // Must stay the same object between renders: pages list it as a dependency of their
+  // load functions, so a new object would make every message reload the page.
+  const value = useMemo<ToastContextValue>(
+    () => ({
+      toast,
+      success: (t, d) => toast("success", t, d),
+      error: (t, d) => toast("error", t, d),
+      warning: (t, d) => toast("warning", t, d),
+      info: (t, d) => toast("info", t, d),
+    }),
+    [toast],
+  );
 
   return (
     <ToastContext.Provider value={value}>

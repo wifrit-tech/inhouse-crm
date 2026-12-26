@@ -228,7 +228,7 @@ export function ApplicationDrawer({
       });
       toast.success("Document decision saved");
       load(app.id);
-      if (admissionPortalMode) onChanged();
+      onChanged();
     } catch (err) {
       toast.error("Review failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -267,6 +267,7 @@ export function ApplicationDrawer({
       });
       toast.success("Exam / interview details saved");
       load(app.id);
+      onChanged();
     } catch (err) {
       toast.error("Exam update failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -293,7 +294,7 @@ export function ApplicationDrawer({
       });
       toast.success("Flight ticket updated");
       load(app.id);
-      if (admissionPortalMode) onChanged();
+      onChanged();
     } catch (err) {
       toast.error("Ticket update failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -376,6 +377,7 @@ export function ApplicationDrawer({
             await admissionsApi.updateInvitation(app.id, invStatus);
             toast.success("Invitation status updated");
             load(app.id);
+            onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
           }
@@ -395,6 +397,7 @@ export function ApplicationDrawer({
               await admissionsApi.uploadInvitationFile(app.id, f);
               toast.success("Invitation file uploaded");
               load(app.id);
+              onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
             }
@@ -432,6 +435,7 @@ export function ApplicationDrawer({
             await admissionsApi.updateVisa(app.id, visaStatus);
             toast.success("Visa status updated");
             load(app.id);
+            onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
           }
@@ -451,6 +455,7 @@ export function ApplicationDrawer({
               await admissionsApi.uploadVisaFile(app.id, f);
               toast.success("Visa file uploaded");
               load(app.id);
+              onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
             }
@@ -680,6 +685,7 @@ export function ApplicationDrawer({
                       await admissionsApi.uploadLetter(app.id, f);
                       toast.success("Admission letter uploaded");
                       load(app.id);
+                      onChanged();
                     } catch (err) {
                       toast.error("Upload failed", err instanceof Error ? err.message : "Error");
                     }
@@ -748,7 +754,7 @@ export function ApplicationDrawer({
                           await admissionsApi.uploadFlightTicketFile(app.student.id, f);
                           toast.success("Flight ticket uploaded");
                           load(app.id);
-                          if (admissionPortalMode) onChanged();
+                          onChanged();
                         } catch (err) {
                           toast.error("Upload failed", err instanceof Error ? err.message : "Error");
                         }

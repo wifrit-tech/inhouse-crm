@@ -225,6 +225,8 @@ export function AgentStudents() {
       load();
     } catch (err) {
       toast.error("Resolution failed", err instanceof Error ? err.message : "Error");
+      // Someone else may have resolved this row already, so refresh the list.
+      load();
     } finally {
       setBusy(false);
     }

@@ -13,7 +13,7 @@
 ## Counsellor navigation and student access
 - `apps/web/src/lib/nav-access.ts` maps staff pages to permissions for COUNSELLOR only; `AppShell`, the dashboard, Org Hub tabs and the root `RouteGuard` use it. A new staff page must be added there, because unlisted paths are open. The API stays the real check.
 - `staff-routes.ts` requires `students:read` for counsellor reads and `students:write` for changes, on top of the assigned-lead filter. Student registration and password setting intentionally check only role and assignment. `list-counsellor-access.ts` is a read-only report of counsellors who lack either permission.
-- `ToastProvider` returns a new object on every render, so pages whose `load()` depends on it repeat a failing request. `RouteGuard` sits above the pages for this reason.
+- `useToast()` returns the same object on every render, so `load()` functions may depend on it. A message never reloads a page: each save must refresh its own list or drawer. `RouteGuard` sits above the pages so a restricted page never calls the API.
 
 ## Student portal
 - The student-only portal routes live under `apps/web/src/app/student-portal`: Dashboard, Form Update, File Upload, Downloads, and Help Desk use a route-local shell. Student email is read-only; mobile updates through `PUT /api/student/me/profile`. The API response supplies existing student data plus active batch assignment and document size metadata; no database migration is needed.

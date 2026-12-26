@@ -89,6 +89,8 @@ function VerifyPaymentDialog({
       onVerified();
     } catch (err) {
       toast.error("Verification failed", err instanceof Error ? err.message : "Error");
+      // Someone else may have decided this payment already, so refresh the list.
+      onVerified();
     } finally {
       setSaving(false);
     }

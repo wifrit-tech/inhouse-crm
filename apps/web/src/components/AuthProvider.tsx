@@ -30,7 +30,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const warned = useRef(false);
   const router = useRouter();
-  // Only this function is stable between renders; the full toast object is not.
   const { toast } = useToast();
 
   const setSession = useCallback((next: SessionInfo | null) => {
