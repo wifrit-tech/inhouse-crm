@@ -6,6 +6,7 @@ import { isPermissionEnabledForWorkspace } from "../lib/access/permission-module
 import { getUserEffectivePermissionScope } from "../lib/access/effective-permissions.js";
 import { ACCESS_COOKIE } from "../lib/cookies.js";
 import { verifyAccessToken } from "../lib/tokens.js";
+import { isAdmissionRoleSecurityApiAllowed } from "./admission-role-boundary.js";
 declare global {
   namespace Express {
     interface Request {
@@ -86,6 +87,16 @@ export const withTenant =
               );
               return;
             }
+          }
+          if (
+            live.role === "ADMISSION" &&
+            isAdmissionRoleSecurityApiAllowed(
+              req.method,
+              req.originalUrl.split("?")[0] ?? req.path,
+            )
+          ) {
+            next();
+            return;
           }
           if (requiredPermissions.length) {
             const orderedPermissions = [...requiredPermissions].sort(

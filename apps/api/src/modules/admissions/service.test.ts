@@ -11,6 +11,9 @@ import {
   unassignApplicationInTransaction,
   studentSafeUpdate,
   updateApplicationStatusInTransaction,
+  summarizeAdmissionPortalGroups,
+  filterAdmissionPortalGroups,
+  placeStaffLetters,
 } from "./service.js";
 import { reconcileStudentCollegeApplications } from "../student/service.js";
 
@@ -38,7 +41,8 @@ test("admission employee query is tenant-scoped, college-scoped, and payment-ver
   assert.equal(where.organizationId, "org-a");
   assert.deepEqual(where.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
   assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
-  assert.equal("OR" in where.student ? where.student.OR[1]?.registrationId?.contains : null, "REG-1");
+  assert.equal(where.OR[0]?.student?.OR[1]?.registrationId?.contains, "REG-1");
+  assert.deepEqual(where.OR[1], { college: { name: { contains: "REG-1", mode: "insensitive" } } });
   assert.equal(JSON.stringify(where).includes("org-b"), false);
   assert.equal(where.assignedToId, "employee-a");
 });
@@ -278,6 +282,92 @@ test("Admission Letter Received is rejected until a letter is attached", async (
     updateApplicationStatusInTransaction(tx, { organizationId: "org-a", userId: "admin", isAdmin: true, applicationId: "app-a", statusCode: "ADMISSION_LETTER_RECEIVED" }),
     (error: unknown) => typeof error === "object" && error !== null && "reason" in error && error.reason === "LETTER_REQUIRED",
   );
+});
+
+test("Admission Apply transition only accepts READY_FOR_SUBMISSION and rejects repeats", async () => {
+  const makeTx = (currentCode: string, update: () => void) => ({
+    user: { findFirst: async () => ({ id: "employee-a", role: "ADMISSION" }) },
+    employeeCollegeAccess: { findUnique: async () => ({ collegeId: "college-a" }) },
+    collegeApplication: {
+      findFirst: async () => ({ id: "app-a", collegeId: "college-a", studentId: "student-a", preference: 1, assignedToId: "employee-a", statusId: "old", status: { code: currentCode, label: currentCode }, letterFileKey: null, college: { name: "College A" }, student: { userId: "student-user", lead: null } }),
+      update: async () => { update(); return {}; },
+    },
+    lookupValue: { findFirst: async () => ({ id: "applied", code: "APPLIED", label: "Applied" }) },
+    collegeApplicationHistory: { create: async () => ({}) },
+    auditLog: { create: async () => ({}) },
+    notification: { createMany: async () => ({ count: 1 }) },
+  }) as never;
+  let updates = 0;
+  await updateApplicationStatusInTransaction(makeTx("READY_FOR_SUBMISSION", () => { updates += 1; }), {
+    organizationId: "org-a", userId: "employee-a", isAdmin: false, applicationId: "app-a", statusCode: "APPLIED", isAdmissionEmployee: true,
+  });
+  assert.equal(updates, 1);
+  await assert.rejects(
+    updateApplicationStatusInTransaction(makeTx("APPLIED", () => { updates += 1; }), {
+      organizationId: "org-a", userId: "employee-a", isAdmin: false, applicationId: "app-a", statusCode: "APPLIED", isAdmissionEmployee: true,
+    }),
+    (error: unknown) => typeof error === "object" && error !== null && "reason" in error && error.reason === "ALREADY_APPLIED",
+  );
+  assert.equal(updates, 1);
+  await assert.rejects(
+    updateApplicationStatusInTransaction(makeTx("DOCUMENTS_PENDING", () => { updates += 1; }), {
+      organizationId: "org-a", userId: "employee-a", isAdmin: false, applicationId: "app-a", statusCode: "APPLIED", isAdmissionEmployee: true,
+    }),
+    (error: unknown) => typeof error === "object" && error !== null && "reason" in error && error.reason === "APPLICATION_NOT_READY",
+  );
+  assert.equal(updates, 1);
+});
+
+test("Admission dashboard counts distinct students and the specified pending document states", () => {
+  const summary = summarizeAdmissionPortalGroups([
+    {
+      student: { documents: [{ status: { code: "REJECTED" } }] },
+      applications: [{ status: { code: "UNDER_COLLEGE_REVIEW" } }, { status: { code: "ADMISSION_LETTER_RECEIVED" } }],
+    },
+    {
+      student: { documents: [{ status: { code: "APPROVED" } }] },
+      applications: [{ status: { code: "APPLIED" } }],
+    },
+  ]);
+  assert.deepEqual(summary, { totalApplications: 2, underReview: 1, letterReceived: 1, pendingDocs: 1 });
+});
+
+test("portal filters keep only the applications that match college and status together", () => {
+  const application = (id: string, collegeId: string, code: string | null) => ({ id, status: code ? { code } : null, college: { id: collegeId, name: `College ${collegeId}` } });
+  const groups = [
+    { student: { fullName: "Asha", registrationId: "R1", phone: "1" }, applications: [application("1a", "A", "APPLIED"), application("1b", "B", "REJECTED")] },
+    { student: { fullName: "Bela", registrationId: "R2", phone: "2" }, applications: [application("2a", "A", null)] },
+  ];
+  const ids = (filters: Parameters<typeof filterAdmissionPortalGroups>[1]) =>
+    filterAdmissionPortalGroups(groups, filters).map((group) => group.applications.map(({ id }) => id));
+  assert.deepEqual(ids({ collegeId: "A" }), [["1a"], ["2a"]]);
+  assert.deepEqual(ids({ statusCode: "REJECTED" }), [["1b"]]);
+  assert.deepEqual(ids({ collegeId: "A", statusCode: "APPLIED" }), [["1a"]]);
+  assert.deepEqual(ids({ collegeId: "A", statusCode: "REJECTED" }), []);
+  assert.deepEqual(ids({ statusCode: "CREATED" }), [["2a"]]);
+  assert.deepEqual(ids({ search: "asha", collegeId: "B" }), [["1b"]]);
+  assert.deepEqual(ids({}), [["1a", "1b"], ["2a"]]);
+});
+
+test("Pending Docs uses only the newest version of a document type", () => {
+  const applications = [{ status: null }];
+  const summary = summarizeAdmissionPortalGroups([
+    { student: { documents: [{ docTypeId: "marksheet", kind: "UPLOAD", version: 1, status: { code: "REJECTED" } }, { docTypeId: "marksheet", kind: "UPLOAD", version: 2, status: { code: "APPROVED" } }] }, applications },
+    { student: { documents: [{ docTypeId: "marksheet", kind: "UPLOAD", version: 2, status: { code: "UPLOADED" } }, { docTypeId: "marksheet", kind: "UPLOAD", version: 1, status: { code: "APPROVED" } }] }, applications },
+  ]);
+  assert.equal(summary.pendingDocs, 1);
+});
+
+test("staff letters are placed only when the student's college is unambiguous", () => {
+  const created = new Date("2026-12-01T00:00:00Z");
+  const letter = (fileKey: string, role: string, createdAt = new Date("2026-12-10T00:00:00Z")) => ({ fileKey, createdAt, uploadedBy: { role } });
+  const appA = { id: "a", createdAt: created, letterFileKey: "linked-a" };
+  const appB = { id: "b", createdAt: created, letterFileKey: "linked-b" };
+  const counsellor = letter("c", "COUNSELLOR");
+  assert.deepEqual(placeStaffLetters("a", [appA], [counsellor]), { placed: [counsellor], hasUnplaced: false });
+  assert.deepEqual(placeStaffLetters("a", [appA, appB], [counsellor]), { placed: [], hasUnplaced: true });
+  assert.deepEqual(placeStaffLetters("a", [appA], [letter("c", "COUNSELLOR", new Date("2026-11-01T00:00:00Z"))]).placed, []);
+  assert.deepEqual(placeStaffLetters("a", [appA, appB], [letter("linked-b", "ADMISSION"), letter("old", "ADMISSION")]), { placed: [], hasUnplaced: false });
 });
 
 test("student update serialization never includes internal remarks", () => {

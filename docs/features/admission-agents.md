@@ -1,10 +1,10 @@
 # Admission Agents and Agent Students
 
-**Status:** 🚧 In progress | **Last updated:** 2026-12-18 | **Owner area:** Admission
+**Status:** 🚧 In progress | **Last updated:** 2026-12-26 | **Owner area:** Admission
 
 ## 1. What it does
 
-Stores organization-scoped, non-login Agent reference records and supports direct Student intake for Agent Students. Agent Student creation uses the existing pending registration payment flow; College Applications remain payment-verified gated.
+Stores organization-scoped, non-login Agent reference records and supports direct Student intake for Agent Students. Agent Student creation adds no payment; it starts when the student submits proof. College Applications remain payment-verified gated.
 
 ## 2. Who can use it
 
@@ -23,7 +23,7 @@ Stores organization-scoped, non-login Agent reference records and supports direc
 | POST | `/api/organization/admissions/agents` | Tenant session + CSRF | Organization Admin or Admission with `agents:manage` | Create Agent master record |
 | PATCH | `/api/organization/admissions/agents/:agentId` | Tenant session + CSRF | Organization Admin or Admission with `agents:manage` | Edit Agent master record |
 | PATCH | `/api/organization/admissions/agents/:agentId/status` | Tenant session + CSRF | Organization Admin or Admission with `agents:manage` | Soft activate/deactivate |
-| POST | `/api/organization/admissions/agent-students` | Tenant session + CSRF | `agents:manage`, Admission role | Create Student and pending registration Payment transactionally |
+| POST | `/api/organization/admissions/agent-students` | Tenant session + CSRF | `agents:manage`, Admission role | Create Student; no payment is created |
 | GET | `/api/organization/admissions/agent-students` | Tenant session | Admission or Organization Admin; assignee-scoped | Paginated Agent Student list, optionally filtered by Agent |
 | GET | `/api/organization/admissions/agent-students/:studentId` | Tenant session | Admission or Organization Admin; assignee-scoped | Agent Student detail |
 | GET | `/api/organization/admissions/agents/:agentId/students` | Tenant session | Admission or Organization Admin; assignee-scoped | Agent-specific paginated student list |
@@ -39,7 +39,7 @@ Stores organization-scoped, non-login Agent reference records and supports direc
 
 ## 4. Request / Response examples
 
-Agent create accepts `name`, `company`, `handledBy`, and optional `countryId` / `collegeId`. Agent Student intake requires first name, phone, date of birth, Branch, State, Agent, and an active Admission assignee. It stores source/country/College snapshots and rejects normalized phone/email matches against Students or Leads with a manual review response. The registration Payment begins as `PENDING`; application queries continue to require a `VERIFIED` registration payment. Agent list `studentCount` counts linked Students; `cancelledCount` remains zero pending Phase (f).
+Agent create accepts `name`, `company`, `handledBy`, and optional `countryId` / `collegeId`. Agent Student intake requires first name, phone, date of birth, Branch, State, Agent, and an active Admission assignee. It stores source/country/College snapshots and rejects normalized phone/email matches against Students or Leads with a manual review response. The registration Payment is created when the student submits proof; application queries continue to require a `VERIFIED` registration payment. Agent list `studentCount` counts linked Students; `cancelledCount` remains zero pending Phase (f).
 
 ## 5. Business rules & edge cases
 
@@ -47,7 +47,7 @@ Agent create accepts `name`, `company`, `handledBy`, and optional `countryId` / 
 - Agents are deactivated, never hard-deleted. Deactivation does not affect existing Agent relationships.
 - Create, edit, and actual status changes write AuditLog entries in the same transaction.
 - Agent master AuditLog metadata includes the actor's role. This expanded Org Admin access applies only to Agent master records; it does not grant Agent Student, document, reassignment, import, or duplicate-review mutation access.
-- Agent Student intake creates a direct Student with no Lead requirement and reuses the shared registration Student/Payment helper. Optional `Student.leadId` and the existing Lead registration path remain unchanged.
+- Agent Student intake creates a direct Student with no Lead requirement and reuses the shared Student registration helper, which creates no payment. The response returns `studentId` and `registrationId`. Optional `Student.leadId` and the existing Lead registration path remain unchanged.
 - Agent Student identity matches never link or overwrite existing rows. Branch must belong to the selected State and organization; Agent, College, and assignee references are organization-scoped.
 - Agent assignment cancellation fields are nullable and unused in this phase. Existing Student registration cancellation fields, accounts, and payments are not changed.
 - Admission employees without `agents:manage` receive only their assigned students; inaccessible student details return 404. Deactivated or role-changed assignees are flagged for managers and are never automatically replaced.
@@ -83,3 +83,4 @@ All Agent and Agent Student reads/writes are tenant-scoped in Prisma and Postgre
 - 2026-12-18: Added assignee-scoped visibility, status updates, manager-only reassignment, inactive-assignee flags, and assignment AuditLog events.
 - 2026-12-18: Added tenant-scoped Agent Student CSV batches, rows, duplicate review, import/history APIs, and Admission import/review pages. Every identity match remains manual; Lead-only matches are not attached or converted. Verification is pending because of existing API/shared build and Node test-runner environment errors.
 - 2026-12-18: Allowed Org Admin to create, edit, and change status for Agent master records; kept Agent Student and related mutations restricted. Agent master audits now record the actor role.
+- 2026-12-26: Agent Student intake (form and CSV) no longer creates an empty registration payment; removed `paymentId` and `paymentStatus` from the create response.

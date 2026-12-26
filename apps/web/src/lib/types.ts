@@ -122,6 +122,8 @@ export interface AdmissionApplication {
   visaFileUrl?: string | null;
   letterUrl?: string | null;
   letterReceivedAt?: string | null;
+  staffLetters?: Array<{ id: string; fileName?: string; createdAt?: string; uploadedBy?: { name: string } | null; fileUrl: string }>;
+  hasUnplacedLetter?: boolean;
   preference?: number;
   canEditCollege?: boolean;
   college?: { id: string; name: string; city?: string; country?: string };
@@ -136,18 +138,36 @@ export interface AdmissionApplication {
   updatedAt?: string;
 }
 
+export interface AdmissionStudentGroup {
+  student: Pick<StudentDetail, "id" | "fullName" | "registrationId" | "phone" | "documents">;
+  applications: Array<Pick<AdmissionApplication, "id" | "preference" | "updatedAt" | "status" | "examStatus" | "college">>;
+}
+
+export interface AdmissionPortalDetail {
+  student: StudentDetail;
+  applications: AdmissionApplication[];
+  flightTicketLastUpdated?: { at: string; by?: { id: string; name: string } | null } | null;
+}
+
 export interface StudentDocument {
   id: string;
   fileName?: string;
   sizeBytes?: number | null;
   kind?: string;
-  docType?: { id?: string; name?: string; label?: string } | string | null;
+  version?: number;
+  docType?: { id?: string; code?: string; name?: string; label?: string } | string | null;
   status?: { code?: string; label?: string } | string | null;
   rejectReason?: string | null;
   reason?: string | null;
   fileUrl?: string | null;
   uploadedAt?: string;
   createdAt?: string;
+  updatedAt?: string;
+  uploadedById?: string | null;
+  reviewedById?: string | null;
+  reviewedAt?: string | null;
+  uploadedBy?: { id: string; name: string } | null;
+  reviewedBy?: { id: string; name: string } | null;
 }
 
 export interface StudentDetail {
@@ -281,6 +301,7 @@ export interface PaymentRecord {
     phone?: string;
   };
   createdAt?: string;
+  submittedAt?: string;
 }
 
 export interface CollegeRecord {

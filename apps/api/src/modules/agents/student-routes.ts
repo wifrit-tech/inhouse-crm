@@ -122,7 +122,7 @@ agentStudentRouter.post(
     sendResponse(
       res,
       201,
-      "Agent Student added; registration payment is pending verification.",
+      "Agent Student added. Ask the student to submit proof of payment.",
       result,
     );
   }),

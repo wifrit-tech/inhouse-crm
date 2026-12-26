@@ -17,9 +17,11 @@ import { Card, KpiCard } from "@/components/ui/Card";
 import { useAuth } from "@/components/AuthProvider";
 import { admissionsApi, leadsApi, paymentsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
+import { canOpenPath, hasAnyPermission } from "@/lib/nav-access";
 
 export default function DashboardPage() {
-  const { session } = useAuth();
+  const auth = useAuth();
+  const { session } = auth;
   const [leadStats, setLeadStats] = useState<Record<string, number>>({});
   const [admOverview, setAdmOverview] = useState<Record<string, number>>({});
   const [payCounts, setPayCounts] = useState<Record<string, number>>({});
@@ -90,7 +92,10 @@ export default function DashboardPage() {
       icon: <FileSpreadsheet className="h-5 w-5 text-indigo-600" />,
       bg: "bg-indigo-50",
     },
-  ];
+  ].filter((m) => canOpenPath(auth, m.href));
+  const showLeadStats = hasAnyPermission(auth, ["reports:read"]);
+  const showApplications = hasAnyPermission(auth, ["applications:read"]);
+  const showPayments = hasAnyPermission(auth, ["payments:read", "payments:verify"]);
 
   return (
     <AppShell>
@@ -100,37 +105,42 @@ export default function DashboardPage() {
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
+        {showLeadStats && <KpiCard
           label="Total Leads"
           value={leadStats.totalLeads ?? leadStats.total ?? 0}
           hint="Across assigned scope"
           icon={<Users className="h-4 w-4" />}
           tone="indigo"
-        />
-        <KpiCard
+        />}
+        {showLeadStats && <KpiCard
           label="Follow-ups Due"
           value={leadStats.followUpsDueToday ?? leadStats.followUpsDue ?? leadStats.overdueFollowUps ?? 0}
           hint="Scheduled & overdue"
           icon={<CalendarClock className="h-4 w-4" />}
           tone="sky"
-        />
-        <KpiCard
+        />}
+        {showApplications && <KpiCard
           label="Active Applications"
           value={admOverview.total ?? 0}
           hint="Admissions pipeline"
           icon={<GraduationCap className="h-4 w-4" />}
           tone="emerald"
-        />
-        <KpiCard
+        />}
+        {showPayments && <KpiCard
           label="Pending Payments"
           value={payCounts.pending ?? payCounts.PENDING ?? 0}
           hint="Awaiting verification"
           icon={<CreditCard className="h-4 w-4" />}
           tone="amber"
-        />
+        />}
       </div>
 
       <h2 className="mb-3 text-sm font-semibold text-ink">Workspace Modules</h2>
+      {modules.length === 0 && (
+        <p className="text-sm text-ink-secondary">
+          No modules are available to you yet. Ask your organization admin for access.
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {modules.map((m) => (
           <Link key={m.href} href={m.href} className="group">

@@ -28,7 +28,8 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - The dashboard tracker and progress percentage derive from the same invitation, visa, verified payment, flight ticket, and batch data.
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
-- Student document upload limits and supported formats are unchanged. Payment receipt upload remains available.
+- Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file and an amount of at least ₹0.01.
+- Before any proof is submitted, the tracker shows the Consultancy Fee as "Not submitted" and the payment list is empty.
 
 ## 6. Error cases
 Existing student API validation, ownership, storage, and authorization errors apply. Staff API access from a student session returns 403.
@@ -52,3 +53,4 @@ No client-supplied student or organization identifier is used for student profil
 
 ## 11. Change history
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.
+- 2026-12-26: Show "Not submitted" for the fee until proof is submitted, and hide empty payment rows left by older registrations.

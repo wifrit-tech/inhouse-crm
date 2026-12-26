@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { KeyRound, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, KeyRound, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
@@ -22,6 +23,7 @@ export default function SecurityPage() {
   // Backend change-password is only for forced-change INTERNAL students.
   const showChangePassword =
     session?.workspaceType === "INTERNAL" && session?.user?.role === "STUDENT";
+  const isAdmission = session?.user?.role?.toUpperCase() === "ADMISSION";
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [setupData, setSetupData] = useState<{ secret: string; qrCode: string } | null>(null);
@@ -149,7 +151,9 @@ export default function SecurityPage() {
         title="Security & Sessions"
         subtitle="Manage password, two-factor authentication (MFA), and active device sessions."
         actions={
-          showChangePassword ? (
+          isAdmission ? (
+            <Link href="/admission-portal"><Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>Back</Button></Link>
+          ) : showChangePassword ? (
             <Button variant="secondary" icon={<KeyRound className="h-4 w-4" />} onClick={() => setPwOpen(true)}>
               Change Password
             </Button>

@@ -1,9 +1,17 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authApi } from "@/lib/api";
+import { ApiError, onSessionEnded } from "@/lib/api-client";
+import { useToast } from "@/components/ui/ToastProvider";
 import type { SessionInfo } from "@/lib/types";
+
+const RETRY_DELAY_MS = 10_000;
+
+/** Network failures are not ApiErrors. None of these mean the user is signed out. */
+const isTemporaryFailure = (error: unknown) =>
+  !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
 
 interface AuthContextValue {
   session: SessionInfo | null;
@@ -16,24 +24,54 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [session, setSessionState] = useState<SessionInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const hasSession = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warned = useRef(false);
   const router = useRouter();
+  // Only this function is stable between renders; the full toast object is not.
+  const { toast } = useToast();
 
-  const refresh = useCallback(async () => {
-    try {
-      const data = await authApi.me();
-      setSession(data);
-    } catch {
-      setSession(null);
-    } finally {
-      setLoading(false);
-    }
+  const setSession = useCallback((next: SessionInfo | null) => {
+    hasSession.current = next !== null;
+    setSessionState(next);
   }, []);
 
+  const cancelRetry = useCallback(() => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  }, []);
+
+  const refresh = useCallback(async () => {
+    cancelRetry();
+    try {
+      const data = await authApi.me();
+      warned.current = false;
+      setSession(data);
+    } catch (error) {
+      // A confirmed end of session is handled by onSessionEnded below.
+      if (isTemporaryFailure(error) && !hasSession.current) {
+        // Stay in the loading state: pages send users without a session to login.
+        setLoading(true);
+        if (!warned.current) {
+          warned.current = true;
+          toast("warning", "Can't reach the server", "We will keep trying to restore your session.");
+        }
+        cancelRetry();
+        retryTimer.current = setTimeout(() => void refresh(), RETRY_DELAY_MS);
+        return;
+      }
+    }
+    setLoading(false);
+  }, [cancelRetry, setSession, toast]);
+
+  useEffect(() => onSessionEnded(() => setSession(null)), [setSession]);
+
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    void refresh();
+    return cancelRetry;
+  }, [cancelRetry, refresh]);
 
   const logout = useCallback(async () => {
     try {
@@ -43,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setSession(null);
     router.push("/login");
-  }, [router]);
+  }, [router, setSession]);
 
   const can = useCallback(
     (permission: string) => {

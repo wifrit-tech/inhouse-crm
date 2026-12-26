@@ -1490,11 +1490,12 @@ export type RegisteredStudentInput = {
   agentCollegeIdSnapshot?: string | null;
 };
 
-export const createRegisteredStudentAndPaymentInTransaction = async (
+/** Registers the student only. A payment starts when the student submits proof of payment. */
+export const createRegisteredStudentInTransaction = async (
   tx: PrismaTypes.TransactionClient,
   input: RegisteredStudentInput,
-) => {
-  const student = await tx.student.create({
+) =>
+  tx.student.create({
     data: {
       ...input,
       statusId: null,
@@ -1503,20 +1504,6 @@ export const createRegisteredStudentAndPaymentInTransaction = async (
     },
     select: { id: true, registrationId: true, fullName: true, statusId: true, createdAt: true },
   });
-  const payment = await tx.payment.create({
-    data: {
-      organizationId: input.organizationId,
-      studentId: student.id,
-      stage: "REGISTRATION",
-      status: "PENDING",
-      amount: 0 as const,
-      proofFileKey: "",
-      attemptNo: 1,
-    },
-    select: { id: true, stage: true, status: true },
-  });
-  return { student, payment };
-};
 
 export const registerStudent = async (
   actor: RequestActor,
@@ -1657,7 +1644,7 @@ export const registerStudent = async (
         "Create a branch before registering a student.",
       );
 
-    const { student: newStudent } = await createRegisteredStudentAndPaymentInTransaction(tx, {
+    const newStudent = await createRegisteredStudentInTransaction(tx, {
       organizationId,
       leadId,
       userId,

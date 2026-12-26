@@ -359,6 +359,8 @@ test("staff list, detail, and document endpoints enforce assigned counsellor sco
     (prisma.tenantPrisma.user as any).findFirst = async ({ where }: any) => ({
       id: where.id,
       role: "COUNSELLOR",
+      permissionMode: "INHERIT",
+      customPermissions: [{ permissionId: "students:read", effect: "ALLOW" }],
       organization: { status: "ACTIVE", workspaceType: "INTERNAL" },
     });
     (prisma.tenantPrisma.refreshToken as any).findFirst = async () => ({

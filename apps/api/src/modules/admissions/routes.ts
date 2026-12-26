@@ -12,6 +12,10 @@ import {
   assignApplication,
   getAdmissionApplication,
   hasAdmissionCollegeAccess,
+  admissionLettersForApplication,
+  admissionPortalOverview,
+  listAdmissionPortalApplications,
+  listAssignedAdmissionApplicationsForStudent,
   listAdmissionApplications,
   listAdmissionColleges,
   unassignApplication,
@@ -57,6 +61,101 @@ admissionRouter.get(
       canAssign: a.canAssign,
     });
     sendResponse(res, 200, "Admission overview retrieved.", data);
+  }),
+);
+
+admissionRouter.get(
+  "/portal/overview",
+  withTenant("applications:read"),
+  asyncRoute(async (req, res) => {
+    const a = await admissionEmployee(req);
+    const data = await admissionPortalOverview({ organizationId: a.organizationId, userId: a.userId });
+    sendResponse(res, 200, "Admission portal overview retrieved.", data);
+  }),
+);
+
+admissionRouter.get(
+  "/portal/applications",
+  withTenant("applications:read"),
+  asyncRoute(async (req, res) => {
+    const a = await admissionEmployee(req);
+    const parsed = listQuery.safeParse(req.query);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "Provide valid admission filters.");
+    const data = await listAdmissionPortalApplications({
+      organizationId: a.organizationId,
+      userId: a.userId,
+      search: parsed.data.search,
+      collegeId: parsed.data.collegeId,
+      statusCode: parsed.data.status,
+      page: parsed.data.page,
+      pageSize: parsed.data.pageSize,
+    });
+    sendResponse(res, 200, "Grouped admission applications retrieved.", data.rows, {
+      page: parsed.data.page,
+      pageSize: parsed.data.pageSize,
+      total: data.total,
+      totalPages: Math.ceil(data.total / parsed.data.pageSize),
+    });
+  }),
+);
+
+admissionRouter.get(
+  "/portal/students/:studentId",
+  withTenant("applications:read"),
+  asyncRoute(async (req, res) => {
+    const a = await admissionEmployee(req);
+    const assigned = await listAssignedAdmissionApplicationsForStudent(a.organizationId, a.userId, String(req.params.studentId));
+    if (!assigned.length) throw new ApiError(404, "NOT_FOUND", "Student application not found.");
+    const applications = (await Promise.all(assigned.map(({ id }) => getAdmissionApplication({
+      organizationId: a.organizationId,
+      userId: a.userId,
+      isAdmin: false,
+      canAssign: false,
+      canUpdateAssignedCollege: false,
+      applicationId: id,
+    })))).filter((application): application is NonNullable<typeof application> => Boolean(application));
+    if (!applications.length) throw new ApiError(404, "NOT_FOUND", "Student application not found.");
+    const first = applications[0]!;
+    const { staffIssuedIds } = await admissionLettersForApplication(a.organizationId, first);
+    const documentAudits = await tenantPrisma.studentDocument.findMany({
+      where: { organizationId: a.organizationId, studentId: String(req.params.studentId) },
+      select: {
+        id: true,
+        reviewedAt: true,
+        uploadedBy: { select: { id: true, name: true } },
+        reviewedBy: { select: { id: true, name: true } },
+      },
+    });
+    const documentAuditById = new Map(documentAudits.map((document) => [document.id, document]));
+    const flightTicketUpdate = await tenantPrisma.auditLog.findFirst({
+      where: { organizationId: a.organizationId, recordType: "Student", recordId: String(req.params.studentId), action: { in: ["admission.flight_ticket_updated", "admission.flight_ticket_file_uploaded"] } },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true, actor: { select: { id: true, name: true } } },
+    });
+    const { ticketFileKey: _privateTicketFileKey, ...safeStudent } = first.student;
+    sendResponse(res, 200, "Grouped admission student retrieved.", {
+      student: {
+        ...safeStudent,
+        documents: first.student.documents.filter(({ id }) => !staffIssuedIds.has(id)).map((document) => ({
+          ...document,
+          reviewedAt: documentAuditById.get(document.id)?.reviewedAt ?? null,
+          uploadedBy: documentAuditById.get(document.id)?.uploadedBy ?? null,
+          reviewedBy: documentAuditById.get(document.id)?.reviewedBy ?? null,
+        })),
+        flightTicketUrl: first.student.ticketFileKey
+          ? `/api/organization/admissions/students/${encodeURIComponent(String(req.params.studentId))}/flight-ticket/file`
+          : null,
+      },
+      flightTicketLastUpdated: flightTicketUpdate ? { at: flightTicketUpdate.createdAt, by: flightTicketUpdate.actor } : null,
+      applications: applications.map((application) => ({
+        id: application.id,
+        preference: application.preference,
+        college: application.college,
+        status: application.status,
+        examStatus: application.examStatus,
+      })),
+    });
   }),
 );
 
@@ -191,8 +290,17 @@ admissionRouter.get(
       orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { label: "asc" }],
       select: { id: true, category: true, label: true },
     });
+    const letters = a.role === "ADMISSION"
+      ? await admissionLettersForApplication(a.organizationId, application)
+      : null;
+    const documentUrl = (documentId: string) =>
+      `/api/organization/admissions/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(documentId)}/file`;
     const data = {
       ...safeApplication,
+      ...(letters ? {
+        staffLetters: letters.placed.map((letter) => ({ ...letter, fileUrl: documentUrl(letter.id) })),
+        hasUnplacedLetter: letters.hasUnplaced,
+      } : {}),
       canEditCollege:
         a.isAdmin ||
         (await hasAdmissionCollegeAccess(
@@ -215,9 +323,9 @@ admissionRouter.get(
         flightTicketUrl: application.student.ticketFileKey
           ? `/api/organization/admissions/students/${encodeURIComponent(application.student.id)}/flight-ticket/file`
           : null,
-        documents: application.student.documents.map((document) => ({
+        documents: application.student.documents.filter(({ id }) => !letters?.staffIssuedIds.has(id)).map((document) => ({
           ...document,
-          fileUrl: `/api/organization/admissions/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(document.id)}/file`,
+          fileUrl: documentUrl(document.id),
         })),
       },
       examUpdatedBy:
@@ -340,6 +448,12 @@ admissionRouter.get(
           ? "Application not found."
           : "You do not have access to this college application.",
       );
+    if (a.role === "ADMISSION") {
+      const letters = await admissionLettersForApplication(a.organizationId, application);
+      const documentId = String(req.params.documentId);
+      if (letters.staffIssuedIds.has(documentId) && !letters.placed.some(({ id }) => id === documentId))
+        throw new ApiError(404, "NOT_FOUND", "Document not found.");
+    }
     const document = await tenantPrisma.studentDocument.findFirst({
       where: {
         id: String(req.params.documentId),

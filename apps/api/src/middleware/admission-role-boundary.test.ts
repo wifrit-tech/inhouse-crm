@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isAdmissionRoleApiAllowed, isAdmissionRoleSecurityApiAllowed, shouldDenyAdmissionRoleApi } from "./admission-role-boundary.js";
+
+test("Admission role boundary permits security, notifications, assigned application workflows, and assigned college reads", () => {
+  for (const [method, path] of [
+    ["GET", "/api/csrf"],
+    ["POST", "/api/auth/change-password"],
+    ["GET", "/api/auth/sessions"],
+    ["DELETE", "/api/auth/sessions/session-a"],
+    ["GET", "/api/notifications"],
+    ["PATCH", "/api/notifications/notice-a/read"],
+    ["GET", "/api/organization/admissions/colleges"],
+    ["GET", "/api/organization/admissions/colleges/college-a/applications"],
+    ["GET", "/api/organization/admissions/applications/app-a"],
+    ["PATCH", "/api/organization/admissions/applications/app-a/status"],
+    ["PATCH", "/api/organization/admissions/applications/app-a/exam"],
+    ["PATCH", "/api/organization/admissions/applications/app-a/invitation"],
+    ["PATCH", "/api/organization/admissions/applications/app-a/visa"],
+    ["PATCH", "/api/organization/admissions/applications/app-a/documents/doc-a/review"],
+    ["GET", "/api/organization/admissions/applications/app-a/documents/doc-a/file"],
+    ["POST", "/api/organization/admissions/applications/app-a/letter"],
+    ["GET", "/api/organization/admissions/applications/app-a/letter/file"],
+    ["POST", "/api/organization/admissions/applications/app-a/invitation/file"],
+    ["GET", "/api/organization/admissions/applications/app-a/invitation/file"],
+    ["POST", "/api/organization/admissions/applications/app-a/visa/file"],
+    ["GET", "/api/organization/admissions/applications/app-a/visa/file"],
+    ["PATCH", "/api/organization/admissions/students/student-a/flight-ticket"],
+    ["POST", "/api/organization/admissions/students/student-a/flight-ticket/file"],
+    ["GET", "/api/organization/admissions/students/student-a/flight-ticket/file"],
+    ["GET", "/api/organization/admissions/portal/overview"],
+    ["GET", "/api/organization/admissions/portal/applications"],
+    ["GET", "/api/organization/admissions/portal/students/student-a"],
+  ] as const) assert.equal(isAdmissionRoleApiAllowed(method, path), true, `${method} ${path}`);
+});
+
+test("Admission role boundary rejects non-admission modules and assignment/admin-only routes", () => {
+  for (const [method, path] of [
+    ["GET", "/api/crm/leads"],
+    ["GET", "/api/organization/students"],
+    ["GET", "/api/organization/admissions/agents"],
+    ["GET", "/api/organization/admissions/agent-students"],
+    ["GET", "/api/organization/lookups"],
+    ["GET", "/api/organization/colleges"],
+    ["GET", "/api/organization/payments"],
+    ["POST", "/api/organization/admissions/applications/app-a/assignment"],
+    ["GET", "/api/organization/admissions/applications/app-a/assignees"],
+    ["POST", "/api/organization/admissions/applications/app-a/withdraw-and-replace"],
+    ["POST", "/api/auth/invite"],
+  ] as const) assert.equal(isAdmissionRoleApiAllowed(method, path), false, `${method} ${path}`);
+});
+
+test("Security permission bypass is limited to own auth/security routes", () => {
+  assert.equal(isAdmissionRoleSecurityApiAllowed("POST", "/api/auth/mfa/setup"), true);
+  assert.equal(isAdmissionRoleSecurityApiAllowed("POST", "/api/auth/invite"), false);
+  assert.equal(isAdmissionRoleSecurityApiAllowed("GET", "/api/auth/me"), true);
+});
+
+test("Admission role denial does not change admin or other staff route behavior", () => {
+  assert.equal(shouldDenyAdmissionRoleApi("ADMISSION", "GET", "/api/crm/leads"), true);
+  assert.equal(shouldDenyAdmissionRoleApi("CRM_ORGANIZATION_ADMIN", "GET", "/api/crm/leads"), false);
+  assert.equal(shouldDenyAdmissionRoleApi("COUNSELLOR", "GET", "/api/crm/leads"), false);
+});

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, Plane, RefreshCw, Upload } from "lucide-react";
+import { Card } from "@/components/ui/Card";
 import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -61,14 +62,36 @@ const TICKET_STATUSES = [
   "RESCHEDULED",
 ];
 
+const docTypeCode = (doc: StudentDocument) =>
+  typeof doc.docType === "string" ? doc.docType : doc.docType?.code || doc.docType?.id || "";
+
+/** Newest version of each document type, each with its earlier versions. */
+function groupDocumentVersions(documents: StudentDocument[]) {
+  const groups = new Map<string, StudentDocument[]>();
+  for (const doc of documents) {
+    const type = docTypeCode(doc);
+    const key = type ? `${type}:${doc.kind || ""}` : doc.id;
+    groups.set(key, [...(groups.get(key) || []), doc]);
+  }
+  return [...groups.values()].map((versions) => {
+    const [latest, ...older] = [...versions].sort((a, b) => (b.version || 0) - (a.version || 0));
+    return { latest, older };
+  });
+}
+
+/** Drawer on the staff screens; an inline page section in the Admission portal. */
 export function ApplicationDrawer({
   applicationId,
   onClose,
   onChanged,
+  admissionPortalMode = false,
+  sharedDocuments,
 }: {
   applicationId: string | null;
   onClose: () => void;
   onChanged: () => void;
+  admissionPortalMode?: boolean;
+  sharedDocuments?: StudentDocument[];
 }) {
   const toast = useToast();
   const { session } = useAuth();
@@ -116,9 +139,10 @@ export function ApplicationDrawer({
     try {
       const [aRes, asgRes, hRes, cRes] = await Promise.all([
         admissionsApi.application(id),
-        admissionsApi.assignees(id).catch(() => null),
-        admissionsApi.assignmentHistory(id).catch(() => null),
-        admissionsApi.colleges().catch(() => null),
+        // Assignment and replacement are not part of the Admission portal.
+        admissionPortalMode ? null : admissionsApi.assignees(id).catch(() => null),
+        admissionPortalMode ? null : admissionsApi.assignmentHistory(id).catch(() => null),
+        admissionPortalMode ? null : admissionsApi.colleges().catch(() => null),
       ]);
       const data = unwrapData<AdmissionApplication>(aRes);
       setApp(data);
@@ -146,7 +170,7 @@ export function ApplicationDrawer({
     } catch (err) {
       toast.error("Failed to load application", err instanceof Error ? err.message : "Error");
     }
-  }, [toast]);
+  }, [admissionPortalMode, toast]);
 
   useEffect(() => {
     if (applicationId) {
@@ -157,6 +181,17 @@ export function ApplicationDrawer({
 
   const updateStatus = async () => {
     if (!app) return;
+    if (admissionPortalMode && status === "APPLIED") {
+      if (statusCodeOf(app.status) === "APPLIED") {
+        toast.error("This college application has already been applied");
+        return;
+      }
+      if (statusCodeOf(app.status) !== "READY_FOR_SUBMISSION") {
+        toast.error("This college application is not ready to apply yet");
+        return;
+      }
+      if (!window.confirm(`Apply to ${app.college?.name || "this college"}?`)) return;
+    }
     if (status === "REJECTED" && !statusRemarks.trim()) {
       toast.error("Remarks are required when rejecting an application");
       return;
@@ -193,10 +228,28 @@ export function ApplicationDrawer({
       });
       toast.success("Document decision saved");
       load(app.id);
+      if (admissionPortalMode) onChanged();
     } catch (err) {
       toast.error("Review failed", err instanceof Error ? err.message : "Error");
     } finally {
       setReviewingId("");
+    }
+  };
+
+  const applyToCollege = async () => {
+    if (!app || statusCodeOf(app.status) !== "READY_FOR_SUBMISSION") return;
+    if (!window.confirm(`Apply to ${app.college?.name || "this college"}?`)) return;
+    setBusy(true);
+    try {
+      await admissionsApi.updateStatus(app.id, { status: "APPLIED" });
+      toast.success("Application submitted to college");
+      setStatus("APPLIED");
+      await load(app.id);
+      onChanged();
+    } catch (err) {
+      toast.error("Application could not be submitted", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -240,6 +293,7 @@ export function ApplicationDrawer({
       });
       toast.success("Flight ticket updated");
       load(app.id);
+      if (admissionPortalMode) onChanged();
     } catch (err) {
       toast.error("Ticket update failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -290,20 +344,142 @@ export function ApplicationDrawer({
     [app?.student?.firstName, app?.student?.lastName].filter(Boolean).join(" ") ||
     "Application";
 
-  const docs = app?.student?.documents || [];
+  const docGroups = useMemo(() => {
+    const documents = app?.student?.documents || [];
+    if (!admissionPortalMode) return documents.map((latest) => ({ latest, older: [] as StudentDocument[] }));
+    // Uploader and reviewer details come with the student summary; live status wins.
+    const sharedById = new Map((sharedDocuments || []).map((document) => [document.id, document]));
+    return groupDocumentVersions(documents.map((document) => ({ ...sharedById.get(document.id), ...document })));
+  }, [admissionPortalMode, app, sharedDocuments]);
 
-  return (
-    <>
-      <Drawer
-        open={Boolean(applicationId)}
-        onClose={onClose}
-        title={studentName}
-        subtitle={app?.college?.name || ""}
-        headerExtra={<StatusBadge status={app?.status} />}
-        width="xl"
+  const previewFile = async (url: string) => {
+    try {
+      await openBlob(url);
+    } catch (err) {
+      toast.error("Preview failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const invitationPanel = app && (
+    <div className="space-y-3 rounded-xl border border-borderline p-4">
+      <h3 className="text-sm font-semibold text-ink">Invitation Letter</h3>
+      <Select
+        label="Status"
+        value={invStatus}
+        onChange={(e) => setInvStatus(e.target.value)}
+        options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+      />
+      <Button
+        size="sm"
+        onClick={async () => {
+          try {
+            await admissionsApi.updateInvitation(app.id, invStatus);
+            toast.success("Invitation status updated");
+            load(app.id);
+          } catch (err) {
+            toast.error("Failed", err instanceof Error ? err.message : "Error");
+          }
+        }}
       >
-        {app && (
+        Save Status
+      </Button>
+      <div className="pt-2">
+        <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
+        <input
+          type="file"
+          className="mt-1 block text-xs"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            try {
+              await admissionsApi.uploadInvitationFile(app.id, f);
+              toast.success("Invitation file uploaded");
+              load(app.id);
+            } catch (err) {
+              toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+            }
+          }}
+        />
+        {app.invitationFileUrl && (
+          <a
+            href={app.invitationFileUrl}
+            onClick={async (e) => {
+              e.preventDefault();
+              try { await openBlob(app.invitationFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+            }}
+            className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+          >
+            Preview Invitation File
+          </a>
+        )}
+      </div>
+    </div>
+  );
+
+  const visaPanel = app && (
+    <div className="space-y-3 rounded-xl border border-borderline p-4">
+      <h3 className="text-sm font-semibold text-ink">Visa Processing</h3>
+      <Select
+        label="Status"
+        value={visaStatus}
+        onChange={(e) => setVisaStatus(e.target.value)}
+        options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+      />
+      <Button
+        size="sm"
+        onClick={async () => {
+          try {
+            await admissionsApi.updateVisa(app.id, visaStatus);
+            toast.success("Visa status updated");
+            load(app.id);
+          } catch (err) {
+            toast.error("Failed", err instanceof Error ? err.message : "Error");
+          }
+        }}
+      >
+        Save Status
+      </Button>
+      <div className="pt-2">
+        <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
+        <input
+          type="file"
+          className="mt-1 block text-xs"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            try {
+              await admissionsApi.uploadVisaFile(app.id, f);
+              toast.success("Visa file uploaded");
+              load(app.id);
+            } catch (err) {
+              toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+            }
+          }}
+        />
+        {app.visaFileUrl && (
+          <a
+            href={app.visaFileUrl}
+            onClick={async (e) => {
+              e.preventDefault();
+              try { await openBlob(app.visaFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+            }}
+            className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+          >
+            Preview Visa File
+          </a>
+        )}
+      </div>
+    </div>
+  );
+
+  const content = app && (
           <div className="space-y-5">
+            {admissionPortalMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-ink">{app.college?.name || "College"}</h2>
+                <StatusBadge status={app.status || "CREATED"} />
+              </div>
+            )}
             {/* Quick Status Bar */}
             <div className="flex flex-col gap-3 rounded-xl border border-borderline bg-slate-50/70 p-4 sm:flex-row sm:items-end">
               <div className="flex-1">
@@ -325,6 +501,9 @@ export function ApplicationDrawer({
               <Button loading={busy} onClick={updateStatus}>
                 Update
               </Button>
+              {admissionPortalMode && statusCodeOf(app.status) === "READY_FOR_SUBMISSION" && (
+                <Button loading={busy} onClick={applyToCollege}>Apply</Button>
+              )}
               {isAdmin && (
                 <Button variant="danger" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setReplaceOpen(true)}>
                   Replace
@@ -336,8 +515,15 @@ export function ApplicationDrawer({
               variant="underline"
               active={tab}
               onChange={setTab}
-              items={[
-                { id: "documents", label: "Documents", count: docs.length },
+              items={admissionPortalMode ? [
+                { id: "documents", label: "Documents", count: docGroups.length },
+                { id: "exam", label: "Exam / Interview" },
+                { id: "letter", label: "Admission Letter" },
+                { id: "invitation", label: "Invitation" },
+                { id: "visa", label: "Visa" },
+                { id: "flight", label: "Flight Ticket" },
+              ] : [
+                { id: "documents", label: "Documents", count: docGroups.length },
                 { id: "exam", label: "Exam / Interview" },
                 { id: "travel", label: "Visa & Invitation" },
                 { id: "letter", label: "Admission Letter" },
@@ -348,10 +534,10 @@ export function ApplicationDrawer({
 
             {tab === "documents" && (
               <div className="space-y-3">
-                {docs.length === 0 ? (
+                {docGroups.length === 0 ? (
                   <p className="py-8 text-center text-xs text-ink-muted">No documents uploaded yet.</p>
                 ) : (
-                  docs.map((doc) => {
+                  docGroups.map(({ latest: doc, older }) => {
                     const st = typeof doc.status === "string" ? doc.status : doc.status?.code || doc.status?.label;
                     const typeName = typeof doc.docType === "string" ? doc.docType : doc.docType?.label || doc.docType?.name;
                     return (
@@ -362,6 +548,11 @@ export function ApplicationDrawer({
                             <div>
                               <p className="text-sm font-medium text-ink">{typeName || doc.fileName || "Document"}</p>
                               <p className="text-xs text-ink-muted">{doc.fileName || ""}</p>
+                              {admissionPortalMode && doc.reviewedBy && doc.reviewedAt ? (
+                                <p className="mt-0.5 text-[11px] text-ink-muted">Last reviewed by {doc.reviewedBy.name} · {formatDateTime(doc.reviewedAt)}</p>
+                              ) : admissionPortalMode && doc.uploadedBy && doc.createdAt ? (
+                                <p className="mt-0.5 text-[11px] text-ink-muted">Uploaded by {doc.uploadedBy.name} · {formatDateTime(doc.createdAt)}</p>
+                              ) : null}
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
@@ -401,6 +592,22 @@ export function ApplicationDrawer({
                             Reject
                           </Button>
                         </div>
+                        {older.length > 0 && (
+                          <details className="border-t border-borderline pt-3 text-xs text-ink-secondary">
+                            <summary className="cursor-pointer font-medium">Older versions ({older.length})</summary>
+                            <ul className="mt-2 space-y-2">
+                              {older.map((old) => (
+                                <li key={old.id} className="flex flex-wrap items-center justify-between gap-2">
+                                  <span>{old.fileName || "Document"}{old.createdAt ? ` · ${formatDateTime(old.createdAt)}` : ""}</span>
+                                  <span className="flex items-center gap-2">
+                                    <StatusBadge status={old.status} />
+                                    <button type="button" className="font-medium text-brand hover:underline" onClick={() => void previewFile(old.fileUrl || `/api/organization/admissions/applications/${app.id}/documents/${old.id}/file`)}>Preview</button>
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
                       </div>
                     );
                   })
@@ -446,115 +653,14 @@ export function ApplicationDrawer({
 
             {tab === "travel" && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-3 rounded-xl border border-borderline p-4">
-                  <h3 className="text-sm font-semibold text-ink">Invitation Letter</h3>
-                  <Select
-                    label="Status"
-                    value={invStatus}
-                    onChange={(e) => setInvStatus(e.target.value)}
-                    options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
-                  />
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await admissionsApi.updateInvitation(app.id, invStatus);
-                        toast.success("Invitation status updated");
-                        load(app.id);
-                      } catch (err) {
-                        toast.error("Failed", err instanceof Error ? err.message : "Error");
-                      }
-                    }}
-                  >
-                    Save Status
-                  </Button>
-                  <div className="pt-2">
-                    <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
-                    <input
-                      type="file"
-                      className="mt-1 block text-xs"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        try {
-                          await admissionsApi.uploadInvitationFile(app.id, f);
-                          toast.success("Invitation file uploaded");
-                          load(app.id);
-                        } catch (err) {
-                          toast.error("Upload failed", err instanceof Error ? err.message : "Error");
-                        }
-                      }}
-                    />
-                    {app.invitationFileUrl && (
-                      <a
-                        href={app.invitationFileUrl}
-                        onClick={async (e) => {
-                          e.preventDefault();
-                          try { await openBlob(app.invitationFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
-                        }}
-                        className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
-                      >
-                        Preview Invitation File
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-3 rounded-xl border border-borderline p-4">
-                  <h3 className="text-sm font-semibold text-ink">Visa Processing</h3>
-                  <Select
-                    label="Status"
-                    value={visaStatus}
-                    onChange={(e) => setVisaStatus(e.target.value)}
-                    options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
-                  />
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await admissionsApi.updateVisa(app.id, visaStatus);
-                        toast.success("Visa status updated");
-                        load(app.id);
-                      } catch (err) {
-                        toast.error("Failed", err instanceof Error ? err.message : "Error");
-                      }
-                    }}
-                  >
-                    Save Status
-                  </Button>
-                  <div className="pt-2">
-                    <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
-                    <input
-                      type="file"
-                      className="mt-1 block text-xs"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        try {
-                          await admissionsApi.uploadVisaFile(app.id, f);
-                          toast.success("Visa file uploaded");
-                          load(app.id);
-                        } catch (err) {
-                          toast.error("Upload failed", err instanceof Error ? err.message : "Error");
-                        }
-                      }}
-                    />
-                    {app.visaFileUrl && (
-                      <a
-                        href={app.visaFileUrl}
-                        onClick={async (e) => {
-                          e.preventDefault();
-                          try { await openBlob(app.visaFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
-                        }}
-                        className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
-                      >
-                        Preview Visa File
-                      </a>
-                    )}
-                  </div>
-                </div>
+                {invitationPanel}
+                {visaPanel}
               </div>
             )}
+
+            {tab === "invitation" && invitationPanel}
+
+            {tab === "visa" && visaPanel}
 
             {tab === "letter" && (
               <div className="space-y-4 rounded-xl border border-borderline p-5 text-center">
@@ -591,6 +697,22 @@ export function ApplicationDrawer({
                     Preview Current Admission Letter
                   </a>
                 )}
+                {admissionPortalMode && app.staffLetters && app.staffLetters.length > 0 && (
+                  <div className="space-y-2 border-t border-borderline pt-4 text-left text-xs text-ink-secondary">
+                    <p className="font-semibold text-ink">Uploaded by other staff</p>
+                    {app.staffLetters.map((letter) => (
+                      <div key={letter.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{letter.fileName || "Admission letter"}{letter.uploadedBy?.name ? ` · ${letter.uploadedBy.name}` : ""}{letter.createdAt ? ` · ${formatDateTime(letter.createdAt)}` : ""}</span>
+                        <button type="button" className="font-medium text-brand hover:underline" onClick={() => void previewFile(letter.fileUrl)}>Preview</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {admissionPortalMode && app.hasUnplacedLetter && (
+                  <p className="border-t border-borderline pt-4 text-left text-xs text-ink-secondary">
+                    Other staff uploaded a letter for this student without recording its college, so it is not shown here. Ask them for the file and upload it above if it belongs to this college.
+                  </p>
+                )}
               </div>
             )}
 
@@ -626,6 +748,7 @@ export function ApplicationDrawer({
                           await admissionsApi.uploadFlightTicketFile(app.student.id, f);
                           toast.success("Flight ticket uploaded");
                           load(app.id);
+                          if (admissionPortalMode) onChanged();
                         } catch (err) {
                           toast.error("Upload failed", err instanceof Error ? err.message : "Error");
                         }
@@ -693,7 +816,22 @@ export function ApplicationDrawer({
               </div>
             )}
           </div>
-        )}
+  );
+
+  if (admissionPortalMode)
+    return <Card className="p-5">{content || <p className="text-sm text-ink-muted">Loading application…</p>}</Card>;
+
+  return (
+    <>
+      <Drawer
+        open={Boolean(applicationId)}
+        onClose={onClose}
+        title={studentName}
+        subtitle={app?.college?.name || ""}
+        headerExtra={<StatusBadge status={app?.status} />}
+        width="xl"
+      >
+        {content}
       </Drawer>
 
       <Modal

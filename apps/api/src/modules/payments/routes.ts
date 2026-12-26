@@ -18,11 +18,13 @@ const asyncRoute =
   (req, res, next) =>
     Promise.resolve(handler(req, res, next)).catch(next);
 const actor = (req: Request) => (req as AuthRequest).auth!;
+// Reviewers can decide payments, so they can also read the ones in their own organization.
+const paymentReadPermissions = ["payments:read", "payments:verify"] as const;
 export const paymentsRouter = Router();
 
 paymentsRouter.get(
   "/",
-  withTenant("payments:read"),
+  withTenant(paymentReadPermissions),
   asyncRoute(async (req, res) =>
     sendResponse(
       res,
@@ -40,7 +42,7 @@ paymentsRouter.get(
 );
 paymentsRouter.get(
   "/counts",
-  withTenant("payments:read"),
+  withTenant(paymentReadPermissions),
   asyncRoute(async (req, res) =>
     sendResponse(
       res,
@@ -52,7 +54,7 @@ paymentsRouter.get(
 );
 paymentsRouter.get(
   "/:paymentId/proof",
-  withTenant("payments:read"),
+  withTenant(paymentReadPermissions),
   asyncRoute(async (req, res) => {
     const payment = await listAccountPayments(actor(req).organizationId);
     const row = payment.find(

@@ -47,7 +47,7 @@ export default function LoginPage() {
         return;
       }
       toast.success("Signed in successfully", "Session is now active.");
-      router.push(loginUser?.role?.toLowerCase() === "student" ? "/student-portal" : "/");
+      router.push(loginUser?.role?.toUpperCase() === "STUDENT" ? "/student-portal" : loginUser?.role?.toUpperCase() === "ADMISSION" ? "/admission-portal" : loginUser?.role?.toUpperCase() === "ACCOUNTS" ? "/accounts-portal" : "/");
     } catch (err) {
       toast.error("Sign in failed", err instanceof Error ? err.message : "Invalid credentials.");
     } finally {
@@ -69,7 +69,7 @@ export default function LoginPage() {
         return;
       }
       toast.success("MFA verified", "Welcome back to EduFlow CRM.");
-      router.push(mfaUser?.role?.toLowerCase() === "student" ? "/student-portal" : "/");
+      router.push(mfaUser?.role?.toUpperCase() === "STUDENT" ? "/student-portal" : mfaUser?.role?.toUpperCase() === "ADMISSION" ? "/admission-portal" : mfaUser?.role?.toUpperCase() === "ACCOUNTS" ? "/accounts-portal" : "/");
     } catch (err) {
       toast.error("Invalid MFA code", err instanceof Error ? err.message : "Try again.");
     } finally {

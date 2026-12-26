@@ -41,6 +41,7 @@ import { errorHandler } from "./lib/errors.js";
 import { sendError } from "./lib/errors.js";
 import { notificationRouter } from "./modules/notifications/routes.js";
 import { branchRouter } from "./modules/branches/routes.js";
+import { admissionRoleApiBoundary } from "./middleware/admission-role-boundary.js";
 assertCloudinaryConfigured();
 const app = express();
 const trustedOrigins = new Set([env.WEB_ORIGIN]);
@@ -111,6 +112,7 @@ app.use(
   }),
 );
 app.use(cookieParser());
+app.use("/api", admissionRoleApiBoundary);
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();

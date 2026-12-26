@@ -81,6 +81,96 @@ export async function ensureCsrfToken(force = false): Promise<string> {
   return csrfInflight;
 }
 
+const ORGANIZATION_REFRESH_URL = "/api/auth/refresh";
+const PLATFORM_REFRESH_URL = "/api/platform/auth/refresh";
+
+// Lead routes report an expired session as UNAUTHORIZED. Wrong passwords and
+// MFA codes also return 401 but use other codes, so they never cause a refresh.
+const EXPIRED_SESSION_CODES = new Set(["ACCESS_TOKEN_EXPIRED", "UNAUTHORIZED"]);
+
+type RefreshOutcome = "refreshed" | "ended" | "unavailable";
+
+interface RefreshState {
+  inflight: Promise<RefreshOutcome> | null;
+  /** Successful refreshes so far, so a late 401 can reuse a finished refresh. */
+  completed: number;
+}
+
+const refreshStates: Record<string, RefreshState> = {
+  [ORGANIZATION_REFRESH_URL]: { inflight: null, completed: 0 },
+  [PLATFORM_REFRESH_URL]: { inflight: null, completed: 0 },
+};
+
+const sessionEndedListeners = new Set<() => void>();
+
+/** Runs when the API confirms the organization session is over. Returns an unsubscribe function. */
+export function onSessionEnded(listener: () => void): () => void {
+  sessionEndedListeners.add(listener);
+  return () => {
+    sessionEndedListeners.delete(listener);
+  };
+}
+
+/** Never rejects: anything other than a confirmed invalid session is "unavailable". */
+async function requestRefresh(url: string): Promise<RefreshOutcome> {
+  try {
+    const csrf = await ensureCsrfToken();
+    const res = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "X-CSRF-Token": csrf },
+    });
+    if (res.ok) return "refreshed";
+    if (res.status !== 401) return "unavailable";
+    const { code } = await parseError(res);
+    return code === "INVALID_SESSION" ? "ended" : "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
+/**
+ * Refresh tokens are single use and shared by every tab, so tabs take turns.
+ * A waiting tab then sends the new cookie. Browsers without Web Locks (or pages
+ * on plain HTTP other than localhost) are only protected within one tab.
+ */
+async function refreshInTurn(url: string): Promise<RefreshOutcome> {
+  if (typeof navigator === "undefined" || !navigator.locks) {
+    return requestRefresh(url);
+  }
+  try {
+    return await navigator.locks.request(`crm-refresh:${url}`, () =>
+      requestRefresh(url),
+    );
+  } catch {
+    // requestRefresh never rejects, so the lock itself was refused.
+    return requestRefresh(url);
+  }
+}
+
+function refreshSession(
+  url: string,
+  completedAtStart: number,
+): Promise<RefreshOutcome> {
+  const state = refreshStates[url]!;
+  if (state.completed !== completedAtStart) return Promise.resolve("refreshed");
+  if (!state.inflight) {
+    state.inflight = refreshInTurn(url)
+      .then((outcome) => {
+        if (outcome === "refreshed") state.completed += 1;
+        if (outcome === "ended" && url === ORGANIZATION_REFRESH_URL) {
+          sessionEndedListeners.forEach((listener) => listener());
+        }
+        return outcome;
+      })
+      .finally(() => {
+        state.inflight = null;
+      });
+  }
+  return state.inflight;
+}
+
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
@@ -182,6 +272,11 @@ export async function apiRequest<T = unknown>(
     headers.set("Content-Type", "application/json");
   }
 
+  const refreshUrl = options.isPlatform
+    ? PLATFORM_REFRESH_URL
+    : ORGANIZATION_REFRESH_URL;
+  const completedAtStart = refreshStates[refreshUrl]!.completed;
+
   const res = await fetch(buildUrl(path, options.query), {
     ...options,
     method,
@@ -214,27 +309,22 @@ export async function apiRequest<T = unknown>(
     }
   }
 
-  if (
-    res.status === 401 &&
-    !options.skipRefresh &&
-    !path.includes("/auth/login") &&
-    !path.includes("/auth/refresh")
-  ) {
-    const refreshUrl = options.isPlatform
-      ? "/api/platform/auth/refresh"
-      : "/api/auth/refresh";
-    try {
-      const csrf = await ensureCsrfToken();
-      const refreshRes = await fetch(refreshUrl, {
-        method: "POST",
-        credentials: "include",
-        headers: { "X-CSRF-Token": csrf },
-      });
-      if (refreshRes.ok) {
+  if (res.status === 401 && !options.skipRefresh) {
+    const { code } = await parseError(res.clone());
+    if (code && EXPIRED_SESSION_CODES.has(code)) {
+      const outcome = await refreshSession(refreshUrl, completedAtStart);
+      if (outcome === "refreshed") {
         return apiRequest<T>(path, { ...options, skipRefresh: true });
       }
-    } catch {
-      // Refresh failed; fall through to throwing original 401
+      if (outcome === "unavailable") {
+        // The session may still be valid, so do not report this as a 401.
+        throw new ApiError({
+          status: 503,
+          code: "SESSION_CHECK_UNAVAILABLE",
+          message:
+            "We could not reach the server to keep you signed in. Please try again in a moment.",
+        });
+      }
     }
   }
 

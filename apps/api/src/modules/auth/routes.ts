@@ -48,6 +48,14 @@ const accountLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+// Every signed-in user refreshes about every 15 minutes, often from one shared
+// address, so this must not use up the stricter sign-in limit above.
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 const meta = (req: Request) => ({
   ipAddress: req.ip,
   userAgent: req.get("user-agent")?.slice(0, 500),
@@ -154,7 +162,7 @@ authRouter.post("/mfa/verify", limiter, async (req, res) => {
       });
   }
 });
-authRouter.post("/refresh", limiter, async (req, res) => {
+authRouter.post("/refresh", refreshLimiter, async (req, res) => {
   try {
     const session = await service.rotate(
       req.cookies?.[REFRESH_COOKIE] as string | undefined,

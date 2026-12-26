@@ -15,7 +15,7 @@ export function portalStages(portal: StudentPortalData): PortalStage[] {
   const steps: Array<{ label: string; source: unknown; detail: string; present: boolean; issued: boolean }> = [
     { label: "Invitation", source: invitation, detail: preference?.hasInvitationFile ? "Issued" : display(invitation), present: Boolean(invitation || preference?.hasInvitationFile), issued: Boolean(preference?.hasInvitationFile) },
     { label: "Visa", source: visa, detail: preference?.hasVisaFile ? "Issued" : display(visa), present: Boolean(visa || preference?.hasVisaFile), issued: Boolean(preference?.hasVisaFile) },
-    { label: "Consultancy Fee", source: payment?.status ?? portal.payments?.[0]?.status, detail: payment ? "Verified" : portal.payments?.[0] ? String(portal.payments[0].status || "Pending") : "Not available", present: Boolean(portal.payments?.length), issued: false },
+    { label: "Consultancy Fee", source: payment?.status ?? portal.payments?.[0]?.status, detail: payment ? "Verified" : portal.payments?.[0] ? String(portal.payments[0].status || "Pending") : "Not submitted", present: true, issued: false },
     { label: "Flight Ticket", source: ticket?.status, detail: ticket?.fileUrl ? "Issued" : display(ticket?.status), present: Boolean(ticket?.status || ticket?.fileUrl), issued: Boolean(ticket?.fileUrl) },
     { label: "Batch", source: batch?.status, detail: batch?.name ? `${batch.name} · ${display(batch.status)}` : "Not available", present: Boolean(batch), issued: false },
   ];

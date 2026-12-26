@@ -18,6 +18,7 @@ process.env.SMTP_SENDER_EMAIL = "test@example.test";
 process.env.SMTP_SENDER_NAME = "CRM Test";
 const { authRouter } = await import("./routes.js");
 const { requireAuth } = await import("../../middleware/require-auth.js");
+const { platformRouter } = await import("../platform/routes.js");
 
 const app = () => {
   const value = express();
@@ -112,3 +113,46 @@ test("one-minute expired access token is distinguishable for silent refresh", as
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+// Keep this test last: it uses up the sign-in limit for this process.
+for (const [name, path, router] of [
+  ["organization", "/api/auth", authRouter],
+  ["platform", "/api/platform/auth", platformRouter],
+] as const) {
+  test(`${name} session refresh has its own rate limit and sign-in stays limited to 10`, async () => {
+    const value = express();
+    value.use(express.json());
+    value.use(cookieParser());
+    value.use(name === "platform" ? "/api/platform" : "/api/auth", router);
+    const server = value.listen(0);
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const base = `http://127.0.0.1:${address.port}${path}`;
+      const refresh = () => fetch(`${base}/refresh`, { method: "POST" });
+      const login = () => fetch(`${base}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "invalid", password: "" }),
+      });
+
+      for (let call = 1; call <= 25; call += 1) {
+        const response = await refresh();
+        assert.equal(response.status, 401, `refresh call ${call}`);
+        assert.equal(response.headers.get("ratelimit-limit"), "300");
+        assert.equal((await response.json() as { error?: string }).error, "INVALID_SESSION");
+      }
+
+      const first = await login();
+      assert.equal(first.status, 400, "refresh calls must not use up the sign-in limit");
+      assert.equal(first.headers.get("ratelimit-limit"), "10");
+      let last = first;
+      for (let call = 2; call <= 11; call += 1) last = await login();
+      assert.equal(last.status, 429, "sign-in is still limited");
+
+      assert.equal((await refresh()).status, 401, "a sign-in limit must not block refresh");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+}

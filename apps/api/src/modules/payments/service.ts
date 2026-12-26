@@ -6,8 +6,15 @@ type Decision = "VERIFIED" | "REJECTED";
 export const canUserDecidePayment = (role: string | undefined, scope: string) =>
   role !== undefined && role !== "CRM_ORGANIZATION_ADMIN" && scope !== "NONE";
 
+/** Amounts are stored with two decimals, so anything smaller would be saved as zero. */
+export const MIN_PAYMENT_AMOUNT = 0.01;
+
 export const hasSubmittedPaymentProof = (payment: { amount: number | { toString(): string }; proofFileKey: string }) =>
   Number(payment.amount) > 0 && Boolean(payment.proofFileKey.trim());
+
+/** Older registrations left empty pending rows. They are not payments and are never listed. */
+export const isListedPayment = (payment: { status: string; amount: number | { toString(): string }; proofFileKey: string }) =>
+  payment.status !== "PENDING" || hasSubmittedPaymentProof(payment);
 
 export const paymentDecisionNotifications = (input: {
   organizationId: string;
@@ -35,15 +42,13 @@ export const paymentDecisionNotifications = (input: {
 }));
 
 export const listAccountPayments = async (organizationId: string, status?: string) => {
+  if (status && !["PENDING", "VERIFIED", "REJECTED"].includes(status))
+    throw new ApiError(400, "VALIDATION_ERROR", "Choose Pending, Verified or Rejected.");
   const rows = await tenantPrisma.payment.findMany({
     where: {
       organizationId,
       stage: "REGISTRATION",
-      ...(status === "NOT_SUBMITTED"
-        ? { OR: [{ amount: { lte: 0 } }, { proofFileKey: "" }] }
-        : status === "PENDING"
-          ? { status: "PENDING", amount: { gt: 0 } }
-          : status ? { status: status as never } : {}),
+      ...(status ? { status: status as never } : {}),
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: {
@@ -63,9 +68,13 @@ export const listAccountPayments = async (organizationId: string, status?: strin
       student: {
         select: { fullName: true, registrationId: true, phone: true },
       },
+      proofs: { orderBy: { uploadedAt: "desc" }, take: 1, select: { uploadedAt: true } },
     },
   });
-  return status === "PENDING" ? rows.filter(hasSubmittedPaymentProof) : rows;
+  return rows.filter(isListedPayment).map(({ proofs, ...payment }) => ({
+    ...payment,
+    submittedAt: proofs[0]?.uploadedAt ?? payment.paidOn ?? payment.createdAt,
+  }));
 };
 
 export const accountPaymentCounts = async (organizationId: string) => {
@@ -92,7 +101,7 @@ export const verifyPayment = (input: {
   reason?: string;
 }) => {
   if (input.decision === "REJECTED" && !input.reason?.trim()) throw new ApiError(400, "VALIDATION_ERROR", "Enter a reason for rejection.");
-  if (input.decision === "VERIFIED" && (!input.utr?.trim() || !Number.isFinite(input.amountPaid) || input.amountPaid! <= 0)) throw new ApiError(400, "VALIDATION_ERROR", "Enter a real UTR and an amount greater than zero.");
+  if (input.decision === "VERIFIED" && (!input.utr?.trim() || !Number.isFinite(input.amountPaid) || input.amountPaid! < MIN_PAYMENT_AMOUNT)) throw new ApiError(400, "VALIDATION_ERROR", "Enter a real UTR and an amount of at least ₹0.01.");
   return tenantTransaction(input.organizationId, async (tx) => {
     const actor = await tx.user.findFirst({
       where: { id: input.actorUserId, organizationId: input.organizationId, status: "ACTIVE" },

@@ -162,6 +162,11 @@ export const leadsApi = {
 };
 
 export const admissionsApi = {
+  portalOverview: () => apiRequest("/api/organization/admissions/portal/overview"),
+  portalApplications: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/organization/admissions/portal/applications", { query }),
+  portalStudent: (studentId: string) =>
+    apiRequest(`/api/organization/admissions/portal/students/${studentId}`),
   overview: () => apiRequest("/api/organization/admissions/overview"),
   colleges: () => apiRequest("/api/organization/admissions/colleges"),
   collegeAccessHistory: (collegeId: string) =>

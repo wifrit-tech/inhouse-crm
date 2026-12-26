@@ -1,5 +1,5 @@
 ﻿# Admission portal
-**Status:** In progress | **Last updated:** 2026-12-23 | **Owner area:** Admission Department
+**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Admission Department
 
 ## 1. What it does
 Provides an Admission-only workspace to review verified student applications, update each college application independently, manage exam/interview details and admission files, and assign applications to employees who can access each college. Payment approval hands applications to the least-loaded eligible employee in the same transaction. Students receive statuses, reasons, private file downloads, and Updates in their existing portal.
@@ -40,6 +40,9 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 | GET | `/api/organization/employees/admission-assignees` | Org Admin | No | Active Admission employees and assigned-college counts |
 | POST / DELETE | `/api/organization/colleges/:id/employees/:employeeId` | Org Admin | Yes | Grant/remove employee college access; records history |
 | PATCH | `/api/organization/payments/:paymentId/verify` | Accounts / Org Admin | Yes | Verify/reject pending registration payment and notify Admission employees on verification |
+| GET | `/api/organization/admissions/portal/overview` | Admission | No | Counts unique assigned students by admission stage and pending document state |
+| GET | `/api/organization/admissions/portal/applications` | Admission | No | Search/filter/paginate unique students after grouping assigned college applications |
+| GET | `/api/organization/admissions/portal/students/:studentId` | Admission | No | Shared student/document/flight summary and that employee's college applications |
 
 ## 4. Request / response examples
 - Status: `PATCH .../status` with `{ "status": "UNDER_COLLEGE_REVIEW", "remarks": "Internal note" }`.
@@ -48,8 +51,17 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - Student Updates contain only `{ id, collegeName, event, message, createdAt }`; internal remarks and file keys are omitted.
 
 ## 5. Business rules & edge cases
+- The separate `/admission-portal` UI is for exact `ADMISSION` role accounts. Login and staff-page navigation redirect only that role; `/settings/security` stays outside the portal shell. Other roles and existing `/admissions` screens retain their existing routes.
+- `admissionRoleApiBoundary` is the central API boundary for ADMISSION users. It allows auth/security, notifications, assigned admission application workflows, and assigned college reads, independent of broader role grants. It blocks leads, students, agents, batches, lookups, contacts, payments, reports, college management, and assignment-management endpoints. Permission records are unchanged.
+- ADMISSION list, detail, mutation, and file access require the authenticated employee to be the current application assignee and to have current college access. `applications:manage ALL` and `students:write` do not widen Admission-role assignment scope. Admin assignment and organization-wide access remain as before.
+- Portal rows are grouped by student after assignment filtering. College and status filters must match the same application, and only matching applications stay in the row; an application with no status counts as `CREATED`. Search then matches the student or a remaining college. Pagination is after grouping. Database application records remain one per college.
+- Portal cards count unique students. A student may count in more than one status card when separate visible college applications have different statuses. Pending Docs counts a student once when the newest version of any shared document is `UPLOADED`, `UNDER_REVIEW`, `REJECTED`, or `RE_UPLOAD_REQUIRED`.
+- Admission Apply uses the existing status API. For Admission-role requests only, it is accepted from `READY_FOR_SUBMISSION`; the backend rejects an early or repeated Apply. Admin and other role status behavior is unchanged.
+- Document review displays the existing uploader/time or reviewer/time when present. Flight ticket last updater/time comes from existing student ticket audit events. No schema migration was added.
 - Admission application status lookups (`CREATED` through `WITHDRAWN`) are provisioned with the existing idempotent admission lookup seed for new organizations and by `seed-existing-lookups` for existing local organizations. Student document rejection is also seeded.
-- Status, document review, exam, invitation, visa, letter, and file actions apply the same tenant, application assignment, and college access predicate used by the application detail view. Letter upload requires `APPLIED`; exam/interview requires `ADMISSION_LETTER_RECEIVED`; invitation requires a completed exam/interview; visa requires invitation `RECEIVED`.
+- Status, document review, exam, invitation, visa, letter, and file actions apply the same tenant, application assignment, and college access predicate used by the application detail view. For roles other than `ADMISSION`, letter upload requires `APPLIED`; exam/interview requires `ADMISSION_LETTER_RECEIVED`; invitation requires a completed exam/interview; visa requires invitation `RECEIVED`. `user.role === "ADMISSION"` skips only these step checks and can work in any order. Document review has no stage check for any role.
+- Portal detail opens one college application at `/admission-portal/applications/:studentId?applicationId=...&from=...`. Tabs are Documents, Exam/Interview, Admission Letter, Invitation, Visa, Flight Ticket; the order is display only. List filters and page live in the URL and `from` carries them for Back. The staff `/admissions/applications` drawer keeps its own tabs and order.
+- Staff-issued letters are removed from the Documents list for `ADMISSION`. A letter uploaded from the staff Students page has no recorded college. It appears in the Admission Letter tab (`staffLetters`) only when the student has exactly one application, counting withdrawn ones, that existed at upload time. Otherwise `hasUnplacedLetter` shows a notice, and the file endpoint returns 404. Known gap: if a second, untouched preference was deleted after the upload, the remaining application looks like the only one. Recording the application on `StudentDocument` would need a migration.
 - `students:write` is an additional permission for existing student/application update routes. It does not change permission records, role grants, assignment visibility, college access, or PostgreSQL RLS. `applications:manage` remains available and continues to govern assignment management.
 - Student-visible application updates include the college and new status. Exam updates include type, date/time in IST, mode, result, and exam status; internal remarks remain private.
 - Only students with a verified `REGISTRATION` payment and not cancelled are included.
@@ -61,7 +73,7 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - `ADMISSION_LETTER_RECEIVED` cannot be set until a private PDF letter is attached. Upload, application status, history and notifications are saved in a tenant transaction.
 - Payment approval preserves existing applications and assignments; a missing Agent college snapshot preference is created idempotently. Assignment chooses an active Admission employee with current college access and the fewest open applications. With no eligible employee, the application remains unassigned and payment approval continues.
 - A reviewer must satisfy the application detail access predicate for the exact application whose student's shared document is reviewed. Review status/reason, actor, application status changes, and file changes are audited.
-- Student document states use `student_document_status`, separately from college application states. `UPLOADED`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`, and `RE_UPLOAD_REQUIRED` are added through the existing idempotent lookup helper. Existing local organizations can receive missing values with `npm run seed:admission-lookups:local --workspace=apps/api`; it is restricted to loopback `crm_dev` and does not reset existing values. Student re-upload is allowed after `REJECTED` or `RE_UPLOAD_REQUIRED`.
+- Student document states use `student_document_status`, separately from college application states. `UPLOADED`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`, and `RE_UPLOAD_REQUIRED` are added through the existing idempotent lookup helper. Existing local organizations can receive missing values with `npm run seed:admission-lookups:local --workspace=apps/api`; it is restricted to loopback `crm_dev` and does not reset existing values. Students can upload a new version at any stage, including after approval; it starts as `UPLOADED` and earlier versions are kept. The portal shows the newest version for review and lists the others under Older versions.
 - Student-only routes `/api/student/me/documents/:id/file?download=1` and `/api/student/me/admissions/:applicationId/:kind/file?download=1` enforce ownership. Internal student UI is `apps/web/src/app/student/portal/page.tsx` rendering `internal-portal.tsx`.
 - The backfill command `npm run backfill:admission-handoff --workspace=apps/api -- --organization=<id>` is dry-run by default; apply requires `--apply --confirm-organization=<same-id>`. It was not run. Students with no stored application preference and no Agent college snapshot are reported without inventing a preference.
 - `WITHDRAWN` remains an Org Admin-only withdraw-and-replace operation. The old application is retained and the replacement college is explicit; employee status changes never cascade to another application.
@@ -81,10 +93,11 @@ Admission employees are sent to `/admission` after password/MFA login and when t
 - `409 COLLEGE_ACCESS_REQUIRED` â†’ grant the employee access to that college first.
 
 ## 7. Files involved
-- `apps/api/src/modules/admissions/routes.ts`, `service.ts`
+- `apps/api/src/modules/admissions/routes.ts`, `service.ts`, `route-support.ts`, `application-mutation-routes.ts`
+- `apps/api/src/middleware/admission-role-boundary.ts`, `with-tenant.ts`
 - `apps/api/src/modules/colleges/service.ts`, `apps/api/src/modules/employees/routes.ts`
 - `apps/api/src/modules/student/service.ts`
-- `apps/web/src/app/admission/*`, reusable `apps/web/src/components/portal-shell.tsx`, `apps/web/src/app/student/portal/internal-portal.tsx`
+- `apps/web/src/app/admission-portal/*`, `apps/web/src/features/admissions/AdmissionApplicationsTable.tsx`, `apps/web/src/features/admissions/ApplicationDrawer.tsx`, `apps/web/src/components/layout/AppShell.tsx`
 - `apps/web/src/lib/crm-workspace.ts`, `workspace-navigation.ts`
 
 ## 8. Data / DB tables
@@ -95,9 +108,12 @@ History foreign keys use `ON DELETE RESTRICT`, so deleting an application/employ
 
 ## 10. How to test
 1. Apply migrations `20261217190000_admission_portal_history` and `20261217200000_admission_withdrawn_preferences` before deploying.
-2. Verify registration payment as Accounts; active Admission employees should receive an eligibility notification.
-3. Grant college access as Org Admin, assign an eligible application, and confirm the employee sees it; reassign and confirm the former employee receives 404 / no longer sees it.
-4. Update status and exam; attach a PDF before setting letter-received. Confirm student portal Updates show the college/message/date and do not show internal remarks.
+2. For the new role boundary, use two Admission users with broad grants, an Admin, and another staff role. Confirm Admission receives 403 on non-admission APIs, each employee sees only their assigned colleges/applications/files, and Admin/other roles retain prior behavior.
+3. With one student having two colleges assigned to one employee and another student split across employees, confirm grouped rows, unique-student counts, per-college status isolation, shared document/ticket scope, and search/status/college filtering.
+4. Confirm Apply is offered only at `READY_FOR_SUBMISSION`, requires user confirmation, and a second request is rejected. `admission-portal.integration.test.ts` covers step order by role, letter isolation, combined filters, and student re-upload. Verify document, exam, invitation, visa, admission letter, and flight actions for assigned applications.
+5. Verify registration payment as Accounts; active Admission employees should receive an eligibility notification.
+6. Grant college access as Org Admin, assign an eligible application, and confirm the employee sees it; reassign and confirm the former employee receives 404 / no longer sees it.
+7. Update status and exam; attach a PDF before setting letter-received. Confirm student portal Updates show the college/message/date and do not show internal remarks.
 5. Run API tests (276 passed, 1 skipped on Windows due to symlink restrictions), web routing/grouping tests (5 passed), API typecheck/build, changed-file web lint, and the web production build.
 
 ## 11. Change history

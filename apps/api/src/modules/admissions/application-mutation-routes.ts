@@ -36,6 +36,7 @@ export const registerAdmissionApplicationMutationRoutes = (router: Router) => {r
       applicationId: String(req.params.applicationId),
       statusCode: parsed.data.status,
       remarks: parsed.data.remarks,
+      isAdmissionEmployee: a.role === "ADMISSION",
     });
     sendResponse(res, 200, "Application status updated.", result);
   }),
@@ -99,6 +100,7 @@ router.patch(
       examStatusCode: parsed.data.examStatus,
       examResult: parsed.data.result,
       remarks: parsed.data.remarks,
+      isAdmissionEmployee: a.role === "ADMISSION",
     });
     sendResponse(res, 200, "Exam or interview details updated.", result);
   }),
@@ -122,6 +124,7 @@ for (const kind of ["invitation", "visa"] as const) {
         applicationId: String(req.params.applicationId),
         kind,
         statusCode: parsed.data.status,
+        isAdmissionEmployee: a.role === "ADMISSION",
       });
       sendResponse(res, 200, `${kind} status updated.`, result);
     }),
@@ -131,6 +134,8 @@ for (const kind of ["invitation", "visa"] as const) {
     withTenant(["applications:manage", "students:write"]),
     asyncRoute(async (req, res) => {
       const a = await admissionEmployee(req, true);
+      // Admission staff work in any order; other roles keep the step sequence.
+      const enforceSteps = a.role !== "ADMISSION";
       const application = await getAdmissionApplication({
         organizationId: a.organizationId,
         userId: a.userId,
@@ -142,6 +147,7 @@ for (const kind of ["invitation", "visa"] as const) {
       if (!application)
         throw new ApiError(404, "NOT_FOUND", "Application not found.");
       if (
+        enforceSteps &&
         kind === "invitation" &&
         (application.status?.code !== "ADMISSION_LETTER_RECEIVED" ||
           !["COMPLETED", "PASSED", "FAILED", "NOT_REQUIRED"].includes(
@@ -153,7 +159,7 @@ for (const kind of ["invitation", "visa"] as const) {
           "ADMISSION_STEP_LOCKED",
           "Invitation file upload is available after the exam or interview is completed.",
         );
-      if (kind === "visa" && application.invitationStatus?.code !== "RECEIVED")
+      if (enforceSteps && kind === "visa" && application.invitationStatus?.code !== "RECEIVED")
         throw new ApiError(
           409,
           "ADMISSION_STEP_LOCKED",
@@ -198,6 +204,7 @@ for (const kind of ["invitation", "visa"] as const) {
           if (!current)
             throw new ApiError(404, "NOT_FOUND", "Application not found.");
           if (
+            enforceSteps &&
             kind === "invitation" &&
             (current.status?.code !== "ADMISSION_LETTER_RECEIVED" ||
               !["COMPLETED", "PASSED", "FAILED", "NOT_REQUIRED"].includes(
@@ -209,7 +216,7 @@ for (const kind of ["invitation", "visa"] as const) {
               "ADMISSION_STEP_LOCKED",
               "Invitation file upload is available after the exam or interview is completed.",
             );
-          if (kind === "visa" && current.invitationStatus?.code !== "RECEIVED")
+          if (enforceSteps && kind === "visa" && current.invitationStatus?.code !== "RECEIVED")
             throw new ApiError(
               409,
               "ADMISSION_STEP_LOCKED",
@@ -572,7 +579,7 @@ router.post(
         });
         if (!current)
           throw new ApiError(404, "NOT_FOUND", "Application not found.");
-        if (current.status?.code !== "APPLIED")
+        if (a.role !== "ADMISSION" && current.status?.code !== "APPLIED")
           throw new ApiError(
             409,
             "ADMISSION_STEP_LOCKED",

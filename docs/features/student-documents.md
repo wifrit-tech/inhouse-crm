@@ -1,5 +1,5 @@
 # Student documents
-**Status:** In progress | **Last updated:** 2026-12-17 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Student portal
 
 ## 1. What it does
 Student-uploaded academic documents are stored in Cloudinary as private `authenticated` assets in development and production. Existing local student documents continue to work. Student portal uploads have a 200 KiB maximum; staff admission letters and payment proofs retain their existing local storage and upload limits.
@@ -23,6 +23,7 @@ Upload multipart form data with a `file` field (and existing document fields). T
 - Student document size limit is 200 KiB (204,800 bytes). Payment proofs and staff admission letters continue using their existing 5 MiB parser limit.
 - App previews are available only for PDF, JPG, and PNG. DOC/DOCX display “This document cannot be previewed in the app.” No conversion or external viewer is used.
 - Preview response MIME type comes from the verified file signature and includes `Content-Disposition: inline`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store`.
+- A student can upload a new version of any document type at any stage, including after approval. The new version starts as `UPLOADED`; earlier versions and files are kept.
 - Legacy files are not rewritten or removed. Preview serving does not apply the new upload size limit, so existing files over 200 KB remain available.
 - New student-uploaded documents use the API-only `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CLOUDINARY_FOLDER` settings. The API validates this configuration before listening and fails startup with a clear message if it is missing or invalid. Use separate Cloudinary credentials and a separate folder prefix per deployment (for example `crm/dev` and `crm/prod`); there is never a local-storage fallback. Do not configure these values in the web app. `.env.example` already contains placeholders for all four settings.
 - Cloudinary assets use `type: authenticated`; JPG/PNG use resource type `image`, and PDF/DOC/DOCX use `raw`. Generated public IDs include the configured folder, organization, student, and document IDs; they never include the original filename. The database records provider, Cloudinary public ID, resource type, format, size, and checksum, or the local file key for legacy/local records. A database constraint ensures each provider has its required location fields.
@@ -72,4 +73,5 @@ Uses `StudentDocument` with `LOCAL`/`CLOUDINARY` storage provider metadata. Appl
 7. Before production deployment, configure production-only credentials and a separate folder such as `crm/prod`; verify upload, inline preview, expiry, and denied access with real Cloudinary credentials. No production files were inspected, moved, or deleted; persistent-disk status is unknown.
 
 ## 11. Change history
+- 2026-12-26: Removed the rule that a document could be replaced only after rejection.
 - 2026-12-17: Superseded new student-document local storage with private Cloudinary storage, retaining LOCAL legacy serving and unchanged payment-proof/admission-letter storage. Added Cloudinary metadata and migration, tenant-scoped inline preview, and safe conversion of the legacy lead-import fileKey path.

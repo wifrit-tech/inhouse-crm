@@ -23,6 +23,7 @@ import { Input, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi, orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
+import { hasAnyPermission } from "@/lib/nav-access";
 import type { BranchRecord, BuiltInRolePermissions, CollegeRecord, EmployeeRecord, FieldBindingRecord, LookupItem, RoleRecord } from "@/lib/types";
 
 const FIELD_KEYS = [
@@ -50,8 +51,9 @@ type Scope = (typeof SCOPES)[number];
 
 export default function OrganizationPage() {
   const toast = useToast();
-  const { session } = useAuth();
-  const [tab, setTab] = useState("branches");
+  const auth = useAuth();
+  const { session } = auth;
+  const [selectedTab, setTab] = useState("branches");
   const [saving, setSaving] = useState(false);
 
   const [branches, setBranches] = useState<BranchRecord[]>([]);
@@ -260,6 +262,16 @@ export default function OrganizationPage() {
     },
   ];
 
+  // Only an Organization Admin can hold roles:manage, so counsellors never see that tab.
+  const tabs = [
+    { id: "branches", label: "Branches", count: branches.length, permission: "branches:read" },
+    { id: "colleges", label: "Colleges", count: colleges.length, permission: "colleges:read" },
+    { id: "employees", label: "Employees", count: employees.length, permission: "users:manage" },
+    { id: "roles", label: "Roles & Grants", count: roles.length, permission: "roles:manage" },
+    { id: "lookups", label: "Lookups", count: lookups.length, permission: "lookups:read" },
+  ].filter((item) => hasAnyPermission(auth, [item.permission]));
+  const tab = tabs.some((item) => item.id === selectedTab) ? selectedTab : tabs[0]?.id ?? "";
+
   return (
     <AppShell>
       <PageHeader
@@ -271,13 +283,7 @@ export default function OrganizationPage() {
         className="mb-5"
         active={tab}
         onChange={setTab}
-        items={[
-          { id: "branches", label: "Branches", count: branches.length },
-          { id: "colleges", label: "Colleges", count: colleges.length },
-          { id: "employees", label: "Employees", count: employees.length },
-          { id: "roles", label: "Roles & Grants", count: roles.length },
-          { id: "lookups", label: "Lookups", count: lookups.length },
-        ]}
+        items={tabs}
       />
 
       {tab === "branches" && (

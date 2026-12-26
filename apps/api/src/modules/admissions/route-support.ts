@@ -73,20 +73,9 @@ export const admissionEmployee = async (
     studentWriteScope === "NONE"
   )
     throw new ApiError(403, "FORBIDDEN", "You cannot access admission records.");
-  const canAssign = a.isAdmin || (a.role === "ADMISSION" && manageScope === "ALL");
-  const canUpdateAssignedCollege = studentWriteScope !== "NONE";
-  if (
-    a.role === "ADMISSION" &&
-    manageScope !== "NONE" &&
-    !canAssign &&
-    req.recordScope !== "SELF" &&
-    !canUpdateAssignedCollege
-  )
-    throw new ApiError(
-      403,
-      "FORBIDDEN",
-      "Admission access must be limited to assigned applications.",
-    );
+  const canAssign = a.isAdmin;
+  const canUpdateAssignedCollege =
+    a.role !== "ADMISSION" && studentWriteScope !== "NONE";
   return { ...a, canAssign, canUpdateAssignedCollege };
 };
 export const organizationAdmin = async (req: Request) => {

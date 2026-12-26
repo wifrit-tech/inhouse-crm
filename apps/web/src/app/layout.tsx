@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import { AuthProvider } from "@/components/AuthProvider";
+import { RouteGuard } from "@/components/layout/RouteGuard";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -16,7 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={inter.variable}>
       <body className="min-h-screen bg-canvas font-sans text-ink antialiased">
         <ToastProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider><RouteGuard>{children}</RouteGuard></AuthProvider>
         </ToastProvider>
       </body>
     </html>

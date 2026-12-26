@@ -27,6 +27,7 @@ import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
 import { notificationsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
+import { canOpenPath } from "@/lib/nav-access";
 import type { NotificationItem } from "@/lib/types";
 import { Badge } from "@/components/ui/Badge";
 
@@ -113,12 +114,14 @@ const navGroups: NavGroup[] = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { session, loading, logout } = useAuth();
+  const { session, loading, logout, can } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const isStudent = session?.user.role.toUpperCase() === "STUDENT";
+  const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
+  const admissionSecurityPage = isAdmission && pathname === "/settings/security";
 
   useEffect(() => {
     if (loading) return;
@@ -126,12 +129,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       router.replace("/login");
       return;
     }
+    if (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal")) {
+      router.replace("/admission-portal");
+      return;
+    }
     if (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") {
       router.replace("/student-portal");
       return;
     }
     if (!isStudent && pathname === "/student-portal") router.replace("/");
-  }, [isStudent, loading, pathname, router, session]);
+  }, [isAdmission, isStudent, loading, pathname, router, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -153,13 +160,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       navGroups
         .map((group) => ({
           ...group,
-          items: group.items.filter((item) => !item.internalOnly || isInternal),
+          items: group.items.filter(
+            (item) => (!item.internalOnly || isInternal) && canOpenPath({ session, can }, item.href),
+          ),
         }))
         .filter((group) => group.items.length > 0),
-    [isInternal],
+    [can, isInternal, session],
   );
 
-  if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal")) {
+  if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;
   }
 
@@ -262,12 +271,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-canvas">
       {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 border-r border-borderline bg-surface lg:block">
-        {sidebarContent}
-      </aside>
+      {!admissionSecurityPage && (
+        <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 border-r border-borderline bg-surface lg:block">
+          {sidebarContent}
+        </aside>
+      )}
 
       {/* Mobile Sidebar Drawer */}
-      {mobileOpen && (
+      {mobileOpen && !admissionSecurityPage && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
             className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
@@ -291,15 +302,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-borderline bg-white/90 px-4 backdrop-blur-md sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <button
+            {!admissionSecurityPage && <button
               type="button"
               onClick={() => setMobileOpen(true)}
               className="rounded-lg p-2 text-ink-secondary hover:bg-subtle lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
-            </button>
-            <form onSubmit={handleGlobalSearch} className="relative hidden w-full max-w-sm sm:block">
+            </button>}
+            {canOpenPath({ session, can }, "/leads") && <form onSubmit={handleGlobalSearch} className="relative hidden w-full max-w-sm sm:block">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" />
               <input
                 type="text"
@@ -308,7 +319,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 placeholder="Search leads by name, phone, email…"
                 className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
-            </form>
+            </form>}
           </div>
 
           <div className="flex items-center gap-2.5">

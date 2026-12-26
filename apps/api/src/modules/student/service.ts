@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { studentAdmissionUpdates } from "../admissions/service.js";
+import { isListedPayment, MIN_PAYMENT_AMOUNT } from "../payments/service.js";
 import {
   destroyCloudinaryStudentDocument,
   getCloudinaryDocumentExtension,
@@ -367,7 +368,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
               : null,
           })),
       documents: documents.map((document) => mapDocument(document, internal)),
-      payments: payments.map(mapPayment),
+      payments: payments.filter(isListedPayment).map(mapPayment),
       registrationConfirmed: payments.some((payment) => payment.stage === "REGISTRATION" && payment.status === "VERIFIED"),
       updates: internal ? updates : [],
     };
@@ -732,18 +733,8 @@ export const addStudentDocument = (
     const latest = await tx.studentDocument.findFirst({
       where: { organizationId, studentId: student.id, kind, docTypeId },
       orderBy: { version: "desc" },
-      select: { version: true, status: { select: { code: true } } },
+      select: { version: true },
     });
-    if (
-      organization?.workspaceType === "INTERNAL" &&
-      latest &&
-      !["REJECTED", "RE_UPLOAD_REQUIRED"].includes(latest.status?.code ?? "")
-    )
-      throw new ApiError(
-        409,
-        "DOCUMENT_NOT_REJECTED",
-        "A document can only be replaced after it is rejected.",
-      );
     const pendingStatus = await tx.lookupValue.findFirst({
       where: {
         organizationId,
@@ -836,12 +827,14 @@ export const addPaymentProof = (
     const stage =
       upload.fields.stage === "REMAINING" ? "REMAINING" : "REGISTRATION";
     const amount = Number(upload.fields.amount);
-    if (!Number.isFinite(amount) || amount <= 0)
+    if (!Number.isFinite(amount) || amount < MIN_PAYMENT_AMOUNT)
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        "Enter the amount paid on the payment proof.",
+        "Enter the amount paid on the payment proof. It must be at least ₹0.01.",
       );
+    if (!upload.file.length)
+      throw new ApiError(400, "FILE_REQUIRED", "Choose a file to upload.");
     const paidOn = upload.fields.paidOn
       ? new Date(upload.fields.paidOn)
       : new Date();
@@ -852,6 +845,8 @@ export const addPaymentProof = (
         "The payment date is invalid.",
       );
 
+    // Two uploads at once must not both create the first payment for this stage.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-proof:${organizationId}:${student.id}`}, 0))`;
     const fileKey = await storeStudentFile({
       organizationId,
       studentId: student.id,

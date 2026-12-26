@@ -29,6 +29,8 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - Permission edits are Organization Admin only, cannot target the acting admin, and never target another organization. Platform and `roles:manage` permissions cannot be overridden.
 - UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
 - Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
+- For the built-in Counsellor role, the sidebar, dashboard, Org Hub tabs, header lead search and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`. Other roles see the same navigation as before.
+- Agents, Integrations, Student Portal and Platform Admin are never shown to counsellors, whatever their permissions.
 
 ## 6. Error cases
 | Code | Message | What to do |
@@ -45,6 +47,7 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - `apps/api/src/lib/access/effective-permissions.ts`
 - `apps/web/src/app/dashboard/[module]/page.tsx`
 - `prisma/migrations/20261223120000_employee_permission_overrides/migration.sql`
+- `apps/web/src/lib/nav-access.ts`, `apps/web/src/components/layout/RouteGuard.tsx`, `apps/web/src/components/layout/AppShell.tsx`
 - `apps/api/src/index.ts`
 - `apps/api/src/config/swagger.ts`
 
@@ -63,5 +66,6 @@ Use the API test cases in `apps/api/src/modules/employees/directory.test.ts`; ve
 Permission override migration and behavior are covered in `apps/api/src/modules/employees/permissions.integration.test.ts`.
 
 ## 11. Change history
+- 2026-12-26: Counsellor navigation and page access now follow effective permissions.
 - 2026-12-01: Added the organization employee listing endpoint.
 - 2026-12-22: Added employee-level ALLOW/DENY overrides and reset; role-matching permissions retain their original role scope and create no override row.

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma as PrismaTypes } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
-import { createRegisteredStudentAndPaymentInTransaction } from "../leads/import-service.js";
+import { createRegisteredStudentInTransaction } from "../leads/import-service.js";
 import { assertLookupFieldValue } from "../lookups/field-binding.js";
 
 export type AgentStudentInput = {
@@ -630,26 +630,25 @@ export const createAgentStudentInTransaction = async (
     .filter(Boolean)
     .join(" ");
   const snapshots = agentStudentSnapshots(agent, { countryId, collegeId });
-  const { student, payment } =
-    await createRegisteredStudentAndPaymentInTransaction(tx, {
-      organizationId: input.organizationId,
-      userId,
-      fullName,
-      firstName: input.data.firstName,
-      middleName: input.data.middleName,
-      lastName: input.data.lastName,
-      fatherName: input.data.fatherName,
-      dob: input.data.dob,
-      gender: input.data.gender,
-      address: input.data.address,
-      phone: input.data.phone,
-      email,
-      branchId: branch.id,
-      stateId: input.data.stateId,
-      agentId: agent.id,
-      agentAdmissionAssigneeId: assignee.id,
-      ...snapshots,
-    });
+  const student = await createRegisteredStudentInTransaction(tx, {
+    organizationId: input.organizationId,
+    userId,
+    fullName,
+    firstName: input.data.firstName,
+    middleName: input.data.middleName,
+    lastName: input.data.lastName,
+    fatherName: input.data.fatherName,
+    dob: input.data.dob,
+    gender: input.data.gender,
+    address: input.data.address,
+    phone: input.data.phone,
+    email,
+    branchId: branch.id,
+    stateId: input.data.stateId,
+    agentId: agent.id,
+    agentAdmissionAssigneeId: assignee.id,
+    ...snapshots,
+  });
   await tx.auditLog.create({
     data: {
       organizationId: input.organizationId,
@@ -661,7 +660,6 @@ export const createAgentStudentInTransaction = async (
         agentId: agent.id,
         oldAssigneeId: null,
         newAssigneeId: assignee.id,
-        registrationPaymentId: payment.id,
       },
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
@@ -679,8 +677,6 @@ export const createAgentStudentInTransaction = async (
   return {
     studentId: student.id,
     registrationId: student.registrationId,
-    paymentId: payment.id,
-    paymentStatus: payment.status,
   };
 };
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, storeStudentFile } from "./upload.js";
@@ -24,7 +25,10 @@ const asyncRoute =
     Promise.resolve(fn(req, res, next)).catch(next);
   };
 const auth = (req: Request) => (req as AuthRequest).auth!;
-const allowed = async (req: Request) => {
+const allowed = async (
+  req: Request,
+  permission: "students:read" | "students:write",
+) => {
   if ((req as AuthRequest).workspaceType !== "INTERNAL")
     throw new ApiError(
       403,
@@ -38,6 +42,21 @@ const allowed = async (req: Request) => {
   });
   if (!user || !["CRM_ORGANIZATION_ADMIN", "COUNSELLOR"].includes(user.role))
     throw new ApiError(403, "FORBIDDEN", "You cannot access student records.");
+  // The grant opens the module. studentWhere still limits counsellors to assigned students.
+  if (
+    user.role === "COUNSELLOR" &&
+    (await getUserEffectivePermissionScope(
+      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      a.organizationId,
+      a.userId,
+      permission,
+    )) === "NONE"
+  )
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "You do not have permission to do this. Ask your organization admin for access to student records.",
+    );
   return { ...a, role: user.role };
 };
 const studentWhere = (
@@ -69,7 +88,7 @@ studentStaffRouter.get(
   "/",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const query = listQuerySchema.safeParse(req.query);
     if (!query.success)
       throw new ApiError(
@@ -143,7 +162,7 @@ studentStaffRouter.post(
   "/:studentId/cancel-registration",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     const body = z
       .object({ reason: z.string().trim().min(1).max(1000) })
       .strict()
@@ -169,7 +188,7 @@ studentStaffRouter.post(
   "/:studentId/restore-registration",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     const result = await tenantTransaction(a.organizationId, (tx) =>
       restoreStudentRegistrationInTransaction(
         tx,
@@ -184,7 +203,7 @@ studentStaffRouter.get(
   "/countries",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -208,7 +227,7 @@ studentStaffRouter.post(
   "/countries",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -248,7 +267,7 @@ studentStaffRouter.get(
   "/colleges",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -273,7 +292,7 @@ studentStaffRouter.post(
   "/colleges",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -299,7 +318,7 @@ studentStaffRouter.get(
   "/:id",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const student = await tenantPrisma.student.findFirst({
       where: studentWhere(
         a.organizationId,
@@ -350,7 +369,7 @@ studentStaffRouter.patch(
   "/:studentId/documents/:documentId/review",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "COUNSELLOR")
       throw new ApiError(
         403,
@@ -432,7 +451,7 @@ studentStaffRouter.get(
   "/:studentId/documents/:documentId/file",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const studentId = String(req.params.studentId);
     const file = await tenantPrisma.studentDocument.findFirst({
       where: {
@@ -475,7 +494,7 @@ studentStaffRouter.post(
   "/:studentId/admission-letter",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "COUNSELLOR" && a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,

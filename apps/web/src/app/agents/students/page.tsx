@@ -124,7 +124,7 @@ export default function AgentStudentsPage() {
         countryId: countryId || null,
         collegeId: collegeId || null,
       });
-      toast.success("Agent student added", "Registration payment is pending verification.");
+      toast.success("Agent student added", "Ask the student to submit proof of payment.");
       setAddOpen(false);
       load();
     } catch (err) {
