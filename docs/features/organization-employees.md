@@ -30,6 +30,7 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
 - Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
 - For the built-in Counsellor role, the sidebar, dashboard, Org Hub tabs, header lead search and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`. Other roles see the same navigation as before.
+- For every role, buttons on Leads, Follow-ups, Students, Org Hub and Security appear only when the user has the permission the API requires. The Roles & Grants tab, employee Permissions and college Employees buttons are for the Organization Admin only.
 - Agents, Integrations, Student Portal and Platform Admin are never shown to counsellors, whatever their permissions.
 
 ## 6. Error cases

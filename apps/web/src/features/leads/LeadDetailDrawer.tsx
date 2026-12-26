@@ -50,7 +50,8 @@ export function LeadDetailDrawer({
   onChanged,
 }: LeadDetailDrawerProps) {
   const toast = useToast();
-  const { session } = useAuth();
+  const { session, can } = useAuth();
+  const canUpdate = can("leads:update");
   const isInternal = session?.workspaceType === "INTERNAL";
   const [tab, setTab] = useState("overview");
   const [detail, setDetail] = useState<LeadRecord | null>(lead);
@@ -200,6 +201,10 @@ export function LeadDetailDrawer({
   };
 
   const current = detail || lead;
+  // In INTERNAL workspaces the API accepts only the counsellor this lead is assigned to, not even an admin.
+  const assignedToMe = Boolean(session) && (current?.assignedToId ?? current?.assignedTo?.id) === session?.user.id;
+  const isLeadCounsellor = isInternal && session?.user.role === "COUNSELLOR" && assignedToMe;
+  const canSetPassword = isInternal ? isLeadCounsellor : assignedToMe || can("students:write");
   const notesText = Array.isArray(current?.notes)
     ? current.notes.map((n) => n.content || "").filter(Boolean).join("\n")
     : current?.notes || "";
@@ -217,16 +222,22 @@ export function LeadDetailDrawer({
         {current && (
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" icon={<Edit2 className="h-3.5 w-3.5" />} onClick={() => onEdit(current)}>
-                Edit Lead
-              </Button>
-              <Button size="sm" variant="soft" icon={<CalendarClock className="h-3.5 w-3.5" />} onClick={() => setTab("followups")}>
-                Log Follow-up
-              </Button>
-              <Button size="sm" variant="secondary" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPwOpen(true)}>
-                Set Student Password
-              </Button>
-              {isInternal && (
+              {canUpdate && (
+                <>
+                  <Button size="sm" variant="secondary" icon={<Edit2 className="h-3.5 w-3.5" />} onClick={() => onEdit(current)}>
+                    Edit Lead
+                  </Button>
+                  <Button size="sm" variant="soft" icon={<CalendarClock className="h-3.5 w-3.5" />} onClick={() => setTab("followups")}>
+                    Log Follow-up
+                  </Button>
+                </>
+              )}
+              {canSetPassword && (
+                <Button size="sm" variant="secondary" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPwOpen(true)}>
+                  Set Student Password
+                </Button>
+              )}
+              {isLeadCounsellor && (
                 <Button size="sm" loading={registering} icon={<UserPlus className="h-3.5 w-3.5" />} onClick={handleRegisterStudent}>
                   Register Student
                 </Button>
@@ -298,7 +309,7 @@ export function LeadDetailDrawer({
 
             {tab === "followups" && (
               <div className="space-y-4">
-                <form
+                {canUpdate && <form
                   onSubmit={handleAddFollowUp}
                   className="space-y-3 rounded-xl border border-borderline bg-slate-50/60 p-4"
                 >
@@ -333,9 +344,12 @@ export function LeadDetailDrawer({
                   <Button type="submit" size="sm" loading={savingFu} icon={<Phone className="h-3.5 w-3.5" />}>
                     Save Follow-up
                   </Button>
-                </form>
+                </form>}
 
                 <div className="space-y-2">
+                  {!canUpdate && followUps.length === 0 && (
+                    <p className="py-8 text-center text-xs text-ink-muted">No follow-ups scheduled.</p>
+                  )}
                   {followUps.map((f) => (
                     <div key={f.id} className="rounded-xl border border-borderline p-3">
                       <div className="flex items-center justify-between gap-2">
@@ -345,7 +359,7 @@ export function LeadDetailDrawer({
                         <StatusBadge status={f.status} />
                       </div>
                       {f.notes && <p className="mt-1 text-xs text-ink-secondary">{f.notes}</p>}
-                      {(!f.status || f.status === "PENDING") && (
+                      {canUpdate && (!f.status || f.status === "PENDING") && (
                         <div className="mt-2 flex gap-2">
                           <Button size="sm" variant="soft" onClick={() => { setFuAction("COMPLETE"); setFuActionFor(f); }}>
                             Complete

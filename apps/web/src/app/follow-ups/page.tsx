@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useAuth } from "@/components/AuthProvider";
 import { leadsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
@@ -17,6 +18,7 @@ import type { FollowUpRecord } from "@/lib/types";
 
 export default function FollowUpsPage() {
   const toast = useToast();
+  const { can } = useAuth();
   const [items, setItems] = useState<FollowUpRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState<FollowUpRecord | null>(null);
@@ -134,7 +136,7 @@ export default function FollowUpsPage() {
       />
 
       <DataTable
-        columns={columns}
+        columns={can("leads:update") ? columns : columns.filter((column) => column.key !== "actions")}
         rows={items}
         rowKey={(r) => r.id}
         loading={loading}

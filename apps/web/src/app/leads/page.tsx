@@ -23,6 +23,7 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useAuth } from "@/components/AuthProvider";
 import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
@@ -33,6 +34,9 @@ import type { LeadRecord } from "@/lib/types";
 function LeadsContent() {
   const toast = useToast();
   const params = useSearchParams();
+  const { can } = useAuth();
+  const canUpdate = can("leads:update");
+  const canAssign = can("leads:assign");
 
   const [leads, setLeads] = useState<LeadRecord[]>([]);
   const [stats, setStats] = useState<Record<string, number>>({});
@@ -185,23 +189,29 @@ function LeadsContent() {
         subtitle="Track student inquiries, assign counsellors, import CSV lists, and convert leads."
         actions={
           <>
-            <Link href="/leads/import">
-              <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />}>
-                Import CSV
+            {can("leads:import") && can("leads:create") && (
+              <Link href="/leads/import">
+                <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />}>
+                  Import CSV
+                </Button>
+              </Link>
+            )}
+            {can("leads:export") && (
+              <Button variant="secondary" loading={exporting} icon={<Download className="h-4 w-4" />} onClick={handleExport}>
+                Export
               </Button>
-            </Link>
-            <Button variant="secondary" loading={exporting} icon={<Download className="h-4 w-4" />} onClick={handleExport}>
-              Export
-            </Button>
-            <Button
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => {
-                setEditingLead(null);
-                setModalOpen(true);
-              }}
-            >
-              Add New Lead
-            </Button>
+            )}
+            {can("leads:create") && (
+              <Button
+                icon={<Plus className="h-4 w-4" />}
+                onClick={() => {
+                  setEditingLead(null);
+                  setModalOpen(true);
+                }}
+              >
+                Add New Lead
+              </Button>
+            )}
           </>
         }
       />
@@ -250,12 +260,16 @@ function LeadsContent() {
         {selectedIds.length > 0 && (
           <div className="flex items-center gap-2 rounded-lg bg-brand-soft px-3 py-1.5">
             <span className="text-xs font-semibold text-brand">{selectedIds.length} selected</span>
-            <Button size="sm" variant="secondary" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={openBulkAssign}>
-              Bulk Assign
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setBulkStatusOpen(true)}>
-              Bulk Status
-            </Button>
+            {canAssign && (
+              <Button size="sm" variant="secondary" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={openBulkAssign}>
+                Bulk Assign
+              </Button>
+            )}
+            {canUpdate && (
+              <Button size="sm" variant="secondary" onClick={() => setBulkStatusOpen(true)}>
+                Bulk Status
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -265,7 +279,7 @@ function LeadsContent() {
         rows={leads}
         rowKey={(r) => r.id}
         loading={loading}
-        selectable
+        selectable={canAssign || canUpdate}
         selectedIds={selectedIds}
         onToggleRow={(id) =>
           setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))

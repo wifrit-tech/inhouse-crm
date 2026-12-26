@@ -15,6 +15,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, statusCodeOf } from "@/lib/cn";
+import { isOrgAdmin } from "@/lib/nav-access";
 
 function isCancelled(r: StudentDetail | null | undefined): boolean {
   if (!r) return false;
@@ -26,8 +27,11 @@ import type { StudentDetail, StudentDocument } from "@/lib/types";
 
 export default function StudentsStaffPage() {
   const toast = useToast();
-  const { session } = useAuth();
-  const canReviewDocs = session?.user?.role === "COUNSELLOR";
+  const { session, can } = useAuth();
+  const isAdmin = isOrgAdmin(session);
+  // The API lets only counsellors review documents, not admins.
+  const canReviewDocs = session?.user?.role === "COUNSELLOR" && can("students:write");
+  const canWrite = isAdmin || canReviewDocs;
   const [rows, setRows] = useState<StudentDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -211,14 +215,16 @@ export default function StudentsStaffPage() {
         title="Student Records"
         subtitle="Review registered student files, documents, admission letters, and registration status."
         actions={
-          <>
-            <Button variant="secondary" icon={<Globe className="h-4 w-4" />} onClick={() => setCountryOpen(true)}>
-              Add Country
-            </Button>
-            <Button variant="secondary" icon={<Building2 className="h-4 w-4" />} onClick={() => setCollegeOpen(true)}>
-              Add College
-            </Button>
-          </>
+          isAdmin && (
+            <>
+              <Button variant="secondary" icon={<Globe className="h-4 w-4" />} onClick={() => setCountryOpen(true)}>
+                Add Country
+              </Button>
+              <Button variant="secondary" icon={<Building2 className="h-4 w-4" />} onClick={() => setCollegeOpen(true)}>
+                Add College
+              </Button>
+            </>
+          )
         }
       />
 
@@ -254,16 +260,18 @@ export default function StudentsStaffPage() {
         {active && (
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
-              {isCancelled(active) ? (
-                <Button size="sm" variant="soft" loading={busyAction} icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={handleRestore}>
-                  Restore Registration
-                </Button>
-              ) : (
-                <Button size="sm" variant="danger" icon={<XCircle className="h-3.5 w-3.5" />} onClick={() => setCancelOpen(true)}>
-                  Cancel Registration
-                </Button>
-              )}
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-borderline bg-white px-3 py-1.5 text-xs font-medium text-ink hover:bg-subtle">
+              {isCancelled(active)
+                ? isAdmin && (
+                    <Button size="sm" variant="soft" loading={busyAction} icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={handleRestore}>
+                      Restore Registration
+                    </Button>
+                  )
+                : canWrite && (
+                    <Button size="sm" variant="danger" icon={<XCircle className="h-3.5 w-3.5" />} onClick={() => setCancelOpen(true)}>
+                      Cancel Registration
+                    </Button>
+                  )}
+              {canWrite && <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-borderline bg-white px-3 py-1.5 text-xs font-medium text-ink hover:bg-subtle">
                 <Upload className="h-3.5 w-3.5" /> Upload Admission Letter
                 <input
                   type="file"
@@ -280,7 +288,7 @@ export default function StudentsStaffPage() {
                     }
                   }}
                 />
-              </label>
+              </label>}
             </div>
 
             <div className="space-y-3">

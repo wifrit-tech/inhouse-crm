@@ -27,6 +27,11 @@ const COUNSELLOR_PAGES: Record<string, readonly string[]> = {
   "/platform": [],
 };
 
+/** For actions the API keeps for the Organization Admin, whatever permissions others hold. */
+export function isOrgAdmin(session: SessionInfo | null): boolean {
+  return session?.user.role === "CRM_ORGANIZATION_ADMIN";
+}
+
 /** Roles other than Counsellor are not restricted here. */
 export function hasAnyPermission({ session, can }: Access, permissions: readonly string[]): boolean {
   return session?.user.role.toUpperCase() !== "COUNSELLOR" || permissions.some(can);

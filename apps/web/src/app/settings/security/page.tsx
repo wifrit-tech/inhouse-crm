@@ -19,7 +19,9 @@ import type { SessionRecord } from "@/lib/types";
 
 export default function SecurityPage() {
   const toast = useToast();
-  const { session, logout } = useAuth();
+  const { session, logout, can } = useAuth();
+  const canMfa = can("security:mfa");
+  const canSessions = can("security:sessions");
   // Backend change-password is only for forced-change INTERNAL students.
   const showChangePassword =
     session?.workspaceType === "INTERNAL" && session?.user?.role === "STUDENT";
@@ -161,8 +163,14 @@ export default function SecurityPage() {
         }
       />
 
+      {!canMfa && !canSessions && (
+        <Card className="p-5 text-sm text-ink-secondary">
+          Two-factor authentication and session settings are not turned on for your account. Ask your organization admin if you need them.
+        </Card>
+      )}
+
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-5">
+        {canMfa && <Card className="p-5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand">
@@ -186,9 +194,9 @@ export default function SecurityPage() {
               </Button>
             )}
           </div>
-        </Card>
+        </Card>}
 
-        <Card className="p-5">
+        {canSessions && <Card className="p-5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
@@ -223,7 +231,7 @@ export default function SecurityPage() {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
       </div>
 
       {/* MFA Setup Modal */}

@@ -23,7 +23,7 @@ import { Input, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi, orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
-import { hasAnyPermission } from "@/lib/nav-access";
+import { hasAnyPermission, isOrgAdmin } from "@/lib/nav-access";
 import type { BranchRecord, BuiltInRolePermissions, CollegeRecord, EmployeeRecord, FieldBindingRecord, LookupItem, RoleRecord } from "@/lib/types";
 
 const FIELD_KEYS = [
@@ -49,10 +49,19 @@ const ASSIGNABLE_INTERNAL = ["COUNSELLOR", "ACCOUNTS", "ADMISSION", "BATCH"];
 const SCOPES = ["ALL", "TEAM", "SELF", "NONE"] as const;
 type Scope = (typeof SCOPES)[number];
 
+/** Drops the button column for users who cannot change these rows. */
+const withActions = <T,>(columns: Column<T>[], allowed: boolean) =>
+  allowed ? columns : columns.filter((column) => column.key !== "actions");
+
 export default function OrganizationPage() {
   const toast = useToast();
   const auth = useAuth();
-  const { session } = auth;
+  const { session, can } = auth;
+  const isAdmin = isOrgAdmin(session);
+  const canManageBranches = can("branches:manage");
+  // The API accepts college changes only with organization-wide access.
+  const canManageColleges = isAdmin || session?.permissions?.["colleges:manage"] === "ALL";
+  const canManageLookups = can("lookups:manage");
   const [selectedTab, setTab] = useState("branches");
   const [saving, setSaving] = useState(false);
 
@@ -183,7 +192,7 @@ export default function OrganizationPage() {
       render: (r) => (
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={(e) => { e.stopPropagation(); setEditCollege(r); }}>Edit</Button>
-          <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); setCollegeEmpFor(r); }}>Employees</Button>
+          {isAdmin && <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); setCollegeEmpFor(r); }}>Employees</Button>}
         </div>
       ),
     },
@@ -262,14 +271,14 @@ export default function OrganizationPage() {
     },
   ];
 
-  // Only an Organization Admin can hold roles:manage, so counsellors never see that tab.
+  // Roles stay with the Organization Admin, whatever permissions others hold.
   const tabs = [
     { id: "branches", label: "Branches", count: branches.length, permission: "branches:read" },
     { id: "colleges", label: "Colleges", count: colleges.length, permission: "colleges:read" },
     { id: "employees", label: "Employees", count: employees.length, permission: "users:manage" },
     { id: "roles", label: "Roles & Grants", count: roles.length, permission: "roles:manage" },
     { id: "lookups", label: "Lookups", count: lookups.length, permission: "lookups:read" },
-  ].filter((item) => hasAnyPermission(auth, [item.permission]));
+  ].filter((item) => (item.id === "roles" ? isAdmin : hasAnyPermission(auth, [item.permission])));
   const tab = tabs.some((item) => item.id === selectedTab) ? selectedTab : tabs[0]?.id ?? "";
 
   return (
@@ -288,28 +297,34 @@ export default function OrganizationPage() {
 
       {tab === "branches" && (
         <div className="space-y-3">
-          <div className="flex justify-end">
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setBranchOpen(true)}>Add Branch</Button>
-          </div>
-          <DataTable columns={branchCols} rows={branches} rowKey={(r) => r.id} />
+          {canManageBranches && (
+            <div className="flex justify-end">
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setBranchOpen(true)}>Add Branch</Button>
+            </div>
+          )}
+          <DataTable columns={withActions(branchCols, canManageBranches)} rows={branches} rowKey={(r) => r.id} />
         </div>
       )}
 
       {tab === "colleges" && (
         <div className="space-y-3">
-          <div className="flex justify-end">
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCollegeOpen(true)}>Add College</Button>
-          </div>
-          <DataTable columns={collegeCols} rows={colleges} rowKey={(r) => r.id} />
+          {canManageColleges && (
+            <div className="flex justify-end">
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCollegeOpen(true)}>Add College</Button>
+            </div>
+          )}
+          <DataTable columns={withActions(collegeCols, canManageColleges)} rows={colleges} rowKey={(r) => r.id} />
         </div>
       )}
 
       {tab === "employees" && (
         <div className="space-y-3">
-          <div className="flex justify-end">
-            <Button icon={<UserPlus className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>Invite Employee</Button>
-          </div>
-          <DataTable columns={empCols} rows={employees} rowKey={(r) => r.id} />
+          {can("users:manage") && (
+            <div className="flex justify-end">
+              <Button icon={<UserPlus className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>Invite Employee</Button>
+            </div>
+          )}
+          <DataTable columns={withActions(empCols, isAdmin)} rows={employees} rowKey={(r) => r.id} />
         </div>
       )}
 
@@ -490,15 +505,17 @@ export default function OrganizationPage() {
       {tab === "lookups" && (
         <div className="space-y-5">
           <div className="space-y-3">
-            <div className="flex justify-end">
-              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setLookupOpen(true)}>Add Lookup Value</Button>
-            </div>
-            <DataTable columns={lookupCols} rows={lookups} rowKey={(r) => r.id} />
+            {canManageLookups && (
+              <div className="flex justify-end">
+                <Button icon={<Plus className="h-4 w-4" />} onClick={() => setLookupOpen(true)}>Add Lookup Value</Button>
+              </div>
+            )}
+            <DataTable columns={withActions(lookupCols, canManageLookups)} rows={lookups} rowKey={(r) => r.id} />
           </div>
 
           <Card className="p-5">
             <h3 className="mb-3 text-sm font-semibold text-ink">Lookup Field Bindings</h3>
-            <div className="mb-4 flex flex-wrap items-end gap-2">
+            {canManageLookups && <div className="mb-4 flex flex-wrap items-end gap-2">
               <div className="min-w-[220px] flex-1">
                 <Select label="Field" value={fbKey} onChange={(e) => setFbKey(e.target.value)} options={FIELD_KEYS.map((k) => ({ value: k, label: k }))} />
               </div>
@@ -528,7 +545,7 @@ export default function OrganizationPage() {
               >
                 Save Binding
               </Button>
-            </div>
+            </div>}
             <div className="divide-y divide-borderline">
               {bindings.length === 0 ? (
                 <p className="py-4 text-center text-xs text-ink-muted">No field bindings configured.</p>
@@ -538,7 +555,7 @@ export default function OrganizationPage() {
                     <span className="font-mono text-ink">{b.fieldKey}</span>
                     <span className="flex items-center gap-2">
                       <Badge tone="sky">{b.category}</Badge>
-                      <Button
+                      {canManageLookups && <Button
                         size="sm"
                         variant="danger"
                         onClick={async () => {
@@ -555,7 +572,7 @@ export default function OrganizationPage() {
                         }}
                       >
                         Remove
-                      </Button>
+                      </Button>}
                     </span>
                   </div>
                 ))

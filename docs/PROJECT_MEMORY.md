@@ -12,6 +12,7 @@
 
 ## Counsellor navigation and student access
 - `apps/web/src/lib/nav-access.ts` maps staff pages to permissions for COUNSELLOR only; `AppShell`, the dashboard, Org Hub tabs and the root `RouteGuard` use it. A new staff page must be added there, because unlisted paths are open. The API stays the real check.
+- Action buttons are shown with `can("<permission>")`, or `isOrgAdmin(session)` from `nav-access.ts` for actions the API keeps for admins. Match the API route exactly: `can()` is always true for an Organization Admin and ignores scope, but college changes need `colleges:manage` with scope `ALL`, and registering a student or setting a student password in INTERNAL needs the assigned counsellor.
 - `staff-routes.ts` requires `students:read` for counsellor reads and `students:write` for changes, on top of the assigned-lead filter. Student registration and password setting intentionally check only role and assignment. `list-counsellor-access.ts` is a read-only report of counsellors who lack either permission.
 - `useToast()` returns the same object on every render, so `load()` functions may depend on it. A message never reloads a page: each save must refresh its own list or drawer. `RouteGuard` sits above the pages so a restricted page never calls the API.
 
