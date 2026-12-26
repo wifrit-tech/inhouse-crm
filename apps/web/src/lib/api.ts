@@ -1,130 +1,570 @@
+"use client";
 
-export const api =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+import { apiRequest } from "./api-client";
+import type { SessionInfo, WorkspaceType } from "./types";
 
-const getCsrfToken = () => {
-  const match = document.cookie.match(/(?:^|;\s*)crm_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+export const authApi = {
+  me: () => apiRequest<SessionInfo>("/api/auth/me"),
+  login: (body: { email: string; password: string }) =>
+    apiRequest<{ mfaRequired?: boolean; message?: string; data?: unknown }>(
+      "/api/auth/login",
+      { method: "POST", body },
+    ),
+  verifyMfa: (code: string) =>
+    apiRequest("/api/auth/mfa/verify", { method: "POST", body: { code } }),
+  logout: () => apiRequest("/api/auth/logout", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    apiRequest("/api/auth/forgot-password", {
+      method: "POST",
+      body: { email },
+    }),
+  resetPassword: (body: {
+    token: string;
+    password: string;
+    confirmPassword: string;
+  }) => apiRequest("/api/auth/reset-password", { method: "POST", body }),
+  acceptInvite: (body: {
+    token: string;
+    password: string;
+    confirmPassword: string;
+  }) => apiRequest("/api/auth/accept-invite", { method: "POST", body }),
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    apiRequest("/api/auth/change-password", { method: "POST", body }),
+  setStudentPassword: (body: {
+    leadId: string;
+    password: string;
+    sendByEmail?: boolean;
+  }) => apiRequest("/api/auth/set-password", { method: "POST", body }),
+  inviteUser: (body: { email: string; role?: string; customRoleId?: string }) =>
+    apiRequest("/api/auth/invite", { method: "POST", body }),
+  getMfa: () =>
+    apiRequest<{ enabled?: boolean; message?: string }>("/api/auth/mfa"),
+  setupMfa: () =>
+    apiRequest<{ secret: string; qrCode: string; message: string }>(
+      "/api/auth/mfa/setup",
+      { method: "POST" },
+    ),
+  confirmMfa: (code: string) =>
+    apiRequest<{ recoveryCodes: string[]; message: string }>(
+      "/api/auth/mfa/confirm",
+      { method: "POST", body: { code } },
+    ),
+  disableMfa: (body: { password: string; code: string }) =>
+    apiRequest("/api/auth/mfa/disable", { method: "POST", body }),
+  getSessions: () => apiRequest("/api/auth/sessions"),
+  revokeAllSessions: () =>
+    apiRequest("/api/auth/sessions", { method: "DELETE" }),
+  revokeSession: (familyId: string) =>
+    apiRequest(`/api/auth/sessions/${familyId}`, { method: "DELETE" }),
 };
 
-const refreshFlights = new Map<string, Promise<boolean>>();
-const sessionGenerations = new Map<string, number>();
-
-const isRefreshExempt = (path: string) =>
-  /\/api\/(auth\/(login|mfa\/verify|refresh|logout)|platform\/auth\/(login|refresh|logout))$/.test(path);
-
-const isExpiredAccessResponse = async (response: Response) => {
-  if (response.status !== 401) return false;
-  const payload = await response.clone().json().catch(() => ({}));
-  return payload?.error === "ACCESS_TOKEN_EXPIRED";
+export const platformApi = {
+  login: (body: { email: string; password: string }) =>
+    apiRequest("/api/platform/auth/login", {
+      method: "POST",
+      body,
+      isPlatform: true,
+    }),
+  logout: () =>
+    apiRequest("/api/platform/auth/logout", {
+      method: "POST",
+      isPlatform: true,
+    }),
+  listOrganizations: () =>
+    apiRequest("/api/platform/organizations", { isPlatform: true }),
+  createOrganization: (body: {
+    name: string;
+    slug: string;
+    adminName: string;
+    adminEmail: string;
+    workspaceType?: WorkspaceType;
+  }) =>
+    apiRequest("/api/platform/organizations", {
+      method: "POST",
+      body,
+      isPlatform: true,
+    }),
+  updateWorkspaceType: (id: string, workspaceType: WorkspaceType) =>
+    apiRequest(`/api/platform/organizations/${id}/workspace-type`, {
+      method: "PATCH",
+      body: { workspaceType },
+      isPlatform: true,
+    }),
+  updateStatus: (id: string, status: "ACTIVE" | "SUSPENDED") =>
+    apiRequest(`/api/platform/organizations/${id}/status`, {
+      method: "PATCH",
+      body: { status },
+      isPlatform: true,
+    }),
 };
 
-const endInvalidSession = (platform: boolean) => {
-  const key = platform ? "crm:platform-logout" : "crm:logout";
-  const login = platform ? "/platform/login" : "/login";
-  try {
-    localStorage.setItem(key, String(Date.now()));
-  } finally {
-    if (window.location.pathname !== login) window.location.replace(login);
-  }
+export const leadsApi = {
+  stats: (query?: Record<string, string>) =>
+    apiRequest("/api/crm/leads/stats", { query }),
+  list: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/crm/leads", { query }),
+  get: (id: string) => apiRequest(`/api/crm/leads/${id}`),
+  create: (body: Record<string, unknown>) =>
+    apiRequest("/api/crm/leads", { method: "POST", body }),
+  update: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/crm/leads/${id}`, { method: "PATCH", body }),
+  bulkAssign: (body: { leadIds: string[]; assignedToId: string }) =>
+    apiRequest("/api/crm/leads/bulk/assign", { method: "PATCH", body }),
+  bulkStatus: (body: { leadIds: string[]; status: string }) =>
+    apiRequest("/api/crm/leads/bulk/status", { method: "PATCH", body }),
+  assignableCounsellors: () =>
+    apiRequest("/api/crm/leads/assignable-counsellors"),
+  activities: (id: string, query?: Record<string, string | number>) =>
+    apiRequest(`/api/crm/leads/${id}/activities`, { query }),
+  addFollowUp: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/crm/leads/${id}/follow-ups`, { method: "POST", body }),
+  updateFollowUp: (
+    id: string,
+    followUpId: string,
+    body: Record<string, unknown>,
+  ) =>
+    apiRequest(`/api/crm/leads/${id}/follow-ups/${followUpId}`, {
+      method: "PATCH",
+      body,
+    }),
+  listAllFollowUps: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/crm/follow-ups", { query }),
+  registerStudent: (leadId: string) =>
+    apiRequest("/api/crm/leads/register-student", {
+      method: "POST",
+      body: { leadId },
+    }),
+  analyzeImport: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest("/api/crm/leads/import/analyze", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  saveImportMapping: (jobId: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/crm/leads/import/drafts/${jobId}/mapping`, {
+      method: "PUT",
+      body,
+    }),
+  previewImport: (jobId: string) =>
+    apiRequest(`/api/crm/leads/import/drafts/${jobId}/preview`, {
+      method: "POST",
+    }),
+  confirmImport: (jobId: string) =>
+    apiRequest(`/api/crm/leads/import/drafts/${jobId}/confirm`, {
+      method: "POST",
+    }),
+  listImportJobs: (query?: { page?: number; limit?: number }) =>
+    apiRequest("/api/crm/leads/import/jobs", { query }),
+  getImportJob: (jobId: string) =>
+    apiRequest(`/api/crm/leads/import/jobs/${jobId}`),
 };
 
-const refreshSession = async (platform: boolean) => {
-  const key = platform ? "platform" : "tenant";
-  const existing = refreshFlights.get(key);
-  if (existing) return existing;
-
-  const flight = (async () => {
-    try {
-      await initializeCsrf();
-      const csrfToken = getCsrfToken();
-      if (!csrfToken) return false;
-      const path = platform ? "/api/platform/auth/refresh" : "/api/auth/refresh";
-      const response = await fetch(`${api}${path}`, {
+export const admissionsApi = {
+  overview: () => apiRequest("/api/organization/admissions/overview"),
+  colleges: () => apiRequest("/api/organization/admissions/colleges"),
+  collegeAccessHistory: (collegeId: string) =>
+    apiRequest(
+      `/api/organization/admissions/colleges/${collegeId}/access-history`,
+    ),
+  applications: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/organization/admissions/applications", { query }),
+  application: (id: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}`),
+  assignees: (id: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/assignees`),
+  assignmentHistory: (id: string) =>
+    apiRequest(
+      `/api/organization/admissions/applications/${id}/assignment-history`,
+    ),
+  assign: (id: string, assigneeId: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/assignment`, {
+      method: "POST",
+      body: { assigneeId },
+    }),
+  unassign: (id: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/assignment`, {
+      method: "DELETE",
+    }),
+  updateStatus: (id: string, body: { status: string; remarks?: string }) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/status`, {
+      method: "PATCH",
+      body,
+    }),
+  updateExam: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/exam`, {
+      method: "PATCH",
+      body,
+    }),
+  updateVisa: (id: string, status: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/visa`, {
+      method: "PATCH",
+      body: { status },
+    }),
+  uploadVisaFile: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest(
+      `/api/organization/admissions/applications/${id}/visa/file`,
+      {
         method: "POST",
-        credentials: "include",
-        headers: { "X-CSRF-Token": csrfToken },
-        cache: "no-store",
-      });
-      if (response.ok) {
-        sessionGenerations.set(key, (sessionGenerations.get(key) ?? 0) + 1);
-        return true;
-      }
-      if (response.status === 401) {
-        const payload = await response.clone().json().catch(() => ({}));
-        if (payload?.error === "INVALID_SESSION") endInvalidSession(platform);
-      }
-      return false;
-    } catch {
-      return false;
-    } finally {
-      refreshFlights.delete(key);
-    }
-  })();
-  refreshFlights.set(key, flight);
-  return flight;
+        body: fd,
+      },
+    );
+  },
+  updateInvitation: (id: string, status: string) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/invitation`, {
+      method: "PATCH",
+      body: { status },
+    }),
+  uploadInvitationFile: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest(
+      `/api/organization/admissions/applications/${id}/invitation/file`,
+      {
+        method: "POST",
+        body: fd,
+      },
+    );
+  },
+  uploadLetter: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest(
+      `/api/organization/admissions/applications/${id}/letter`,
+      {
+        method: "POST",
+        body: fd,
+      },
+    );
+  },
+  reviewDocument: (
+    applicationId: string,
+    documentId: string,
+    body: { status: string; reason?: string },
+  ) =>
+    apiRequest(
+      `/api/organization/admissions/applications/${applicationId}/documents/${documentId}/review`,
+      { method: "PATCH", body },
+    ),
+  updateFlightTicket: (studentId: string, body: Record<string, unknown>) =>
+    apiRequest(
+      `/api/organization/admissions/students/${studentId}/flight-ticket`,
+      {
+        method: "PATCH",
+        body,
+      },
+    ),
+  uploadFlightTicketFile: (studentId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest(
+      `/api/organization/admissions/students/${studentId}/flight-ticket/file`,
+      { method: "POST", body: fd },
+    );
+  },
+  withdrawAndReplace: (id: string, collegeId: string) =>
+    apiRequest(
+      `/api/organization/admissions/applications/${id}/withdraw-and-replace`,
+      {
+        method: "POST",
+        body: { collegeId },
+      },
+    ),
 };
 
-const initializeCsrf = async () => {
-  if (getCsrfToken()) return;
-
-  const response = await fetch(`${api}/api/health`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error("CSRF initialization failed");
-  }
-
-  if (!getCsrfToken()) {
-    throw new Error("CSRF cookie was not created");
-  }
+export const agentsApi = {
+  list: (query?: Record<string, string | number | boolean | undefined>) =>
+    apiRequest("/api/organization/admissions/agents", { query }),
+  referenceData: () =>
+    apiRequest("/api/organization/admissions/agents/reference-data"),
+  create: (body: Record<string, unknown>) =>
+    apiRequest("/api/organization/admissions/agents", { method: "POST", body }),
+  update: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/organization/admissions/agents/${id}`, {
+      method: "PATCH",
+      body,
+    }),
+  setStatus: (id: string, isActive: boolean) =>
+    apiRequest(`/api/organization/admissions/agents/${id}/status`, {
+      method: "PATCH",
+      body: { isActive },
+    }),
+  listStudents: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/organization/admissions/agent-students", { query }),
+  createStudent: (body: Record<string, unknown>) =>
+    apiRequest("/api/organization/admissions/agent-students", {
+      method: "POST",
+      body,
+    }),
+  updateStudentStatus: (
+    id: string,
+    body: { statusId: string; remarks?: string | null },
+  ) =>
+    apiRequest(`/api/organization/admissions/agent-students/${id}`, {
+      method: "PATCH",
+      body,
+    }),
+  reassignStudent: (
+    id: string,
+    body: { assigneeId: string; reason?: string | null },
+  ) =>
+    apiRequest(`/api/organization/admissions/agent-students/${id}/reassign`, {
+      method: "POST",
+      body,
+    }),
+  assignees: () =>
+    apiRequest("/api/organization/admissions/agent-students/assignees"),
+  importCsv: (
+    file: File,
+    defaultAgentId: string,
+    defaultAssigneeId?: string,
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("defaultAgentId", defaultAgentId);
+    if (defaultAssigneeId) fd.append("defaultAssigneeId", defaultAssigneeId);
+    return apiRequest("/api/organization/admissions/agent-students/import", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  importBatches: (query?: { page?: number; pageSize?: number }) =>
+    apiRequest("/api/organization/admissions/agent-students/import/batches", {
+      query,
+    }),
+  duplicateReviews: (query?: { page?: number; pageSize?: number }) =>
+    apiRequest("/api/organization/admissions/agent-students/duplicate-review", {
+      query,
+    }),
+  attachDuplicate: (reviewId: string) =>
+    apiRequest(
+      `/api/organization/admissions/agent-students/duplicate-review/${reviewId}/attach`,
+      { method: "POST" },
+    ),
+  rejectDuplicate: (reviewId: string) =>
+    apiRequest(
+      `/api/organization/admissions/agent-students/duplicate-review/${reviewId}/reject`,
+      { method: "POST" },
+    ),
 };
 
-export const csrfFetch = async (
-  input: RequestInfo | URL,
-  init: RequestInit = {},
-) => {
-  const method = (init.method ?? "GET").toUpperCase();
+export const studentsApi = {
+  portalMe: () => apiRequest("/api/student/me"),
+  updatePreferences: (collegeIds: string[]) =>
+    apiRequest("/api/student/me/preferences", {
+      method: "PUT",
+      body: { collegeIds },
+    }),
+  updateProfile: (body: Record<string, unknown>) =>
+    apiRequest("/api/student/me/profile", { method: "PUT", body }),
+  uploadDocument: (file: File, kind: string, docTypeId?: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("kind", kind);
+    if (docTypeId) fd.append("docTypeId", docTypeId);
+    return apiRequest("/api/student/me/documents", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  uploadPaymentProof: (
+    file: File,
+    meta: { stage?: string; amount: string; paidOn?: string; utr?: string },
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("amount", meta.amount);
+    if (meta.stage) fd.append("stage", meta.stage);
+    if (meta.paidOn) fd.append("paidOn", meta.paidOn);
+    if (meta.utr) fd.append("utr", meta.utr);
+    return apiRequest("/api/student/me/payments/proof", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
+    apiRequest("/api/organization/students", { query }),
+  getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
+  cancelRegistration: (studentId: string, reason: string) =>
+    apiRequest(`/api/organization/students/${studentId}/cancel-registration`, {
+      method: "POST",
+      body: { reason },
+    }),
+  restoreRegistration: (studentId: string) =>
+    apiRequest(`/api/organization/students/${studentId}/restore-registration`, {
+      method: "POST",
+    }),
+  reviewDocument: (
+    studentId: string,
+    documentId: string,
+    body: { decision: "VERIFIED" | "REJECTED"; reason?: string },
+  ) =>
+    apiRequest(
+      `/api/organization/students/${studentId}/documents/${documentId}/review`,
+      { method: "PATCH", body },
+    ),
+  uploadAdmissionLetter: (studentId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest(
+      `/api/organization/students/${studentId}/admission-letter`,
+      {
+        method: "POST",
+        body: fd,
+      },
+    );
+  },
+  countries: () => apiRequest("/api/organization/students/countries"),
+  createCountry: (body: {
+    name: string;
+    isoCode: string;
+    phoneCode?: string;
+  }) =>
+    apiRequest("/api/organization/students/countries", {
+      method: "POST",
+      body,
+    }),
+  colleges: () => apiRequest("/api/organization/students/colleges"),
+  // Backend (staff-routes) requires countryId for INTERNAL college creation.
+  createCollege: (body: {
+    name: string;
+    code?: string | null;
+    city: string;
+    country: string;
+    countryId: string;
+  }) =>
+    apiRequest("/api/organization/students/colleges", { method: "POST", body }),
+};
 
-  const headers = new Headers(init.headers);
+export const paymentsApi = {
+  list: (status?: string) =>
+    apiRequest("/api/organization/payments", {
+      query: status ? { status } : undefined,
+    }),
+  counts: () => apiRequest("/api/organization/payments/counts"),
+  verify: (
+    paymentId: string,
+    body: {
+      decision: "VERIFIED" | "REJECTED";
+      utr?: string;
+      amountPaid?: number;
+      reason?: string;
+      remarks?: string;
+    },
+  ) =>
+    apiRequest(`/api/organization/payments/${paymentId}/verify`, {
+      method: "PATCH",
+      body,
+    }),
+};
 
-  if (
-    ["POST", "PUT", "PATCH", "DELETE"].includes(method)
-  ) {
-    await initializeCsrf();
+export const orgApi = {
+  branchesRef: () => apiRequest("/api/organization/branches/reference-data"),
+  branches: () => apiRequest("/api/organization/branches"),
+  createBranch: (body: Record<string, unknown>) =>
+    apiRequest("/api/organization/branches", { method: "POST", body }),
+  updateBranch: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/organization/branches/${id}`, { method: "PUT", body }),
+  getBranchTeam: (id: string) =>
+    apiRequest(`/api/organization/branches/${id}/team`),
+  updateBranchTeam: (id: string, userIds: string[]) =>
+    apiRequest(`/api/organization/branches/${id}/team`, {
+      method: "PUT",
+      body: { userIds },
+    }),
+  updateBranchAreas: (id: string, areas: Array<Record<string, unknown>>) =>
+    apiRequest(`/api/organization/branches/${id}/areas`, {
+      method: "PUT",
+      body: { areas },
+    }),
+  colleges: (query?: { search?: string; includeInactive?: boolean }) =>
+    apiRequest("/api/organization/colleges", { query }),
+  createCollege: (body: Record<string, unknown>) =>
+    apiRequest("/api/organization/colleges", { method: "POST", body }),
+  updateCollege: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/organization/colleges/${id}`, { method: "PATCH", body }),
+  deactivateCollege: (id: string) =>
+    apiRequest(`/api/organization/colleges/${id}/deactivate`, {
+      method: "PATCH",
+    }),
+  collegeEmployees: (id: string) =>
+    apiRequest(`/api/organization/colleges/${id}/employees`),
+  grantCollegeEmployee: (id: string, employeeId: string) =>
+    apiRequest(`/api/organization/colleges/${id}/employees/${employeeId}`, {
+      method: "POST",
+    }),
+  revokeCollegeEmployee: (id: string, employeeId: string) =>
+    apiRequest(`/api/organization/colleges/${id}/employees/${employeeId}`, {
+      method: "DELETE",
+    }),
+  employees: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/organization/employees", { query }),
+  employeePermissions: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}/permissions`),
+  updateEmployeePermissions: (
+    id: string,
+    body: { enabled: string[]; reset?: boolean },
+  ) =>
+    apiRequest(`/api/organization/employees/${id}/permissions`, {
+      method: "PUT",
+      body,
+    }),
+  roles: () => apiRequest("/api/roles"),
+  createRole: (body: {
+    name: string;
+    code: string;
+    description?: string | null;
+  }) => apiRequest("/api/roles", { method: "POST", body }),
+  updateRole: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/roles/${id}`, { method: "PATCH", body }),
+  deleteRole: (id: string) =>
+    apiRequest(`/api/roles/${id}`, { method: "DELETE" }),
+  updateRoleGrants: (
+    id: string,
+    grants: Array<{
+      permission: string;
+      scope: "ALL" | "TEAM" | "SELF" | "NONE";
+    }>,
+  ) =>
+    apiRequest(`/api/roles/${id}/grants`, {
+      method: "PUT",
+      body: { grants },
+    }),
+  assignRoleUser: (roleId: string, userId: string) =>
+    apiRequest(`/api/roles/${roleId}/users/${userId}`, { method: "PUT" }),
+  lookups: (query?: { category?: string; includeInactive?: boolean }) =>
+    apiRequest("/api/organization/lookups", { query }),
+  createLookup: (body: {
+    category: string;
+    code: string;
+    label: string;
+    sortOrder?: number;
+  }) => apiRequest("/api/organization/lookups", { method: "POST", body }),
+  updateLookup: (id: string, body: Record<string, unknown>) =>
+    apiRequest(`/api/organization/lookups/${id}`, { method: "PATCH", body }),
+  deactivateLookup: (id: string) =>
+    apiRequest(`/api/organization/lookups/${id}/deactivate`, {
+      method: "PATCH",
+    }),
+  fieldBindings: () => apiRequest("/api/organization/lookups/field-bindings"),
+  upsertFieldBinding: (fieldKey: string, category: string) =>
+    apiRequest(`/api/organization/lookups/field-bindings/${fieldKey}`, {
+      method: "PUT",
+      body: { category },
+    }),
+  deleteFieldBinding: (fieldKey: string) =>
+    apiRequest(`/api/organization/lookups/field-bindings/${fieldKey}`, {
+      method: "DELETE",
+    }),
+};
 
-    const csrfToken = getCsrfToken();
-
-    if (!csrfToken) {
-      throw new Error("CSRF token missing");
-    }
-
-    headers.set("X-CSRF-Token", csrfToken);
-  }
-
-  if (input instanceof Request) {
-    throw new Error("Pass a URL instead of a Request object to csrfFetch");
-  }
-  const url = new URL(input.toString(), api).toString();
-
-  const requestInit: RequestInit = {
-    ...init,
-    method,
-    headers,
-    credentials: "include",
-  };
-  const path = new URL(url).pathname;
-  const platform = path.startsWith("/api/platform/");
-  const generationKey = platform ? "platform" : "tenant";
-  const generation = sessionGenerations.get(generationKey) ?? 0;
-  const response = await fetch(url, requestInit);
-  if (isRefreshExempt(path) || !(await isExpiredAccessResponse(response))) return response;
-
-  if ((sessionGenerations.get(generationKey) ?? 0) === generation) {
-    if (!(await refreshSession(platform))) return response;
-  }
-  return fetch(url, requestInit);
+export const notificationsApi = {
+  list: () => apiRequest("/api/notifications"),
+  markRead: (notificationId: string) =>
+    apiRequest(`/api/notifications/${notificationId}/read`, {
+      method: "PATCH",
+    }),
 };

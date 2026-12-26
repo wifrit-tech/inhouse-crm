@@ -1,0 +1,359 @@
+export type WorkspaceType = "SAAS" | "INTERNAL";
+
+export interface OrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  customRoleId?: string | null;
+  organization: OrgSummary;
+  customRole?: { id: string; name: string; code: string } | null;
+}
+
+export interface SessionInfo {
+  user: AuthUser;
+  permissions: Record<string, string>;
+  workspaceType: WorkspaceType;
+}
+
+export interface SessionRecord {
+  id: string;
+  signedInAt: string;
+  lastUsedAt?: string | null;
+  userAgent?: string | null;
+  ipAddress?: string | null;
+  revoked?: boolean;
+  current?: boolean;
+}
+
+export type CodeLabel = { code?: string | null; label?: string | null };
+
+export interface NotificationItem {
+  id: string;
+  title?: string;
+  message?: string;
+  body?: string;
+  type?: string;
+  payload?: { message?: string; link?: string } | null;
+  isRead?: boolean;
+  readAt?: string | null;
+  createdAt?: string;
+}
+
+export interface LeadRecord {
+  id: string;
+  name?: string;
+  fullName?: string;
+  phone?: string;
+  email?: string | null;
+  status?: string;
+  source?: string | null;
+  course?: string | null;
+  country?: string | null;
+  state?: string | null;
+  stateId?: string | null;
+  sourceId?: string | null;
+  lostReason?: string | null;
+  campaign?: string | null;
+  branchId?: string | null;
+  areaName?: string | null;
+  pincode?: string | null;
+  purpose?: string | null;
+  purposeNote?: string | null;
+  notes?: string | Array<{ content?: string }> | null;
+  assignedToId?: string | null;
+  assignedTo?: { id: string; name: string; email?: string } | null;
+  nextFollowUpAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface FollowUpRecord {
+  id: string;
+  leadId: string;
+  type?: string;
+  status?: string;
+  callOutcome?: string | null;
+  outcomeReason?: string | null;
+  notes?: string | null;
+  scheduledAt?: string;
+  isOverdue?: boolean;
+  lead?: { id: string; name?: string; phone?: string; status?: string };
+  employee?: { id: string; name?: string };
+  createdAt?: string;
+}
+
+export interface ActivityRecord {
+  id: string;
+  type?: string;
+  action?: string;
+  description?: string;
+  notes?: string;
+  metadata?: Record<string, unknown> | null;
+  actor?: { id?: string; name?: string; email?: string };
+  createdBy?: { name?: string };
+  createdAt?: string;
+}
+
+export interface AdmissionApplication {
+  id: string;
+  studentId?: string;
+  collegeId?: string;
+  assignedToId?: string | null;
+  status?: CodeLabel | string;
+  examStatus?: CodeLabel | string;
+  examAt?: string | null;
+  examResult?: string | null;
+  examType?: { id: string; code?: string; label?: string } | null;
+  examMode?: { id: string; code?: string; label?: string } | null;
+  examTypeId?: string | null;
+  examModeId?: string | null;
+  result?: string | null;
+  remarks?: string | null;
+  invitationStatus?: CodeLabel | string | null;
+  invitationFileUrl?: string | null;
+  visaStatus?: CodeLabel | string | null;
+  visaFileUrl?: string | null;
+  letterUrl?: string | null;
+  letterReceivedAt?: string | null;
+  preference?: number;
+  canEditCollege?: boolean;
+  college?: { id: string; name: string; city?: string; country?: string };
+  assignedTo?: { id: string; name: string; email?: string } | null;
+  assignee?: { id: string; name: string; email?: string } | null;
+  student?: StudentDetail;
+  examTypes?: LookupItem[];
+  examModes?: LookupItem[];
+  histories?: Array<Record<string, unknown>>;
+  assignmentHistory?: Array<Record<string, unknown>>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StudentDocument {
+  id: string;
+  fileName?: string;
+  kind?: string;
+  docType?: { id?: string; name?: string; label?: string } | string | null;
+  status?: { code?: string; label?: string } | string | null;
+  rejectReason?: string | null;
+  reason?: string | null;
+  fileUrl?: string | null;
+  uploadedAt?: string;
+  createdAt?: string;
+}
+
+export interface StudentDetail {
+  id: string;
+  firstName?: string;
+  middleName?: string | null;
+  lastName?: string | null;
+  fullName?: string;
+  name?: string;
+  fatherName?: string | null;
+  motherName?: string | null;
+  phone?: string;
+  email?: string | null;
+  dob?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  district?: string | null;
+  pinCode?: string | null;
+  status?: CodeLabel | string | null;
+  cancelledAt?: string | null;
+  registrationCancelled?: boolean;
+  registrationId?: string | null;
+  airline?: string | null;
+  flightNumber?: string | null;
+  fromAirport?: string | null;
+  toAirport?: string | null;
+  departureAt?: string | null;
+  ticketRef?: string | null;
+  ticketStatus?: CodeLabel | string | null;
+  flightTicketUrl?: string | null;
+  flightTicket?: {
+    airline?: string | null;
+    flightNumber?: string | null;
+    fromAirport?: string | null;
+    toAirport?: string | null;
+    departureAt?: string | null;
+    ticketRef?: string | null;
+    reference?: string | null;
+    status?: CodeLabel | string | null;
+    fileUrl?: string | null;
+  } | null;
+  documents?: StudentDocument[];
+  payments?: PaymentRecord[];
+  colleges?: CollegeRecord[];
+  agent?: AgentRecord | null;
+  assignedEmployee?: { id: string; name: string; email?: string } | null;
+  agentAdmissionAssignee?: {
+    id: string;
+    name: string;
+    email?: string;
+    role?: string;
+    status?: string;
+  } | null;
+  branch?: { id?: string; branchName?: string; name?: string } | null;
+  state?: { id?: string; name?: string } | string | null;
+  createdAt?: string;
+}
+
+export interface StudentPortalPreference {
+  id: string;
+  college?: { id: string; name: string } | null;
+  status?: CodeLabel | string | null;
+  letterFileUrl?: string | null;
+  hasLetter?: boolean;
+  invitationFileUrl?: string | null;
+  hasInvitationFile?: boolean;
+  visaFileUrl?: string | null;
+  hasVisaFile?: boolean;
+}
+
+export interface StudentPortalData {
+  isStudent: boolean;
+  profile?: StudentDetail | null;
+  colleges?: CollegeRecord[];
+  preferences?: StudentPortalPreference[];
+  documents?: StudentDocument[];
+  payments?: PaymentRecord[];
+  documentTypes?: Array<{
+    id: string;
+    code?: string;
+    label: string;
+    isRequired?: boolean;
+  }>;
+  registrationConfirmed?: boolean;
+}
+
+export interface AgentRecord {
+  id: string;
+  name: string;
+  company: string;
+  handledBy: string;
+  countryId?: string | null;
+  collegeId?: string | null;
+  isActive?: boolean;
+  country?: { id: string; name: string } | null;
+  college?: { id: string; name: string } | null;
+  _count?: { students?: number };
+  studentCount?: number;
+}
+
+export interface PaymentRecord {
+  id: string;
+  studentId?: string;
+  amount?: number | string;
+  amountPaid?: number | string;
+  stage?: string;
+  status?: string;
+  utr?: string | null;
+  paidOn?: string | null;
+  hasProof?: boolean;
+  proofUrl?: string | null;
+  remarks?: string | null;
+  reason?: string | null;
+  student?: {
+    id?: string;
+    name?: string;
+    fullName?: string;
+    firstName?: string;
+    lastName?: string;
+    phone?: string;
+  };
+  createdAt?: string;
+}
+
+export interface CollegeRecord {
+  id: string;
+  name: string;
+  code?: string | null;
+  city?: string;
+  country?: string;
+  countryId?: string | null;
+  isActive?: boolean;
+}
+
+export interface BranchRecord {
+  id: string;
+  branchName: string;
+  stateId: string;
+  city?: string | null;
+  address?: string | null;
+  pincode?: string | null;
+  managerId?: string | null;
+  isActive?: boolean;
+  state?: { id: string; name: string };
+  manager?: { id: string; name: string } | null;
+  areas?: Array<{
+    id?: string;
+    name: string;
+    aliases?: string[];
+    pincodes?: string[];
+    values?: Array<{
+      kind?: string;
+      displayValue?: string;
+      normalizedValue?: string;
+    }>;
+  }>;
+}
+
+export interface EmployeeRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  customRole?: { id: string; name: string; code: string } | null;
+  status: string;
+  assignedCollegeCount?: number;
+}
+
+export interface BuiltInRolePermissions {
+  role: string;
+  permissions: Array<{ permission: string; scope: string }>;
+}
+
+export interface FieldBindingRecord {
+  fieldKey: string;
+  category: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RoleRecord {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  active?: boolean;
+  grants?: Array<{
+    permission: string;
+    scope: "ALL" | "TEAM" | "SELF" | "NONE";
+  }>;
+}
+
+export interface LookupItem {
+  id: string;
+  category?: string;
+  code?: string;
+  label: string;
+  name?: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface PlatformOrg {
+  id: string;
+  name: string;
+  slug: string;
+  workspaceType: WorkspaceType;
+  status: "ACTIVE" | "SUSPENDED";
+  createdAt?: string;
+}

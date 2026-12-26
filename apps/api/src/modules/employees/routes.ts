@@ -24,7 +24,7 @@ employeeDirectoryRouter.get("/:employeeId/permissions", withTenant(), async (req
   if (!admin || employeeId === auth.userId) return sendError(req, res, 403, "FORBIDDEN", "Only an Organization Admin can manage another employee's permissions.");
   const employee = await tenantPrisma.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId }, select: { id: true, name: true, email: true, role: true, status: true, customRoleId: true, customPermissions: { select: { permissionId: true, effect: true } }, customRole: { select: { id: true, name: true, active: true, grants: { select: { permission: true, scope: true } } } } } });
   if (!employee) return sendError(req, res, 404, "NOT_FOUND", "Employee not found.");
-  const grants = employee.customRole?.active ? employee.customRole.grants : await tenantPrisma.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
+  const grants = await tenantPrisma.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
   const removed = employee.customPermissions.filter((p) => p.effect === "DENY").map((p) => p.permissionId);
   const allowed = employee.customPermissions.filter((p) => p.effect === "ALLOW").map((p) => p.permissionId);
   const scopes = new Map(grants.map((grant) => [grant.permission, grant.scope]));
@@ -47,7 +47,7 @@ employeeDirectoryRouter.put("/:employeeId/permissions", withTenant(), async (req
     const employee = await tx.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId }, select: { id: true, name: true, email: true, role: true, status: true, customRole: { select: { active: true, name: true, grants: { select: { permission: true, scope: true } } } } } });
     if (!employee) return null;
     if (employee.role === "CRM_ORGANIZATION_ADMIN") throw new Error("ADMIN_CUSTOM_FORBIDDEN");
-    const grants = employee.customRole?.active ? employee.customRole.grants : await tx.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
+    const grants = await tx.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
     const scopes = new Map(grants.map((g) => [g.permission, g.scope]));
     const baseline = new Set([...scopes].filter(([, scope]) => scope !== "NONE").map(([permission]) => permission));
     const enabled = new Set(parsed.data.enabled);

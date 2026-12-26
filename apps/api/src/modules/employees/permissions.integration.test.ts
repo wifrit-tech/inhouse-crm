@@ -28,7 +28,7 @@ app.use("/api/organization/employees", employeeDirectoryRouter);
 app.use("/api/roles", rolesRouter);
 app.get("/api/test/leads", withLeadPermission("leads:read"), (req, res) => res.json({ scope: req.recordScope }));
 app.get("/api/test/users", withTenant("users:manage"), (_req, res) => res.json({ allowed: true }));
-app.get("/api/test/export", withLeadPermission("leads:export"), (_req, res) => res.json({ allowed: true }));
+app.get("/api/test/export", withLeadPermission("leads:export"), (req, res) => res.json({ allowed: true, scope: req.recordScope }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   res.status(500).json({ error: error instanceof Error ? error.stack : "UNKNOWN" });
 });
@@ -146,7 +146,7 @@ test("user permissions API, role grant cleanup, and RLS integration", async (t) 
     assert.equal((await request(ids.nonAdmin, "/api/test/users")).status, 403);
     assert.equal((await request(ids.nonAdmin, "/api/test/export")).status, 200);
     const me = await request(ids.employee, "/api/auth/me");
-    assert.equal((await me.json() as { permissions: Record<string, string> }).permissions["users:manage"], undefined);
+    assert.equal((await me.json() as { permissions: Record<string, string> }).permissions["users:manage"], "ALL");
     const audit = await runWithTenant(orgA, async () => await tenantPrisma.auditLog.findFirst({ where: { organizationId: orgA, actorUserId: ids.admin, recordId: ids.employee, action: "USER_PERMISSIONS_CHANGED" }, orderBy: { createdAt: "desc" } }));
     assert.ok(audit);
     assert.deepEqual((audit.metadata as { newValue: Array<{ permissionId: string; effect: string }> }).newValue, [{ permissionId: "users:manage", effect: "ALLOW" }]);

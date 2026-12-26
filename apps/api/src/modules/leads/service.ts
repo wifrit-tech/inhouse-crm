@@ -122,8 +122,8 @@ export const leadScopeWhere = async (
       select: { role: true, managedBranches: { where: { isActive: true }, select: { id: true } } },
     });
   if (currentUser?.role === "CRM_ORGANIZATION_ADMIN") return {};
-  if (currentUser?.managedBranches.length) return { branchId: { in: currentUser.managedBranches.map(({ id }) => id) } };
-  if (currentUser?.role === "COUNSELLOR") return { assignedToId: actor.userId };
+  if (currentUser?.managedBranches?.length) return { branchId: { in: currentUser.managedBranches.map(({ id }) => id) } };
+  if (actor.workspaceType === "INTERNAL" && currentUser?.role === "COUNSELLOR") return { assignedToId: actor.userId };
   if (actor.scope === "ALL") return {};
   const ownerIds =
     actor.scope === "TEAM" ? await reporteeIds(tx, actor) : [actor.userId];
@@ -1979,7 +1979,7 @@ export const createLeadInTransaction = async (
       assignedToId = null;
       if (branch.managerId) await tx.notification.create({ data: { organizationId: actor.organizationId, userId: branch.managerId, type: "BRANCH_LEAD_UNASSIGNED", payload: { branchId: branch.id, branchNumber: branch.branchNumber, reason: "NO_ACTIVE_COUNSELLORS" } } });
     }
-  } else assignedToId = null;
+  }
 
   const lead = await tx.lead.create({
     data: {

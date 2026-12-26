@@ -133,6 +133,10 @@ const makeTx = (
         )
           ? { id: where.id }
           : null,
+      findMany: async () => [],
+    },
+    notification: {
+      createMany: async () => ({ count: 0 }),
     },
     lead: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => {

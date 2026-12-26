@@ -1,0 +1,722 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { FileText, Plane, RefreshCw, Upload } from "lucide-react";
+import { Drawer } from "@/components/ui/Drawer";
+import { Tabs } from "@/components/ui/Tabs";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Input, Select, Textarea } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
+import { useToast } from "@/components/ui/ToastProvider";
+import { admissionsApi } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
+import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
+import { formatDateTime, statusCodeOf } from "@/lib/cn";
+
+function toLocalInput(value?: string | null): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+import type { AdmissionApplication, CollegeRecord, StudentDocument } from "@/lib/types";
+
+const APP_STATUSES = [
+  "CREATED",
+  "DOCUMENTS_PENDING",
+  "READY_FOR_SUBMISSION",
+  "APPLIED",
+  "UNDER_COLLEGE_REVIEW",
+  "ADMISSION_LETTER_RECEIVED",
+  "REJECTED",
+  "ON_HOLD",
+];
+
+const EXAM_STATUSES = [
+  "PENDING",
+  "SCHEDULED",
+  "COMPLETED",
+  "PASSED",
+  "FAILED",
+  "RESCHEDULED",
+  "NOT_REQUIRED",
+];
+
+const TRAVEL_STATUSES = [
+  "PENDING",
+  "APPLIED",
+  "UNDER_PROCESSING",
+  "RECEIVED",
+  "REJECTED",
+  "ON_HOLD",
+];
+
+const TICKET_STATUSES = [
+  "PENDING",
+  "BOOKING_IN_PROGRESS",
+  "BOOKED",
+  "CANCELLED",
+  "RESCHEDULED",
+];
+
+export function ApplicationDrawer({
+  applicationId,
+  onClose,
+  onChanged,
+}: {
+  applicationId: string | null;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const { session } = useAuth();
+  const isAdmin = session?.user?.role === "CRM_ORGANIZATION_ADMIN";
+  const [tab, setTab] = useState("documents");
+  const [app, setApp] = useState<AdmissionApplication | null>(null);
+  const [assignees, setAssignees] = useState<Array<{ id: string; name: string }>>([]);
+  const [history, setHistory] = useState<Array<Record<string, unknown>>>([]);
+  const [colleges, setColleges] = useState<CollegeRecord[]>([]);
+
+  const [status, setStatus] = useState("CREATED");
+  const [statusRemarks, setStatusRemarks] = useState("");
+  const [assigneeId, setAssigneeId] = useState("");
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceCollegeId, setReplaceCollegeId] = useState("");
+
+  // Doc review state
+  const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
+
+  // Exam state
+  const [examStatus, setExamStatus] = useState("PENDING");
+  const [examTypeId, setExamTypeId] = useState("");
+  const [examModeId, setExamModeId] = useState("");
+  const [examAt, setExamAt] = useState("");
+  const [examResult, setExamResult] = useState("");
+  const [examRemarks, setExamRemarks] = useState("");
+  const [reviewingId, setReviewingId] = useState("");
+
+  // Visa & Invitation state
+  const [visaStatus, setVisaStatus] = useState("PENDING");
+  const [invStatus, setInvStatus] = useState("PENDING");
+
+  // Flight ticket state
+  const [airline, setAirline] = useState("");
+  const [flightNumber, setFlightNumber] = useState("");
+  const [fromAirport, setFromAirport] = useState("");
+  const [toAirport, setToAirport] = useState("");
+  const [departureAt, setDepartureAt] = useState("");
+  const [ticketRef, setTicketRef] = useState("");
+  const [ticketStatus, setTicketStatus] = useState("PENDING");
+
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async (id: string) => {
+    try {
+      const [aRes, asgRes, hRes, cRes] = await Promise.all([
+        admissionsApi.application(id),
+        admissionsApi.assignees(id).catch(() => null),
+        admissionsApi.assignmentHistory(id).catch(() => null),
+        admissionsApi.colleges().catch(() => null),
+      ]);
+      const data = unwrapData<AdmissionApplication>(aRes);
+      setApp(data);
+      setStatus(statusCodeOf(data.status) || "CREATED");
+      setExamStatus(statusCodeOf(data.examStatus) || "PENDING");
+      setExamResult(data.examResult || data.result || "");
+      setExamRemarks(data.remarks || "");
+      setExamAt(toLocalInput(data.examAt));
+      setExamTypeId(data.examType?.id || "");
+      setExamModeId(data.examMode?.id || "");
+      setVisaStatus(statusCodeOf(data.visaStatus) || "PENDING");
+      setInvStatus(statusCodeOf(data.invitationStatus) || "PENDING");
+      // Backend student flight fields are flat (airline, ..., ticketStatus{code,label}).
+      const st = data.student;
+      setAirline(st?.airline || st?.flightTicket?.airline || "");
+      setFlightNumber(st?.flightNumber || st?.flightTicket?.flightNumber || "");
+      setFromAirport(st?.fromAirport || st?.flightTicket?.fromAirport || "");
+      setToAirport(st?.toAirport || st?.flightTicket?.toAirport || "");
+      setDepartureAt(toLocalInput(st?.departureAt || st?.flightTicket?.departureAt));
+      setTicketRef(st?.ticketRef || st?.flightTicket?.ticketRef || st?.flightTicket?.reference || "");
+      setTicketStatus(statusCodeOf(st?.ticketStatus || st?.flightTicket?.status) || "PENDING");
+      if (asgRes) setAssignees(unwrapList<{ id: string; name: string }>(asgRes).items);
+      if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
+      if (cRes) setColleges(unwrapList<CollegeRecord>(cRes).items);
+    } catch (err) {
+      toast.error("Failed to load application", err instanceof Error ? err.message : "Error");
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (applicationId) {
+      setTab("documents");
+      load(applicationId);
+    }
+  }, [applicationId, load]);
+
+  const updateStatus = async () => {
+    if (!app) return;
+    if (status === "REJECTED" && !statusRemarks.trim()) {
+      toast.error("Remarks are required when rejecting an application");
+      return;
+    }
+    setBusy(true);
+    try {
+      await admissionsApi.updateStatus(app.id, {
+        status,
+        ...(statusRemarks.trim() ? { remarks: statusRemarks.trim() } : {}),
+      });
+      toast.success("Application status updated");
+      setStatusRemarks("");
+      load(app.id);
+      onChanged();
+    } catch (err) {
+      toast.error("Status update failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewDoc = async (doc: StudentDocument, decision: string) => {
+    if (!app) return;
+    const reason = (reviewReasons[doc.id] || "").trim();
+    if ((decision === "REJECTED" || decision === "RE_UPLOAD_REQUIRED") && !reason) {
+      toast.error("Reason is required", "Please provide a reason before rejecting or requesting re-upload.");
+      return;
+    }
+    setReviewingId(doc.id);
+    try {
+      await admissionsApi.reviewDocument(app.id, doc.id, {
+        status: decision,
+        ...(reason ? { reason } : {}),
+      });
+      toast.success("Document decision saved");
+      load(app.id);
+    } catch (err) {
+      toast.error("Review failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setReviewingId("");
+    }
+  };
+
+  const saveExam = async () => {
+    if (!app) return;
+    setBusy(true);
+    try {
+      await admissionsApi.updateExam(app.id, {
+        examStatus,
+        examTypeId: examTypeId || null,
+        examModeId: examModeId || null,
+        examAt: examAt ? new Date(examAt).toISOString() : null,
+        result: examResult.trim() || null,
+        ...(examRemarks.trim() ? { remarks: examRemarks.trim() } : {}),
+      });
+      toast.success("Exam / interview details saved");
+      load(app.id);
+    } catch (err) {
+      toast.error("Exam update failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveFlight = async () => {
+    if (!app?.student?.id) return;
+    if (!airline.trim() || !flightNumber.trim() || !fromAirport.trim() || !toAirport.trim() || !ticketRef.trim() || !departureAt) {
+      toast.error("All flight ticket fields are required");
+      return;
+    }
+    setBusy(true);
+    try {
+      await admissionsApi.updateFlightTicket(app.student.id, {
+        airline,
+        flightNumber,
+        fromAirport,
+        toAirport,
+        departureAt: new Date(departureAt).toISOString(),
+        ticketRef,
+        status: ticketStatus,
+      });
+      toast.success("Flight ticket updated");
+      load(app.id);
+    } catch (err) {
+      toast.error("Ticket update failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAssign = async () => {
+    if (!app || !assigneeId) return;
+    try {
+      await admissionsApi.assign(app.id, assigneeId);
+      toast.success("Application assigned");
+      load(app.id);
+      onChanged();
+    } catch (err) {
+      toast.error("Assign failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const handleUnassign = async () => {
+    if (!app) return;
+    try {
+      await admissionsApi.unassign(app.id);
+      toast.success("Application unassigned");
+      load(app.id);
+      onChanged();
+    } catch (err) {
+      toast.error("Unassign failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const handleReplace = async () => {
+    if (!app || !replaceCollegeId) return;
+    try {
+      await admissionsApi.withdrawAndReplace(app.id, replaceCollegeId);
+      toast.success("Application withdrawn and replaced");
+      setReplaceOpen(false);
+      onChanged();
+      onClose();
+    } catch (err) {
+      toast.error("Replacement failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const studentName =
+    app?.student?.fullName ||
+    app?.student?.name ||
+    [app?.student?.firstName, app?.student?.lastName].filter(Boolean).join(" ") ||
+    "Application";
+
+  const docs = app?.student?.documents || [];
+
+  return (
+    <>
+      <Drawer
+        open={Boolean(applicationId)}
+        onClose={onClose}
+        title={studentName}
+        subtitle={app?.college?.name || ""}
+        headerExtra={<StatusBadge status={app?.status} />}
+        width="xl"
+      >
+        {app && (
+          <div className="space-y-5">
+            {/* Quick Status Bar */}
+            <div className="flex flex-col gap-3 rounded-xl border border-borderline bg-slate-50/70 p-4 sm:flex-row sm:items-end">
+              <div className="flex-1">
+                <Select
+                  label="Application Status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  options={APP_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                />
+              </div>
+              <div className="flex-1">
+                <Input
+                  label="Remarks (required if Rejected)"
+                  placeholder="Optional status remark…"
+                  value={statusRemarks}
+                  onChange={(e) => setStatusRemarks(e.target.value)}
+                />
+              </div>
+              <Button loading={busy} onClick={updateStatus}>
+                Update
+              </Button>
+              {isAdmin && (
+                <Button variant="danger" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setReplaceOpen(true)}>
+                  Replace
+                </Button>
+              )}
+            </div>
+
+            <Tabs
+              variant="underline"
+              active={tab}
+              onChange={setTab}
+              items={[
+                { id: "documents", label: "Documents", count: docs.length },
+                { id: "exam", label: "Exam / Interview" },
+                { id: "travel", label: "Visa & Invitation" },
+                { id: "letter", label: "Admission Letter" },
+                { id: "flight", label: "Flight Ticket" },
+                { id: "history", label: "Assignment & History" },
+              ]}
+            />
+
+            {tab === "documents" && (
+              <div className="space-y-3">
+                {docs.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-ink-muted">No documents uploaded yet.</p>
+                ) : (
+                  docs.map((doc) => {
+                    const st = typeof doc.status === "string" ? doc.status : doc.status?.code || doc.status?.label;
+                    const typeName = typeof doc.docType === "string" ? doc.docType : doc.docType?.label || doc.docType?.name;
+                    return (
+                      <div key={doc.id} className="rounded-xl border border-borderline p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <FileText className="h-4 w-4 text-brand" />
+                            <div>
+                              <p className="text-sm font-medium text-ink">{typeName || doc.fileName || "Document"}</p>
+                              <p className="text-xs text-ink-muted">{doc.fileName || ""}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <StatusBadge status={st} />
+                            <a
+                              href={doc.fileUrl || `/api/organization/admissions/applications/${app.id}/documents/${doc.id}/file`}
+                              onClick={async (e) => {
+                                e.preventDefault();
+                                try {
+                                  await openBlob(doc.fileUrl || `/api/organization/admissions/applications/${app.id}/documents/${doc.id}/file`);
+                                } catch (err) {
+                                  toast.error("Preview failed", err instanceof Error ? err.message : "Error");
+                                }
+                              }}
+                              className="text-xs font-medium text-brand hover:underline"
+                            >
+                              Preview
+                            </a>
+                          </div>
+                        </div>
+                        <Textarea
+                          placeholder="Reason / remarks (required for Reject or Re-upload)…"
+                          className="min-h-[56px]"
+                          value={reviewReasons[doc.id] || ""}
+                          onChange={(e) =>
+                            setReviewReasons((prev) => ({ ...prev, [doc.id]: e.target.value }))
+                          }
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="soft" loading={reviewingId === doc.id} onClick={() => reviewDoc(doc, "APPROVED")}>
+                            Approve
+                          </Button>
+                          <Button size="sm" variant="secondary" disabled={reviewingId === doc.id} onClick={() => reviewDoc(doc, "RE_UPLOAD_REQUIRED")}>
+                            Request Re-upload
+                          </Button>
+                          <Button size="sm" variant="danger" disabled={reviewingId === doc.id} onClick={() => reviewDoc(doc, "REJECTED")}>
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {tab === "exam" && (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Select
+                    label="Exam Status"
+                    value={examStatus}
+                    onChange={(e) => setExamStatus(e.target.value)}
+                    options={EXAM_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                  />
+                  <Select
+                    label="Exam Type"
+                    placeholder="Select type"
+                    value={examTypeId}
+                    onChange={(e) => setExamTypeId(e.target.value)}
+                    options={(app.examTypes || []).map((t) => ({ value: t.id, label: t.label }))}
+                  />
+                  <Select
+                    label="Exam Mode"
+                    placeholder="Select mode"
+                    value={examModeId}
+                    onChange={(e) => setExamModeId(e.target.value)}
+                    options={(app.examModes || []).map((t) => ({ value: t.id, label: t.label }))}
+                  />
+                  <Input
+                    label="Date & Time"
+                    type="datetime-local"
+                    value={examAt}
+                    onChange={(e) => setExamAt(e.target.value)}
+                  />
+                  <Input label="Result" value={examResult} onChange={(e) => setExamResult(e.target.value)} />
+                  <Input label="Remarks" value={examRemarks} onChange={(e) => setExamRemarks(e.target.value)} />
+                </div>
+                <Button loading={busy} onClick={saveExam}>Save Exam Details</Button>
+              </div>
+            )}
+
+            {tab === "travel" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-3 rounded-xl border border-borderline p-4">
+                  <h3 className="text-sm font-semibold text-ink">Invitation Letter</h3>
+                  <Select
+                    label="Status"
+                    value={invStatus}
+                    onChange={(e) => setInvStatus(e.target.value)}
+                    options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await admissionsApi.updateInvitation(app.id, invStatus);
+                        toast.success("Invitation status updated");
+                        load(app.id);
+                      } catch (err) {
+                        toast.error("Failed", err instanceof Error ? err.message : "Error");
+                      }
+                    }}
+                  >
+                    Save Status
+                  </Button>
+                  <div className="pt-2">
+                    <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
+                    <input
+                      type="file"
+                      className="mt-1 block text-xs"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          await admissionsApi.uploadInvitationFile(app.id, f);
+                          toast.success("Invitation file uploaded");
+                          load(app.id);
+                        } catch (err) {
+                          toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+                        }
+                      }}
+                    />
+                    {app.invitationFileUrl && (
+                      <a
+                        href={app.invitationFileUrl}
+                        onClick={async (e) => {
+                          e.preventDefault();
+                          try { await openBlob(app.invitationFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+                        }}
+                        className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+                      >
+                        Preview Invitation File
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-borderline p-4">
+                  <h3 className="text-sm font-semibold text-ink">Visa Processing</h3>
+                  <Select
+                    label="Status"
+                    value={visaStatus}
+                    onChange={(e) => setVisaStatus(e.target.value)}
+                    options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await admissionsApi.updateVisa(app.id, visaStatus);
+                        toast.success("Visa status updated");
+                        load(app.id);
+                      } catch (err) {
+                        toast.error("Failed", err instanceof Error ? err.message : "Error");
+                      }
+                    }}
+                  >
+                    Save Status
+                  </Button>
+                  <div className="pt-2">
+                    <label className="text-xs font-medium text-ink-secondary">Upload File (max 200 KB)</label>
+                    <input
+                      type="file"
+                      className="mt-1 block text-xs"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          await admissionsApi.uploadVisaFile(app.id, f);
+                          toast.success("Visa file uploaded");
+                          load(app.id);
+                        } catch (err) {
+                          toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+                        }
+                      }}
+                    />
+                    {app.visaFileUrl && (
+                      <a
+                        href={app.visaFileUrl}
+                        onClick={async (e) => {
+                          e.preventDefault();
+                          try { await openBlob(app.visaFileUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+                        }}
+                        className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+                      >
+                        Preview Visa File
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "letter" && (
+              <div className="space-y-4 rounded-xl border border-borderline p-5 text-center">
+                <Upload className="mx-auto h-8 w-8 text-brand" />
+                <div>
+                  <p className="text-sm font-semibold text-ink">Upload Admission Letter (PDF only, max 200 KB)</p>
+                  <p className="mt-0.5 text-xs text-ink-muted">Authorized students can download this from their portal.</p>
+                </div>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="mx-auto block text-xs"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      await admissionsApi.uploadLetter(app.id, f);
+                      toast.success("Admission letter uploaded");
+                      load(app.id);
+                    } catch (err) {
+                      toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+                    }
+                  }}
+                />
+                {app.letterUrl && (
+                  <a
+                    href={app.letterUrl}
+                    onClick={async (e) => {
+                      e.preventDefault();
+                      try { await openBlob(app.letterUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                  >
+                    Preview Current Admission Letter
+                  </a>
+                )}
+              </div>
+            )}
+
+            {tab === "flight" && (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input label="Airline" value={airline} onChange={(e) => setAirline(e.target.value)} />
+                  <Input label="Flight Number" value={flightNumber} onChange={(e) => setFlightNumber(e.target.value)} />
+                  <Input label="From Airport" value={fromAirport} onChange={(e) => setFromAirport(e.target.value)} />
+                  <Input label="To Airport" value={toAirport} onChange={(e) => setToAirport(e.target.value)} />
+                  <Input label="Departure Date & Time" type="datetime-local" value={departureAt} onChange={(e) => setDepartureAt(e.target.value)} />
+                  <Input label="Ticket Reference / PNR" value={ticketRef} onChange={(e) => setTicketRef(e.target.value)} />
+                  <Select
+                    label="Ticket Status"
+                    value={ticketStatus}
+                    onChange={(e) => setTicketStatus(e.target.value)}
+                    options={TICKET_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                  />
+                </div>
+                <Button loading={busy} icon={<Plane className="h-4 w-4" />} onClick={saveFlight}>
+                  Save Flight Ticket
+                </Button>
+                {app.student?.id && (
+                  <div className="border-t border-borderline pt-3">
+                    <label className="text-xs font-medium text-ink-secondary">Upload Ticket File (max 200 KB)</label>
+                    <input
+                      type="file"
+                      className="mt-1 block text-xs"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f || !app.student?.id) return;
+                        try {
+                          await admissionsApi.uploadFlightTicketFile(app.student.id, f);
+                          toast.success("Flight ticket uploaded");
+                          load(app.id);
+                        } catch (err) {
+                          toast.error("Upload failed", err instanceof Error ? err.message : "Error");
+                        }
+                      }}
+                    />
+                    {app.student?.flightTicketUrl && (
+                      <a
+                        href={app.student.flightTicketUrl}
+                        onClick={async (e) => {
+                          e.preventDefault();
+                          try { await openBlob(app.student?.flightTicketUrl as string); } catch (err) { toast.error("Preview failed", err instanceof Error ? err.message : "Error"); }
+                        }}
+                        className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+                      >
+                        Preview Ticket File
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "history" && (
+              <div className="space-y-4">
+                {isAdmin ? (
+                  <div className="flex flex-wrap items-end gap-2 rounded-xl border border-borderline bg-slate-50/70 p-4">
+                    <div className="flex-1 min-w-[200px]">
+                      <Select
+                        label="Assign Officer"
+                        placeholder="Select employee…"
+                        value={assigneeId}
+                        onChange={(e) => setAssigneeId(e.target.value)}
+                        options={assignees.map((a) => ({ value: a.id, label: a.name }))}
+                      />
+                    </div>
+                    <Button size="sm" onClick={handleAssign}>Assign</Button>
+                    <Button size="sm" variant="danger" onClick={handleUnassign}>Unassign</Button>
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-borderline bg-slate-50/70 p-4 text-xs text-ink-secondary">
+                    Assigned officer: <span className="font-medium text-ink">{app.assignedTo?.name || "Unassigned"}</span>
+                  </p>
+                )}
+                <div className="divide-y divide-borderline rounded-xl border border-borderline">
+                  {history.length === 0 ? (
+                    <p className="p-6 text-center text-xs text-ink-muted">No assignment history yet.</p>
+                  ) : (
+                    history.map((h, i) => {
+                      const prev = (h.previousAssignee as { name?: string } | undefined)?.name;
+                      const next = (h.newAssignee as { name?: string } | undefined)?.name;
+                      const by = (h.changedBy as { name?: string } | undefined)?.name;
+                      return (
+                        <div key={String(h.id || i)} className="p-3 text-xs">
+                          <p className="font-medium text-ink">
+                            {prev || next
+                              ? `${prev || "Unassigned"} → ${next || "Unassigned"}${by ? ` by ${by}` : ""}`
+                              : String(h.action || h.event || "Assignment changed")}
+                          </p>
+                          <p className="text-ink-muted">{formatDateTime(String(h.createdAt || ""))}</p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
+
+      <Modal
+        open={replaceOpen}
+        onClose={() => setReplaceOpen(false)}
+        title="Withdraw & Replace College"
+        subtitle="Withdraws this application and creates a new one for the selected college."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReplaceOpen(false)}>Cancel</Button>
+            <Button variant="danger" onClick={handleReplace}>Confirm Replacement</Button>
+          </>
+        }
+      >
+        <Select
+          label="New Target College"
+          placeholder="Select college…"
+          value={replaceCollegeId}
+          onChange={(e) => setReplaceCollegeId(e.target.value)}
+          options={colleges.map((c) => ({ value: c.id, label: c.name }))}
+        />
+      </Modal>
+    </>
+  );
+}

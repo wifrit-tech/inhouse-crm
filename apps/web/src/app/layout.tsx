@@ -1,14 +1,24 @@
+import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import "./globals.css";
-import { Plus_Jakarta_Sans } from "next/font/google";
-import { UIProvider } from "../components/ui";
+import { ToastProvider } from "@/components/ui/ToastProvider";
+import { AuthProvider } from "@/components/AuthProvider";
 
-const plusJakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-plus-jakarta-sans", display: "swap" });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
-export const metadata = {
-  title: "CRM Workspace",
-  description: "Education consultancy CRM workspace",
+export const metadata: Metadata = {
+  title: "EduFlow CRM — Global Admissions & CRM Platform",
+  description: "Soft, premium, module-wise CRM & Study-Abroad Admissions frontend.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body className={plusJakarta.variable}><UIProvider>{children}</UIProvider></body></html>;
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={inter.variable}>
+      <body className="min-h-screen bg-canvas font-sans text-ink antialiased">
+        <ToastProvider>
+          <AuthProvider>{children}</AuthProvider>
+        </ToastProvider>
+      </body>
+    </html>
+  );
 }

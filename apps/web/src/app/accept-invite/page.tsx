@@ -1,91 +1,94 @@
-﻿"use client";
-import { useState } from "react";
-import { api, csrfFetch } from "../../lib/api";
-import { Button, Input, safeUserMessage, useToast } from "../../components/ui";
-export default function AcceptInvitePage() {
+"use client";
+
+import React, { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { authApi } from "@/lib/api";
+import { useToast } from "@/components/ui/ToastProvider";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Card } from "@/components/ui/Card";
+import { useAuth } from "@/components/AuthProvider";
+import { passwordPolicyError } from "@/lib/cn";
+
+function AcceptInviteForm() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const toast = useToast();
+  const { refresh } = useAuth();
+  const [token, setToken] = useState(params.get("token") || "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
+  const [loading, setLoading] = useState(false);
+
+  const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token =
-      new URLSearchParams(window.location.search).get("token") ?? "";
-    setError("");
-    if (password !== confirmPassword) {
-      setError("Password and confirm password do not match.");
+    const policyError = passwordPolicyError(password);
+    if (policyError) {
+      toast.error("Password does not meet policy", policyError);
       return;
     }
-    if (busy) return;
-    setBusy(true);
-    try {
-      const r = await csrfFetch(`${api}/api/auth/accept-invite`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, password, confirmPassword }),
-        credentials: "include",
-      });
-      const body = (await r.json()) as { message?: string };
-      if (!r.ok) {
-        const message = safeUserMessage(body.message, "Unable to accept this invitation.");
-        setError(message);
-        toast({ title: message, tone: "error" });
-        return;
-      }
-      const success = safeUserMessage(body.message, "Invitation accepted and you are now signed in.");
-      setMessage(success);
-      toast({ title: success, tone: "success" });
-    } catch {
-      setError("Unable to contact the server. Please try again.");
-      toast({ title: "Unable to contact the server. Please try again.", tone: "error" });
-    } finally {
-      setBusy(false);
+    if (password !== confirmPassword) {
+      toast.error("Passwords do not match");
+      return;
     }
-  }
+    setLoading(true);
+    try {
+      await authApi.acceptInvite({ token: token.trim(), password, confirmPassword });
+      await refresh();
+      toast.success("Invitation accepted", "Your account is now active.");
+      router.push("/");
+    } catch (err) {
+      toast.error("Could not accept invite", err instanceof Error ? err.message : "Invalid link.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <main className="mx-auto max-w-md px-6 py-20">
-      <h1 className="text-3xl font-semibold">Join your organization</h1>
-      <p className="mt-2 text-slate-600">
-        Set a strong password to accept your invitation.
-      </p>
-      <form className="mt-6 space-y-4" onSubmit={submit}>
-        <Input
-            label="New password"
-            className="p-3"
-            type="password"
-            autoComplete="new-password"
-            minLength={12}
+    <div className="flex min-h-screen items-center justify-center bg-canvas p-4">
+      <Card className="w-full max-w-md p-7 shadow-floating">
+        <h1 className="text-xl font-semibold text-ink">Accept your invitation</h1>
+        <p className="mt-1 text-sm text-ink-secondary">
+          Create a strong password to activate your EduFlow CRM workspace account.
+        </p>
+        <form onSubmit={onSubmit} className="mt-5 space-y-4">
+          <Input
+            label="Invite token"
             required
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <Input
+            label="New password"
+            type="password"
+            required
+            minLength={12}
+            hint="12+ characters with upper, lower, number & special character"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-        <Input
+          <Input
             label="Confirm password"
-            className="p-3"
             type="password"
-            autoComplete="new-password"
-            minLength={12}
             required
+            minLength={12}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
           />
-        <p className="text-xs text-slate-500">
-          Use at least 12 characters with upper and lower case, a number, and a
-          symbol.
-        </p>
-        {error && (
-          <p role="alert" className="text-red-700">
-            {error}
-          </p>
-        )}
-        {message ? (
-          <p role="status">{message}</p>
-        ) : (
-          <Button type="submit" loading={busy}>Accept invitation</Button>
-        )}
-      </form>
-    </main>
+          <Button type="submit" loading={loading} className="w-full" size="lg">
+            Activate Account
+          </Button>
+        </form>
+      </Card>
+    </div>
+  );
+}
+
+export default function AcceptInvitePage() {
+  return (
+    <Suspense>
+      <AcceptInviteForm />
+    </Suspense>
   );
 }

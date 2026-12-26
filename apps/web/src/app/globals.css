@@ -1,63 +1,36 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-@theme {
-  --color-primary: #0f6b64;
-  --color-primary-hover: #0b5752;
-  --color-primary-soft: #e6f4f2;
-  --color-neutral-950: #0f172a;
-  --color-neutral-800: #1e293b;
-  --color-neutral-700: #334155;
-  --color-neutral-500: #64748b;
-  --color-neutral-300: #cbd5e1;
-  --color-neutral-100: #f1f5f9;
-  --color-neutral-50: #f8fafc;
-  --color-success: #15803d;
-  --color-success-soft: #dcfce7;
-  --color-warning: #b45309;
-  --color-warning-soft: #fef3c7;
-  --color-danger: #b91c1c;
-  --color-danger-soft: #fee2e2;
-  --color-info: #0369a1;
-  --color-info-soft: #e0f2fe;
-  --color-sidebar: #0f172a;
-  --color-sidebar-text: #cbd5e1;
-  --color-sidebar-active: #0f6b64;
-  --text-2xs: 0.75rem;
-  --text-xs: 0.875rem;
-  --text-sm: 1rem;
-  --text-md: 1.25rem;
-  --text-lg: 1.5rem;
-  --text-xl: 1.875rem;
-  --text-2xl: 2.25rem;
-  --radius-control: 0.625rem;
-  --radius-card: 1rem;
-  --radius-panel: 1.5rem;
-  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.05);
-  --shadow-raised: 0 8px 24px rgb(15 23 42 / 0.07);
-  --shadow-overlay: 0 20px 48px rgb(15 23 42 / 0.14);
-  --breakpoint-mobile: 22.5rem;
-  --breakpoint-tablet: 48rem;
-  --breakpoint-desktop: 64rem;
-  --breakpoint-wide: 90rem;
+@layer base {
+  html,
+  body {
+    background-color: #f7f8fa;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    border-color: #e8ecf2;
+  }
 }
 
-:root {
-  color-scheme: light;
-  --background: var(--color-neutral-50);
-  --foreground: var(--color-neutral-950);
-  --navy: var(--color-sidebar);
-  --primary: var(--color-primary);
-  --font-ui: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", Arial, sans-serif;
+/* Soft thin scrollbars matching Figma aesthetic */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-* { box-sizing: border-box; }
-html { background: var(--background); }
-body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-ui); font-feature-settings: "ss01" on; }
-button, input, select, textarea { font: inherit; }
-button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-::selection { background: #dbeafe; color: #172554; }
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }

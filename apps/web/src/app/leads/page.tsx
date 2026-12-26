@@ -1,0 +1,368 @@
+"use client";
+
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import {
+  CalendarClock,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  Search,
+  Sparkles,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { KpiCard } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { Select } from "@/components/ui/Input";
+import { useToast } from "@/components/ui/ToastProvider";
+import { leadsApi } from "@/lib/api";
+import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
+import { formatDate } from "@/lib/cn";
+import { LeadModal } from "@/features/leads/LeadModal";
+import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
+import type { LeadRecord } from "@/lib/types";
+
+function LeadsContent() {
+  const toast = useToast();
+  const params = useSearchParams();
+
+  const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [stats, setStats] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState(params.get("search") || "");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingLead, setEditingLead] = useState<LeadRecord | null>(null);
+  const [activeLead, setActiveLead] = useState<LeadRecord | null>(null);
+
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+  const [counsellors, setCounsellors] = useState<Array<{ id: string; name: string }>>([]);
+  const [assignToId, setAssignToId] = useState("");
+  const [bulkStatusOpen, setBulkStatusOpen] = useState(false);
+  const [newBulkStatus, setNewBulkStatus] = useState("CONTACTED");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [listRes, statsRes] = await Promise.all([
+        leadsApi.list({
+          page,
+          limit: 20,
+          search: search.trim() || undefined,
+          status: statusFilter || undefined,
+        }),
+        leadsApi.stats().catch(() => null),
+      ]);
+      const parsed = unwrapList<LeadRecord>(listRes);
+      setLeads(parsed.items);
+      setTotalPages(Number(parsed.meta?.totalPages ?? 1));
+      if (statsRes) {
+        const s = unwrapData<Record<string, unknown>>(statsRes) || {};
+        setStats((s.summary as Record<string, number>) || (s as Record<string, number>));
+      }
+    } catch (err) {
+      toast.error("Could not load leads", err instanceof Error ? err.message : "Error");
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, statusFilter, toast]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const openBulkAssign = async () => {
+    try {
+      const res = await leadsApi.assignableCounsellors();
+      setCounsellors(unwrapList<{ id: string; name: string }>(res).items);
+    } catch (err) {
+      setCounsellors([]);
+      toast.error("Could not load counsellors", err instanceof Error ? err.message : "Error");
+    }
+    setBulkAssignOpen(true);
+  };
+
+  const submitBulkAssign = async () => {
+    if (!assignToId) {
+      toast.error("Select a counsellor");
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await leadsApi.bulkAssign({ leadIds: selectedIds, assignedToId: assignToId });
+      const data = unwrapData<{ succeeded?: unknown[]; failed?: Array<{ message?: string }> }>(res);
+      const failed = data?.failed || [];
+      if (failed.length) {
+        toast.error("Some leads could not be assigned", `${selectedIds.length - failed.length} assigned, ${failed.length} failed. ${failed[0]?.message || ""}`);
+      } else {
+        toast.success("Leads assigned", `${selectedIds.length} lead(s) updated.`);
+      }
+      setBulkAssignOpen(false);
+      setSelectedIds([]);
+      load();
+    } catch (err) {
+      toast.error("Bulk assign failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const submitBulkStatus = async () => {
+    setBulkBusy(true);
+    try {
+      await leadsApi.bulkStatus({
+        leadIds: selectedIds,
+        status: newBulkStatus,
+      });
+      toast.success("Statuses updated", `${selectedIds.length} lead(s) updated.`);
+      setBulkStatusOpen(false);
+      setSelectedIds([]);
+      load();
+    } catch (err) {
+      toast.error("Bulk status failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const qs = new URLSearchParams();
+      if (search.trim()) qs.set("search", search.trim());
+      if (statusFilter) qs.set("status", statusFilter);
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      await saveBlob(`/api/crm/leads/export${suffix}`, "leads.csv");
+      toast.success("Leads exported");
+    } catch (err) {
+      toast.error("Export failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const columns: Column<LeadRecord>[] = [
+    {
+      key: "name",
+      header: "Lead",
+      render: (r) => (
+        <div>
+          <p className="font-medium text-ink">{r.name || r.fullName || "Unnamed"}</p>
+          <p className="text-xs text-ink-muted">{r.email || "—"}</p>
+        </div>
+      ),
+    },
+    { key: "phone", header: "Phone", render: (r) => r.phone || "—" },
+    { key: "source", header: "Source", render: (r) => r.source || "—" },
+    { key: "state", header: "State", render: (r) => r.state || "—" },
+    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+    {
+      key: "assigned",
+      header: "Counsellor",
+      render: (r) => r.assignedTo?.name || <span className="text-ink-muted">Unassigned</span>,
+    },
+    { key: "created", header: "Created", render: (r) => formatDate(r.createdAt) },
+  ];
+
+  return (
+    <AppShell>
+      <PageHeader
+        title="Leads & Follow-ups"
+        subtitle="Track student inquiries, assign counsellors, import CSV lists, and convert leads."
+        actions={
+          <>
+            <Link href="/leads/import">
+              <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />}>
+                Import CSV
+              </Button>
+            </Link>
+            <Button variant="secondary" loading={exporting} icon={<Download className="h-4 w-4" />} onClick={handleExport}>
+              Export
+            </Button>
+            <Button
+              icon={<Plus className="h-4 w-4" />}
+              onClick={() => {
+                setEditingLead(null);
+                setModalOpen(true);
+              }}
+            >
+              Add New Lead
+            </Button>
+          </>
+        }
+      />
+
+      <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard label="Total Leads" value={stats.totalLeads ?? stats.total ?? leads.length} icon={<Users className="h-4 w-4" />} tone="indigo" />
+        <KpiCard label="New Today" value={stats.newToday ?? stats.new ?? 0} icon={<Sparkles className="h-4 w-4" />} tone="sky" />
+        <KpiCard label="Follow-ups Due" value={stats.followUpsDueToday ?? stats.followUpsDue ?? stats.overdueFollowUps ?? 0} icon={<CalendarClock className="h-4 w-4" />} tone="amber" />
+        <KpiCard label="Converted" value={stats.converted ?? 0} icon={<CheckCircle2 className="h-4 w-4" />} tone="emerald" />
+      </div>
+
+      {/* Filter & Bulk Bar */}
+      <div className="mb-4 flex flex-col gap-3 rounded-card border border-borderline bg-white p-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" />
+            <input
+              type="text"
+              placeholder="Search name, phone, email…"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/15"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="">All Statuses</option>
+            <option value="NEW">New</option>
+            <option value="CONTACTED">Contacted</option>
+            <option value="QUALIFIED">Qualified</option>
+            <option value="FOLLOW_UP">Follow-up</option>
+            <option value="CONVERTED">Converted</option>
+            <option value="LOST">Lost</option>
+          </select>
+        </div>
+
+        {selectedIds.length > 0 && (
+          <div className="flex items-center gap-2 rounded-lg bg-brand-soft px-3 py-1.5">
+            <span className="text-xs font-semibold text-brand">{selectedIds.length} selected</span>
+            <Button size="sm" variant="secondary" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={openBulkAssign}>
+              Bulk Assign
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setBulkStatusOpen(true)}>
+              Bulk Status
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <DataTable
+        columns={columns}
+        rows={leads}
+        rowKey={(r) => r.id}
+        loading={loading}
+        selectable
+        selectedIds={selectedIds}
+        onToggleRow={(id) =>
+          setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+        }
+        onToggleAll={(checked) => setSelectedIds(checked ? leads.map((l) => l.id) : [])}
+        onRowClick={(row) => setActiveLead(row)}
+      />
+
+      {totalPages > 1 && (
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <span className="text-xs text-ink-secondary">
+            Page {page} of {totalPages}
+          </span>
+          <Button variant="secondary" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
+
+      <LeadModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onSaved={load}
+        lead={editingLead}
+      />
+
+      <LeadDetailDrawer
+        lead={activeLead}
+        onClose={() => setActiveLead(null)}
+        onEdit={(l) => {
+          setEditingLead(l);
+          setModalOpen(true);
+        }}
+        onChanged={load}
+      />
+
+      <Modal
+        open={bulkAssignOpen}
+        onClose={() => setBulkAssignOpen(false)}
+        title="Bulk Assign Leads"
+        subtitle={`Assign ${selectedIds.length} selected lead(s) to a counsellor.`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" disabled={bulkBusy} onClick={() => setBulkAssignOpen(false)}>Cancel</Button>
+            <Button loading={bulkBusy} onClick={submitBulkAssign}>Assign Leads</Button>
+          </>
+        }
+      >
+        <Select
+          label="Counsellor"
+          placeholder="Select counsellor"
+          value={assignToId}
+          onChange={(e) => setAssignToId(e.target.value)}
+          options={counsellors.map((c) => ({ value: c.id, label: c.name }))}
+        />
+      </Modal>
+
+      <Modal
+        open={bulkStatusOpen}
+        onClose={() => setBulkStatusOpen(false)}
+        title="Bulk Update Status"
+        subtitle={`Update status for ${selectedIds.length} selected lead(s).`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" disabled={bulkBusy} onClick={() => setBulkStatusOpen(false)}>Cancel</Button>
+            <Button loading={bulkBusy} onClick={submitBulkStatus}>Update Status</Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Select
+            label="New Status"
+            value={newBulkStatus}
+            onChange={(e) => setNewBulkStatus(e.target.value)}
+            options={[
+              { value: "NEW", label: "New" },
+              { value: "CONTACTED", label: "Contacted" },
+              { value: "QUALIFIED", label: "Qualified" },
+              { value: "FOLLOW_UP", label: "Follow-up" },
+              { value: "CONVERTED", label: "Converted" },
+            ]}
+          />
+        </div>
+      </Modal>
+    </AppShell>
+  );
+}
+
+export default function LeadsPage() {
+  return (
+    <Suspense>
+      <LeadsContent />
+    </Suspense>
+  );
+}
