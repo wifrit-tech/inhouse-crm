@@ -78,16 +78,19 @@ test("duplicate identity checks normalize phone first, then email, and report al
   assert.doesNotThrow(() => assertNoAgentStudentDuplicates([]));
 });
 
-test("Org Admin has read-only access and Admission mutation requires agents:manage", () => {
+test("Org Admin manages Agent Students and Admission mutation requires agents:manage", () => {
   assert.equal(isAgentStudentReadAllowed("CRM_ORGANIZATION_ADMIN", undefined), true);
   assert.equal(isAgentStudentReadAllowed("ADMISSION", "NONE"), true);
   assert.equal(isAgentStudentReadAllowed("ADMISSION", "ALL"), true);
   requireAgentStudentReadAccess("CRM_ORGANIZATION_ADMIN", undefined);
-  assert.throws(() => requireAgentStudentCreateAccess("CRM_ORGANIZATION_ADMIN", "ALL"), ApiError);
+  assert.doesNotThrow(() => requireAgentStudentCreateAccess("CRM_ORGANIZATION_ADMIN", undefined));
+  assert.throws(() => requireAgentStudentCreateAccess("COUNSELLOR", "ALL"), ApiError);
   assert.throws(() => requireAgentStudentCreateAccess("ADMISSION", "NONE"), ApiError);
   assert.doesNotThrow(() => requireAgentStudentCreateAccess("ADMISSION", "ALL"));
-  assert.throws(() => requireAgentStudentManageAccess("CRM_ORGANIZATION_ADMIN", "ALL"), ApiError);
-  assert.throws(() => requireAgentStudentStatusAccess({ role: "CRM_ORGANIZATION_ADMIN", permissionScope: "ALL", userId: "admin", assignedEmployeeId: "employee" }), (error: unknown) => error instanceof ApiError && error.status === 403);
+  assert.doesNotThrow(() => requireAgentStudentManageAccess("CRM_ORGANIZATION_ADMIN", undefined));
+  assert.throws(() => requireAgentStudentManageAccess("COUNSELLOR", "ALL"), ApiError);
+  assert.doesNotThrow(() => requireAgentStudentStatusAccess({ role: "CRM_ORGANIZATION_ADMIN", userId: "admin", assignedEmployeeId: "employee" }));
+  assert.throws(() => requireAgentStudentStatusAccess({ role: "COUNSELLOR", permissionScope: "ALL", userId: "employee", assignedEmployeeId: "employee" }), (error: unknown) => error instanceof ApiError && error.status === 404);
   assert.throws(() => requireAgentStudentStatusAccess({ role: "ADMISSION", permissionScope: "NONE", userId: "employee-b", assignedEmployeeId: "employee-a" }), (error: unknown) => error instanceof ApiError && error.status === 404);
   assert.doesNotThrow(() => requireAgentStudentStatusAccess({ role: "ADMISSION", permissionScope: "NONE", userId: "employee-a", assignedEmployeeId: "employee-a" }));
   assert.doesNotThrow(() => requireAgentStudentStatusAccess({ role: "ADMISSION", permissionScope: "ALL", userId: "manager", assignedEmployeeId: "employee-a" }));

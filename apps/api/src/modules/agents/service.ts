@@ -1,3 +1,4 @@
+import type { LookupFieldKey } from "@crm/shared";
 import { z } from "zod";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
@@ -87,16 +88,26 @@ export const assertAgentCollegeInOrganization = async (
   if (!college) throw new ApiError(400, "VALIDATION_ERROR", "Choose a college from your organization.");
 };
 
-export const agentReferenceData = async (organizationId: string) => {
-  const [countries, colleges, agents, states, branches, admissionEmployees] = await Promise.all([
+/** Active values of the category the admin bound to the student status field; empty until it is bound. */
+const studentStatusOptions = async (organizationId: string) => {
+  const fieldKey: LookupFieldKey = "student.status";
+  const binding = await tenantPrisma.fieldBinding.findUnique({ where: { organizationId_fieldKey: { organizationId, fieldKey } }, select: { category: true } });
+  if (!binding) return [];
+  return tenantPrisma.lookupValue.findMany({ where: { organizationId, category: binding.category, isActive: true }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }], select: { id: true, code: true, label: true } });
+};
+
+/** onlyAssigneeId limits the assignee options to one employee. */
+export const agentReferenceData = async (organizationId: string, onlyAssigneeId?: string) => {
+  const [countries, colleges, agents, states, branches, admissionEmployees, studentStatuses] = await Promise.all([
     tenantPrisma.country.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     tenantPrisma.college.findMany({ where: { organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     tenantPrisma.agent.findMany({ where: { organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, company: true, handledBy: true, countryId: true, collegeId: true } }),
     tenantPrisma.state.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, countryId: true } }),
     tenantPrisma.branch.findMany({ where: { organizationId, isActive: true }, orderBy: { branchName: "asc" }, select: { id: true, branchName: true, stateId: true } }),
-    tenantPrisma.user.findMany({ where: { organizationId, role: "ADMISSION", status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    tenantPrisma.user.findMany({ where: { organizationId, role: "ADMISSION", status: "ACTIVE", ...(onlyAssigneeId ? { id: onlyAssigneeId } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    studentStatusOptions(organizationId),
   ]);
-  return { countries, colleges, agents, states, branches, admissionEmployees };
+  return { countries, colleges, agents, states, branches, admissionEmployees, studentStatuses };
 };
 
 export const writeAgentAudit = (tx: Prisma.TransactionClient, organizationId: string,

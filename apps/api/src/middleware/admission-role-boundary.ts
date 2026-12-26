@@ -11,6 +11,20 @@ export const isAdmissionRoleSecurityApiAllowed = (method: string, path: string) 
   return method === "DELETE" && (path === "/api/auth/sessions" || /^\/api\/auth\/sessions\/[^/]+$/.test(path));
 };
 
+/** Only what the Agent Students page uses. The routes still limit staff without agents:manage to their own work. */
+const isAdmissionAgentStudentApiAllowed = (method: string, path: string) => {
+  if (method === "GET") return [
+    "/api/organization/admissions/agents/reference-data",
+    "/api/organization/admissions/agent-students",
+    "/api/organization/admissions/agent-students/import/batches",
+    "/api/organization/admissions/agent-students/duplicate-review",
+  ].includes(path);
+  if (method === "POST") return ["/api/organization/admissions/agent-students", "/api/organization/admissions/agent-students/import"].includes(path)
+    || /^\/api\/organization\/admissions\/agent-students\/[^/]+\/reassign$/.test(path)
+    || /^\/api\/organization\/admissions\/agent-students\/duplicate-review\/[^/]+\/(attach|reject)$/.test(path);
+  return method === "PATCH" && /^\/api\/organization\/admissions\/agent-students\/[^/]+$/.test(path);
+};
+
 export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionRoleSecurityApiAllowed(method, path)) return true;
   if (method === "GET" && path === "/api/csrf") return true;
@@ -33,6 +47,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/[^/]+\/documents\/[^/]+\/file$/.test(path)) return true;
   if (method === "POST" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(letter|invitation\/file|visa\/file)$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket$/.test(path)) return true;
+  if (isAdmissionAgentStudentApiAllowed(method, path)) return true;
   return ["GET", "POST"].includes(method) && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket\/file$/.test(path);
 };
 

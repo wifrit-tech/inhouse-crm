@@ -2,7 +2,7 @@ import { normalizeLeadEmail, normalizeLeadPhone } from "@crm/shared";
 import type { Prisma as PrismaTypes } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
-import { findAgentStudentIdentityMatches, classifyAgentStudentCsvMatches, resolveAgentStudentCsvReferences, mapAgentStudentCsvRowToInput, createAgentStudentInTransaction, agentStudentReferenceWhere, type AgentStudentMatch } from "./student-service.js";
+import { canManageAgentStudents, findAgentStudentIdentityMatches, classifyAgentStudentCsvMatches, resolveAgentStudentCsvReferences, mapAgentStudentCsvRowToInput, createAgentStudentInTransaction, agentStudentReferenceWhere, type AgentStudentMatch } from "./student-service.js";
 
 export type AgentStudentCsvRow = { rowNumber: number; values: Record<string, string> };
 export type AgentStudentCsvResult = { summary: { batchId: string; total: number; imported: number; review: number; invalid: number; failed: number } };
@@ -39,7 +39,7 @@ export const createAgentStudentImport = async (input: {
   sourceFileName: string; defaultAgentId: string; defaultAssigneeId: string; rows: AgentStudentCsvRow[];
   ipAddress?: string; userAgent?: string;
 }): Promise<AgentStudentCsvResult> => {
-  if (input.actorRole !== "ADMISSION" || (!input.permissionScope || input.permissionScope === "NONE") && input.defaultAssigneeId !== input.actorUserId)
+  if (!canManageAgentStudents(input.actorRole, input.permissionScope) && (input.actorRole !== "ADMISSION" || input.defaultAssigneeId !== input.actorUserId))
     throw new ApiError(403, "FORBIDDEN", "Only an Agent manager or the uploading Admission employee can import Agent Students.");
   const tally = { imported: 0, review: 0, invalid: 0, failed: 0 };
   const batchId = await tenantTransaction(input.organizationId, async (tx) => {
@@ -135,16 +135,44 @@ export const getAgentStudentImportBatch = async (input: { organizationId: string
   return batch;
 };
 
-export const listAgentStudentDuplicateReviews = (input: { organizationId: string; userId: string; role: string; permissionScope?: string; page: number; pageSize: number }) => {
-  const where = { organizationId: input.organizationId, status: "PENDING" as const,
-    ...((input.role === "ADMISSION" && (!input.permissionScope || input.permissionScope === "NONE")) ? { row: { batch: { uploadedById: input.userId } } } : {}),
-  };
-  return tenantPrisma.agentStudentDuplicateReview.findMany({ where, include: { row: { include: { batch: true } }, matchedStudent: { select: { id: true, fullName: true, phone: true, email: true, registrationId: true, agentId: true } }, matchedLead: { select: { id: true, name: true, phone: true, email: true } } }, orderBy: { createdAt: "asc" }, skip: (input.page - 1) * input.pageSize, take: input.pageSize });
+/**
+ * Rows an Admission employee without agents:manage must leave to a manager. They may resolve a row
+ * only when every pending match is a student already assigned to them.
+ */
+const rowsNeedingManager = async (client: Pick<PrismaTypes.TransactionClient, "agentStudentDuplicateReview">, input: { organizationId: string; userId: string; rowIds: string[] }) => {
+  const pending = await client.agentStudentDuplicateReview.findMany({
+    where: { organizationId: input.organizationId, rowId: { in: input.rowIds }, status: "PENDING" },
+    select: { rowId: true, matchedStudent: { select: { agentAdmissionAssigneeId: true } }, row: { select: { batch: { select: { defaultAssigneeId: true } } } } },
+  });
+  return new Set(pending.filter((review) => review.matchedStudent?.agentAdmissionAssigneeId !== input.userId || review.row.batch.defaultAssigneeId !== input.userId).map((review) => review.rowId));
 };
 
-export const attachAgentStudentDuplicateReview = (input: { organizationId: string; reviewId: string; actorUserId: string; ipAddress?: string; userAgent?: string }) => tenantTransaction(input.organizationId, async (tx) => {
+const assertRowResolvable = async (tx: PrismaTypes.TransactionClient, input: { organizationId: string; userId: string; rowId: string }) => {
+  if ((await rowsNeedingManager(tx, { organizationId: input.organizationId, userId: input.userId, rowIds: [input.rowId] })).size)
+    throw new ApiError(403, "MANAGER_REQUIRED", "You can resolve only duplicates of students assigned to you. This one stays pending for your organization admin or an Agent manager.");
+};
+
+export const listAgentStudentDuplicateReviews = async (input: { organizationId: string; userId: string; role: string; permissionScope?: string; page: number; pageSize: number }) => {
+  const canManage = canManageAgentStudents(input.role, input.permissionScope);
+  const where = { organizationId: input.organizationId, status: "PENDING" as const,
+    ...(!canManage ? { row: { batch: { uploadedById: input.userId } } } : {}),
+  };
+  const reviews = await tenantPrisma.agentStudentDuplicateReview.findMany({ where, include: { row: { include: { batch: true } }, matchedStudent: { select: { id: true, fullName: true, phone: true, email: true, registrationId: true, agentId: true } }, matchedLead: { select: { id: true, name: true, phone: true, email: true } } }, orderBy: { createdAt: "asc" }, skip: (input.page - 1) * input.pageSize, take: input.pageSize });
+  if (canManage) return reviews.map((review) => ({ ...review, canResolve: true }));
+  const needsManager = await rowsNeedingManager(tenantPrisma as unknown as PrismaTypes.TransactionClient, { organizationId: input.organizationId, userId: input.userId, rowIds: reviews.map(({ rowId }) => rowId) });
+  // The matched record may belong to someone else, so show only enough to recognize it.
+  return reviews.map((review) => ({
+    ...review,
+    canResolve: !needsManager.has(review.rowId),
+    matchedStudent: review.matchedStudent && { id: review.matchedStudent.id, fullName: review.matchedStudent.fullName, registrationId: review.matchedStudent.registrationId },
+    matchedLead: review.matchedLead && { id: review.matchedLead.id, name: review.matchedLead.name },
+  }));
+};
+
+export const attachAgentStudentDuplicateReview = (input: { organizationId: string; reviewId: string; actorUserId: string; ownStudentsOnly: boolean; ipAddress?: string; userAgent?: string }) => tenantTransaction(input.organizationId, async (tx) => {
   const review = await tx.agentStudentDuplicateReview.findFirst({ where: { id: input.reviewId, organizationId: input.organizationId, status: "PENDING" }, include: { row: { include: { batch: true } }, matchedStudent: { select: { id: true, phone: true, email: true, agentId: true, agentAdmissionAssigneeId: true, agentAssignmentCancelledAt: true } } } });
   if (!review) throw new ApiError(404, "NOT_FOUND", "Pending duplicate review not found.");
+  if (input.ownStudentsOnly) await assertRowResolvable(tx, { organizationId: input.organizationId, userId: input.actorUserId, rowId: review.rowId });
   const claimed = await tx.agentStudentDuplicateReview.updateMany({ where: { id: review.id, organizationId: input.organizationId, status: "PENDING" }, data: { status: "ATTACHED", resolvedById: input.actorUserId, resolvedAt: new Date() } });
   if (claimed.count !== 1) throw new ApiError(409, "REVIEW_ALREADY_RESOLVED", "This duplicate review has already been resolved.");
   if (!review.matchedStudent) throw new ApiError(409, "LEAD_MATCH_REQUIRES_DECISION", "This row matches a Lead only. No Student was created; choose a future Lead handling policy before attaching it.");
@@ -171,9 +199,10 @@ export const attachAgentStudentDuplicateReview = (input: { organizationId: strin
   return updated;
 });
 
-export const rejectAgentStudentDuplicateReview = (input: { organizationId: string; reviewId: string; actorUserId: string }) => tenantTransaction(input.organizationId, async (tx) => {
+export const rejectAgentStudentDuplicateReview = (input: { organizationId: string; reviewId: string; actorUserId: string; ownStudentsOnly: boolean }) => tenantTransaction(input.organizationId, async (tx) => {
   const review = await tx.agentStudentDuplicateReview.findFirst({ where: { id: input.reviewId, organizationId: input.organizationId, status: "PENDING" }, include: { row: { include: { batch: true } } } });
   if (!review) throw new ApiError(404, "NOT_FOUND", "Pending duplicate review not found.");
+  if (input.ownStudentsOnly) await assertRowResolvable(tx, { organizationId: input.organizationId, userId: input.actorUserId, rowId: review.rowId });
   const resolvedAt = new Date();
   await tx.agentStudentDuplicateReview.updateMany({ where: { rowId: review.rowId, organizationId: input.organizationId, status: "PENDING" }, data: { status: "REJECTED", resolvedById: input.actorUserId, resolvedAt } });
   const updated = { id: review.id, status: "REJECTED" as const, resolvedAt };

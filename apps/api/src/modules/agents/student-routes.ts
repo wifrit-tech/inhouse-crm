@@ -8,6 +8,7 @@ import { getUserEffectivePermissionScope } from "../../lib/access/effective-perm
 import { sendResponse } from "../../lib/response.js";
 import {
   agentStudentCreateSchema,
+  canManageAgentStudents,
   createAgentStudent,
   getAgentStudent,
   listActiveAdmissionAssignees,
@@ -100,7 +101,7 @@ export const resolveAgentStudentAccess = access;
 
 agentStudentRouter.post(
   "/",
-  withTenant("agents:manage"),
+  withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
     requireAgentStudentCreateAccess(a.role, a.permissionScope);
@@ -129,21 +130,12 @@ agentStudentRouter.post(
 );
 
 const canManageAgents = (a: Awaited<ReturnType<typeof access>>) =>
-  a.role === "ADMISSION" &&
-  Boolean(a.permissionScope && a.permissionScope !== "NONE");
-const requireAdmissionImportRole = (a: Awaited<ReturnType<typeof access>>) => {
-  if (a.role !== "ADMISSION")
-    throw new ApiError(
-      403,
-      "FORBIDDEN",
-      "Organization Admin cannot import or resolve Agent Student duplicates.",
-    );
-};
+  canManageAgentStudents(a.role, a.permissionScope);
 const requireOwnOrManagerImportAccess = (
   a: Awaited<ReturnType<typeof access>>,
   uploaderId: string,
 ) => {
-  requireAdmissionImportRole(a);
+  requireAgentStudentReadAccess(a.role, a.permissionScope);
   if (!canManageAgents(a) && a.userId !== uploaderId)
     throw new ApiError(404, "NOT_FOUND", "Import record not found.");
 };
@@ -166,7 +158,7 @@ agentStudentRouter.post(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
-    requireAdmissionImportRole(a);
+    requireAgentStudentReadAccess(a.role, a.permissionScope);
     const upload = await parseLeadImportMultipart(req);
     let parsedCsv;
     try {
@@ -294,7 +286,7 @@ agentStudentRouter.post(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
-    requireAdmissionImportRole(a);
+    requireAgentStudentReadAccess(a.role, a.permissionScope);
     const review = await importReviewUploader(
       a.organizationId,
       String(req.params.reviewId),
@@ -306,6 +298,7 @@ agentStudentRouter.post(
       organizationId: a.organizationId,
       reviewId: review.id,
       actorUserId: a.userId,
+      ownStudentsOnly: !canManageAgents(a),
       ipAddress: req.ip,
       userAgent: req.get("user-agent") ?? undefined,
     });
@@ -318,7 +311,7 @@ agentStudentRouter.post(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
-    requireAdmissionImportRole(a);
+    requireAgentStudentReadAccess(a.role, a.permissionScope);
     const review = await importReviewUploader(
       a.organizationId,
       String(req.params.reviewId),
@@ -330,6 +323,7 @@ agentStudentRouter.post(
       organizationId: a.organizationId,
       reviewId: review.id,
       actorUserId: a.userId,
+      ownStudentsOnly: !canManageAgents(a),
     });
     sendResponse(res, 200, "Duplicate review rejected.", result);
   }),
@@ -361,7 +355,7 @@ agentStudentRouter.get(
 
 agentStudentRouter.get(
   "/assignees",
-  withTenant("agents:manage"),
+  withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
     requireAgentStudentManageAccess(a.role, a.permissionScope);
@@ -377,7 +371,7 @@ agentStudentRouter.get(
 
 agentStudentRouter.post(
   "/:studentId/reassign",
-  withTenant("agents:manage"),
+  withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
     requireAgentStudentManageAccess(a.role, a.permissionScope);
@@ -407,12 +401,7 @@ agentStudentRouter.patch(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await access(req);
-    if (a.role !== "ADMISSION")
-      throw new ApiError(
-        403,
-        "FORBIDDEN",
-        "Organization Admin cannot update Agent Student admission status.",
-      );
+    requireAgentStudentReadAccess(a.role, a.permissionScope);
     const parsed = statusUpdateSchema.safeParse(req.body);
     if (!parsed.success)
       throw new ApiError(

@@ -61,7 +61,7 @@ test("Agent AuditLog metadata records the actor role", async () => {
   });
 });
 
-test("Organization Admin remains unable to update or reassign Agent Students", () => {
-  assert.throws(() => requireAgentStudentManageAccess("CRM_ORGANIZATION_ADMIN", "ALL"), ApiError);
-  assert.throws(() => requireAgentStudentStatusAccess({ role: "CRM_ORGANIZATION_ADMIN", permissionScope: "ALL", userId: "admin-a", assignedEmployeeId: "employee-a" }), ApiError);
+test("Organization Admin can update and reassign Agent Students without a separate grant", () => {
+  assert.doesNotThrow(() => requireAgentStudentManageAccess("CRM_ORGANIZATION_ADMIN", undefined));
+  assert.doesNotThrow(() => requireAgentStudentStatusAccess({ role: "CRM_ORGANIZATION_ADMIN", userId: "admin-a", assignedEmployeeId: "employee-a" }));
 });

@@ -718,27 +718,25 @@ export const buildAgentStudentStatusEligibilityWhere = (
   },
 });
 
+/** The Organization Admin by role, or Admission employees holding agents:manage. */
+export const canManageAgentStudents = (
+  role: string,
+  permissionScope: string | undefined,
+) =>
+  role === "CRM_ORGANIZATION_ADMIN" ||
+  (role === "ADMISSION" &&
+    Boolean(permissionScope && permissionScope !== "NONE"));
+
 export const requireAgentStudentStatusAccess = (input: {
   role: string;
   permissionScope?: string;
   userId: string;
   assignedEmployeeId: string | null;
 }) => {
-  if (
-    input.role === "ADMISSION" &&
-    input.permissionScope &&
-    input.permissionScope !== "NONE"
-  )
-    return;
+  if (canManageAgentStudents(input.role, input.permissionScope)) return;
   if (input.role === "ADMISSION" && input.assignedEmployeeId === input.userId)
     return;
-  throw new ApiError(
-    input.role === "CRM_ORGANIZATION_ADMIN" ? 403 : 404,
-    input.role === "CRM_ORGANIZATION_ADMIN" ? "FORBIDDEN" : "NOT_FOUND",
-    input.role === "CRM_ORGANIZATION_ADMIN"
-      ? "Organization Admin cannot update Agent Student admission status."
-      : "Agent Student not found.",
-  );
+  throw new ApiError(404, "NOT_FOUND", "Agent Student not found.");
 };
 
 export const updateAgentStudentStatusInTransaction = async (
@@ -979,11 +977,11 @@ export const requireAgentStudentManageAccess = (
   role: string,
   permissionScope: string | undefined,
 ) => {
-  if (role !== "ADMISSION" || !permissionScope || permissionScope === "NONE")
+  if (!canManageAgentStudents(role, permissionScope))
     throw new ApiError(
       403,
       "FORBIDDEN",
-      "Only Admission users with agents:manage can manage Agent Student assignments.",
+      "Only the Organization Admin or Admission employees with agents:manage can manage Agent Student assignments.",
     );
 };
 

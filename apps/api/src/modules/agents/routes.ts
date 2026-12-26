@@ -19,6 +19,7 @@ import {
 } from "./service.js";
 import { resolveAgentStudentAccess } from "./student-routes.js";
 import {
+  canManageAgentStudents,
   listAgentStudents,
   requireAgentStudentReadAccess,
 } from "./student-service.js";
@@ -125,7 +126,11 @@ agentRouter.get(
   withTenant(),
   asyncRoute(async (req, res) => {
     await getAgentActor(req);
-    const data = await agentReferenceData(auth(req).organizationId);
+    const a = await resolveAgentStudentAccess(req);
+    const data = await agentReferenceData(
+      a.organizationId,
+      canManageAgentStudents(a.role, a.permissionScope) ? undefined : a.userId,
+    );
     sendResponse(res, 200, "Agent form reference data retrieved.", data);
   }),
 );

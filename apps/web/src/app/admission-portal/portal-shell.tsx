@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { FileText, GraduationCap, LayoutDashboard, LogOut, Shield } from "lucide-react";
+import { FileText, GraduationCap, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { cn } from "@/lib/cn";
 
 const items = [
   { label: "Dashboard", href: "/admission-portal", icon: LayoutDashboard },
   { label: "Applications", href: "/admission-portal/applications", icon: FileText },
+  { label: "Agent Students", href: "/admission-portal/agent-students", icon: Users },
   { label: "Security/Password", href: "/settings/security", icon: Shield },
 ];
 
@@ -18,7 +19,7 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const router = useRouter();
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
-  const title = pathname.startsWith("/admission-portal/applications") ? "Applications" : "Dashboard";
+  const title = items.find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href))?.label ?? "Dashboard";
 
   useEffect(() => {
     if (loading) return;
