@@ -4,6 +4,7 @@ const apiOrigin = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  transpilePackages: ["@crm/shared"],
   images: { unoptimized: true },
   async rewrites() {
     return [

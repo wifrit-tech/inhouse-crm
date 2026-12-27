@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { passwordPolicyError } from "./password.ts";
 import { ASSIGNABLE_ROLES } from "./roles.ts";
 /**
  * Accepts any email address from any domain (e.g. @gmail.com, @yopmail.com,
@@ -16,18 +17,10 @@ export const loginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(1024),
 });
-export const passwordSchema = z
-  .string()
-  .min(12)
-  .max(128)
-  .regex(/[a-z]/)
-  .regex(/[A-Z]/)
-  .regex(/[0-9]/)
-  .regex(/[^A-Za-z0-9]/)
-  .refine(
-    (value) => new TextEncoder().encode(value).length <= 72,
-    "Password must be at most 72 UTF-8 bytes",
-  );
+export const passwordSchema = z.string().superRefine((value, ctx) => {
+  const message = passwordPolicyError(value);
+  if (message) ctx.addIssue({ code: "custom", message });
+});
 export const tokenPasswordSchema = z.object({
   token: z.string().min(32).max(512),
   password: passwordSchema,

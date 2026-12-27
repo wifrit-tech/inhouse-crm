@@ -1,3 +1,4 @@
+import { PASSWORD_MIN_LENGTH } from "@crm/shared";
 import swaggerJSDoc, { type Options } from "swagger-jsdoc";
 
 type Schema = Record<string, unknown>;
@@ -823,8 +824,8 @@ const definition = {
           token: { type: "string", minLength: 32 },
           password: {
             type: "string",
-            minLength: 12,
-            maxLength: 128,
+            minLength: PASSWORD_MIN_LENGTH,
+            maxLength: 72,
             format: "password",
             example: "ExamplePassword!123",
           },

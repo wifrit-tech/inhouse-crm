@@ -8,6 +8,7 @@ import {
   loginSchema,
   mfaCodeSchema,
   mfaDisableSchema,
+  PASSWORD_HINT,
   passwordSchema,
   tokenPasswordSchema,
 } from "@crm/shared";
@@ -313,7 +314,7 @@ authRouter.post(
     if (!channel && !passwordSchema.safeParse(password).success) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
-        message: "Use 12 to 72 characters with an uppercase letter, a lowercase letter, a number and a special character.",
+        message: `Choose a stronger password. ${PASSWORD_HINT}`,
       });
       return;
     }

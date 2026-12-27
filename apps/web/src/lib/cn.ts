@@ -59,17 +59,6 @@ export function statusLabelOf(value: StatusRef): string {
   return value.label || value.code || "";
 }
 
-/** Matches backend passwordSchema (packages/shared/src/auth.ts). */
-export function passwordPolicyError(password: string): string {
-  if (password.length < 12) return "Password must be at least 12 characters.";
-  if (!/[a-z]/.test(password)) return "Password must include a lowercase letter.";
-  if (!/[A-Z]/.test(password)) return "Password must include an uppercase letter.";
-  if (!/[0-9]/.test(password)) return "Password must include a number.";
-  if (!/[^A-Za-z0-9]/.test(password)) return "Password must include a special character.";
-  if (new TextEncoder().encode(password).length > 72) return "Password must be at most 72 bytes.";
-  return "";
-}
-
 /** Shared India-specific phone check matching backend schema */
 export function isValidIndiaPhone(raw: string): boolean {
   const digits = raw.replace(/[\s\-()]/g, "").replace(/^\+/, "");

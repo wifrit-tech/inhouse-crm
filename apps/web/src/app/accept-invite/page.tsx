@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card } from "@/components/ui/Card";
 import { useAuth } from "@/components/AuthProvider";
-import { passwordPolicyError } from "@/lib/cn";
+import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, passwordPolicyError } from "@crm/shared/password";
 
 function AcceptInviteForm() {
   const params = useSearchParams();
@@ -63,8 +63,8 @@ function AcceptInviteForm() {
             label="New password"
             type="password"
             required
-            minLength={12}
-            hint="12+ characters with upper, lower, number & special character"
+            minLength={PASSWORD_MIN_LENGTH}
+            hint={PASSWORD_HINT}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
@@ -72,7 +72,7 @@ function AcceptInviteForm() {
             label="Confirm password"
             type="password"
             required
-            minLength={12}
+            minLength={PASSWORD_MIN_LENGTH}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
           />
