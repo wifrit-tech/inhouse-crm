@@ -5,14 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, passwordPolicyError } from "@crm/shared/password";
 import { authApi } from "@/lib/api";
-import { ApiError } from "@/lib/api-client";
+import { isBadLinkError } from "@/lib/api-client";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card } from "@/components/ui/Card";
-
-/** The API's answers to a token that is expired, already used, or not a real token. */
-const BAD_LINK_CODES = ["INVALID_LINK", "VALIDATION_ERROR"];
 
 function ResetPasswordForm() {
   const token = useSearchParams().get("token")?.trim() ?? "";
@@ -40,7 +37,7 @@ function ResetPasswordForm() {
       toast.success("Password reset", "Please sign in with your new password.");
       router.push("/login");
     } catch (err) {
-      if (err instanceof ApiError && BAD_LINK_CODES.includes(err.code ?? ""))
+      if (isBadLinkError(err))
         setLinkError("This reset link has expired or was already used. Links work once, for 30 minutes. Request a new one.");
       else toast.error("Reset failed", err instanceof Error ? err.message : "Please try again.");
     } finally {
