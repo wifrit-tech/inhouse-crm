@@ -20,11 +20,8 @@ import {
   uploadStudentDocumentToCloudinary,
   type CloudinaryDocumentMetadata,
 } from "./cloudinary-storage.js";
-import {
-  resolveStudentFile,
-  storeStudentFile,
-  type ParsedUpload,
-} from "./upload.js";
+import { removeStoredFile, storeStudentFile } from "./stored-file.js";
+import { MAX_PAYMENT_PROOF_BYTES, type ParsedUpload } from "./upload.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -870,12 +867,13 @@ const assertProofAllowed = async (tx: Tx, organizationId: string, studentId: str
     throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been submitted. Check the number and try again.");
 };
 
-export const addPaymentProof = (
+export const addPaymentProof = async (
   organizationId: string,
   userId: string,
   upload: ParsedUpload,
-) =>
-  tenantTransaction(organizationId, async (tx) => {
+) => {
+  // Refuse a bad request before uploading. The upload itself runs outside a transaction because it can be slow.
+  const proof = await tenantTransaction(organizationId, async (tx) => {
     const student = await requireStudent(tx, organizationId, userId);
     const stage =
       upload.fields.stage === "REMAINING" ? "REMAINING" : "REGISTRATION";
@@ -890,16 +888,38 @@ export const addPaymentProof = (
       throw new ApiError(400, "FILE_REQUIRED", "Choose a file to upload.");
     const { utr, paidOn } = requireProofReference(upload.fields);
 
+    await assertProofAllowed(tx, organizationId, student.id, stage, utr);
+    return { student, stage, amount, utr, paidOn } as const;
+  });
+  const { fileKey } = await storeStudentFile({
+    organizationId,
+    studentId: proof.student.id,
+    file: upload.file,
+    maxBytes: MAX_PAYMENT_PROOF_BYTES,
+  });
+  return savePaymentProof(organizationId, userId, upload, { ...proof, fileKey }).catch(async (error: unknown) => {
+    await removeStoredFile(fileKey);
+    throw error;
+  });
+};
+
+const savePaymentProof = (
+  organizationId: string,
+  userId: string,
+  upload: ParsedUpload,
+  { student, stage, amount, utr, paidOn, fileKey }: {
+    student: { id: string };
+    stage: "REGISTRATION" | "REMAINING";
+    amount: number;
+    utr: string;
+    paidOn: Date;
+    fileKey: string;
+  },
+) =>
+  tenantTransaction(organizationId, async (tx) => {
     // Two uploads at once must not both create the first payment for this stage.
     await lockStudentPayments(tx, organizationId, student.id);
     await assertProofAllowed(tx, organizationId, student.id, stage, utr);
-    const fileKey = await storeStudentFile({
-      organizationId,
-      studentId: student.id,
-      folder: "payments",
-      fileName: upload.fileName,
-      file: upload.file,
-    });
     const existing = await tx.payment.findFirst({
       where: { organizationId, studentId: student.id, stage },
       orderBy: { attemptNo: "desc" },
@@ -991,11 +1011,6 @@ export const getStudentFile = (
       select: { proofFileKey: true },
     });
     if (!file) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    const path = file.proofFileKey
-      ? resolveStudentFile(file.proofFileKey)
-      : null;
-    if (!path) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    return {
-      path,
-    };
+    if (!file.proofFileKey) throw new ApiError(404, "NOT_FOUND", "File not found.");
+    return file;
   });

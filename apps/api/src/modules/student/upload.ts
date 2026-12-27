@@ -1,13 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { extname, relative, resolve, sep } from "node:path";
-import {
-  mkdir,
-  open,
-  readFile,
-  realpath,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { open, readFile, realpath, stat } from "node:fs/promises";
 import type { Request, RequestHandler, Response } from "express";
 import Busboy from "busboy";
 import multer, { MulterError } from "multer";
@@ -67,11 +59,6 @@ export const detectStudentDocumentType = (
 const storageRoot = resolve(
   process.env.STUDENT_UPLOAD_DIR ?? resolve(process.cwd(), "uploads"),
 );
-
-const safeExtension = (fileName: string) => {
-  const extension = extname(fileName).toLowerCase();
-  return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : "";
-};
 
 export type ParsedUpload = {
   fileName: string;
@@ -253,7 +240,7 @@ export const parseSingleFile = (
           new ApiError(
             413,
             "FILE_TOO_LARGE",
-            options.studentDocument
+            options.studentDocument && maxBytes === MAX_STUDENT_DOCUMENT_BYTES
               ? "Please reduce the file to 200 KB or less and upload it again."
               : `File is too large (max ${Math.floor(maxBytes / 1024)} KB).`,
           ),
@@ -303,7 +290,7 @@ export const parseSingleFile = (
           new ApiError(
             413,
             "FILE_TOO_LARGE",
-            options.studentDocument
+            options.studentDocument && maxBytes === MAX_STUDENT_DOCUMENT_BYTES
               ? "Please reduce the file to 200 KB or less and upload it again."
               : `File is too large (max ${Math.floor(maxBytes / 1024)} KB).`,
           ),
@@ -338,29 +325,6 @@ export const parseSingleFile = (
     });
     req.pipe(parser);
   });
-
-export const storeStudentFile = async (input: {
-  organizationId: string;
-  studentId: string;
-  folder: "documents" | "payments";
-  fileName: string;
-  file: Buffer;
-}) => {
-  const extension = safeExtension(input.fileName);
-  const relativeKey = [
-    "student",
-    input.organizationId,
-    input.studentId,
-    input.folder,
-    `${randomUUID()}${extension}`,
-  ].join("/");
-  const target = resolve(storageRoot, relativeKey);
-  if (!target.startsWith(`${storageRoot}${sep}`))
-    throw new ApiError(400, "INVALID_FILE", "The file path is invalid.");
-  await mkdir(resolve(target, ".."), { recursive: true });
-  await writeFile(target, input.file);
-  return relativeKey;
-};
 
 export const resolveStudentFile = (fileKey: string) => {
   const target = resolve(storageRoot, fileKey);
@@ -441,7 +405,8 @@ export const readLegacyStudentDocumentForImport = async (
   }
 };
 
-export const readStudentPreviewFile = async (fileKey: string) => {
+/** Reads a file saved on the local disk before files moved to Cloudinary. */
+export const readLocalStudentFile = async (fileKey: string) => {
   const path = resolveStudentFile(fileKey);
   if (!path) return null;
   try {
@@ -456,12 +421,15 @@ export const readStudentPreviewFile = async (fileKey: string) => {
       return null;
     const file = await readFile(resolvedPath);
     const detected = detectStudentDocumentType(file);
-    if (!detected || ![".pdf", ".jpg", ".png"].includes(detected.extension))
-      return null;
-    return { file, mimeType: detected.mimeType };
+    return detected && { file, ...detected };
   } catch {
     return null;
   }
+};
+
+export const readStudentPreviewFile = async (fileKey: string) => {
+  const local = await readLocalStudentFile(fileKey);
+  return local && [".pdf", ".jpg", ".png"].includes(local.extension) ? local : null;
 };
 
 export const sendStudentPreview = async (res: Response, fileKey: string, download = false) => {
@@ -478,20 +446,9 @@ export const sendStudentPreview = async (res: Response, fileKey: string, downloa
 };
 
 export const sendStudentDownload = async (res: Response, fileKey: string, fileName?: string) => {
-  const path = resolveStudentFile(fileKey);
-  if (!path) throw new ApiError(404, "NOT_FOUND", "File not found.");
-  try {
-    const [rootPath, resolvedPath] = await Promise.all([realpath(storageRoot), realpath(path)]);
-    if (!resolvedPath.startsWith(`${rootPath}${sep}`) || !(await stat(resolvedPath)).isFile())
-      throw new ApiError(404, "NOT_FOUND", "File not found.");
-    const file = await readFile(resolvedPath);
-    const detected = detectStudentDocumentType(file);
-    if (!detected) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    const name = (fileName ?? fileKey.split("/").at(-1) ?? "download").replace(/["\\\r\n]/g, "_");
-    res.set({ "Content-Type": detected.mimeType, "Content-Disposition": `attachment; filename="${name}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
-    res.send(file);
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw new ApiError(404, "NOT_FOUND", "File not found.");
-  }
+  const local = await readLocalStudentFile(fileKey);
+  if (!local) throw new ApiError(404, "NOT_FOUND", "File not found.");
+  const name = (fileName ?? fileKey.split("/").at(-1) ?? "download").replace(/["\\\r\n]/g, "_");
+  res.set({ "Content-Type": local.mimeType, "Content-Disposition": `attachment; filename="${name}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
+  res.send(local.file);
 };

@@ -1,5 +1,5 @@
 # Payment verification
-**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Accounts and Student portal
+**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Accounts and Student portal
 
 ## 1. What it does
 Students upload registration payment amount and proof through the existing private storage flow. Users with `payments:verify` review submitted proofs. Students see the status and rejection remarks and can submit a replacement after rejection.
@@ -34,7 +34,7 @@ Upload multipart fields are `stage`, positive `amount`, `utr`, `paidOn` (not in 
 - Proof upload notifies active same-organization Accounts users. Decisions notify the student and linked counsellor; rejection includes the reason.
 - The list returns `submittedAt`: the latest proof upload time, falling back to `paidOn`, then `createdAt`.
 - Re-upload resets a rejected/pending payment to pending and clears prior decision remarks.
-- Payment proofs are signature-checked PDF/JPG/PNG uploads capped at 2 MB and stored privately. Each upload is recorded in the existing `PaymentProof` table; the legacy file key remains on `Payment` for existing preview code. Accounts list responses expose only `hasProof`, never the private storage key.
+- Payment proofs are signature-checked PDF/JPG/PNG uploads capped at 2 MB and stored privately in Cloudinary; see [Student documents](student-documents.md) for the format and for older local files. Each upload is recorded in the existing `PaymentProof` table; the same file key is kept on `Payment` for previews. The file is uploaded after the first check and removed again if the payment cannot be saved. Accounts list responses expose only `hasProof`, never the private storage key.
 - The Accounts Verify control is disabled until the reviewer opens the proof. The API independently enforces proof, active reviewer, same-tenant scope, required UTR/amount, and single pending-to-decision transition.
 - A normalized verified registration UTR is unique within an organization. The service checks before writing and migration `20261223150000_verified_registration_utr_unique` adds race-safe enforcement.
 - Approval creates a student-visible `StudentUpdate`, confirms registration, hands off eligible college applications, and notifies the student and counsellor with the decision date/time in IST. Rejection requires a reason and allows proof replacement.
@@ -77,3 +77,4 @@ Use the test database only (`crm_permissions_test`) after it is set up. Verify a
 - 2026-12-26: Payment read routes also accept `payments:verify`, added `submittedAt`, and moved the review modal to a shared component for the [Accounts portal](accounts-portal.md). No migration.
 - 2026-12-26: Payments are created only when a student submits proof of at least ₹0.01; registration no longer adds an empty row. Removed the `NOT_SUBMITTED` filter and an unused approval function in the admissions service. No migration and no existing rows changed.
 - 2026-12-26: UTR and payment date are now required for proofs, and reused UTRs are refused at upload. Added online payments through [Razorpay payment links](razorpay-payments.md).
+- 2026-12-27: Payment proofs are stored in Cloudinary instead of on the API server, and a student's own proof now opens in the browser instead of downloading.

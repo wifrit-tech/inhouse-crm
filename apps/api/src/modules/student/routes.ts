@@ -11,7 +11,7 @@ import {
   parseStudentDocumentUpload,
 } from "./upload.js";
 import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
-import { sendStudentPreview } from "./upload.js";
+import { sendStoredFile } from "./stored-file.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { registrationLetterPdf } from "./registration-letter.js";
 
@@ -201,7 +201,7 @@ studentRouter.get(
           ? app?.visaFileKey
           : app?.letterFileKey;
     if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentPreview(res, key, req.query.download === "1");
+    await sendStoredFile(res, key, req.query.download === "1");
   }),
 );
 
@@ -217,7 +217,7 @@ studentRouter.get(
     });
     if (!student?.ticketFileKey)
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentPreview(res, student.ticketFileKey, req.query.download === "1");
+    await sendStoredFile(res, student.ticketFileKey, req.query.download === "1");
   }),
 );
 
@@ -342,7 +342,7 @@ studentRouter.get(
 studentRouter.get(
   "/me/payments/:id/proof",
   withTenant(),
-  asyncRoute(async (req, res, next) => {
+  asyncRoute(async (req, res) => {
     requireInternalWorkspace(req);
     const { organizationId, userId } = actor(req);
     const file = await service.getStudentFile(
@@ -351,11 +351,8 @@ studentRouter.get(
       "payment",
       String(req.params.id),
     );
-    if (!("path" in file) || typeof file.path !== "string")
+    if (!("proofFileKey" in file))
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    res.type("application/octet-stream");
-    res.download(file.path, "payment-proof", (error) => {
-      if (error) next(error);
-    });
+    await sendStoredFile(res, file.proofFileKey);
   }),
 );

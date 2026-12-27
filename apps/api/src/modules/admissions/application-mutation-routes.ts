@@ -1,11 +1,10 @@
 import { type Router } from "express";
-import { unlink } from "node:fs/promises";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
-import { parseSingleFile, resolveStudentFile, storeStudentFile, sendStudentPreview, detectStudentDocumentType } from "../student/upload.js";
-import { sendStudentDocumentPreview } from "../student/cloudinary-storage.js";
+import { parseSingleFile, detectStudentDocumentType } from "../student/upload.js";
+import { removeStoredFile, sendStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket } from "./service.js";
 import { account, admissionEmployee, asyncRoute, organizationAdmin, examSchema, statusSchema, ticketSchema, travelStatusSchema } from "./route-support.js";
 
@@ -166,11 +165,9 @@ for (const kind of ["invitation", "visa"] as const) {
           "Visa file upload is available after the invitation is received.",
         );
       const upload = await parseSingleFile(req, { studentDocument: true });
-      const fileKey = await storeStudentFile({
+      const { fileKey } = await storeStudentFile({
         organizationId: a.organizationId,
         studentId: application.studentId,
-        folder: "documents",
-        fileName: upload.fileName,
         file: upload.file,
       });
       try {
@@ -258,8 +255,7 @@ for (const kind of ["invitation", "visa"] as const) {
             });
         });
       } catch (error) {
-        const path = resolveStudentFile(fileKey);
-        if (path) await unlink(path).catch(() => undefined);
+        await removeStoredFile(fileKey);
         throw error;
       }
       sendResponse(res, 201, `${kind} file uploaded.`, {
@@ -282,7 +278,7 @@ for (const kind of ["invitation", "visa"] as const) {
       const key =
         application?.[`${kind}FileKey` as "invitationFileKey" | "visaFileKey"];
       if (!key) throw new ApiError(404, "NOT_FOUND", `${kind} file not found.`);
-      await sendStudentPreview(res, key);
+      await sendStoredFile(res, key);
     }),
   );
 }
@@ -352,11 +348,9 @@ router.post(
     });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
     const upload = await parseSingleFile(req, { studentDocument: true });
-    const fileKey = await storeStudentFile({
+    const { fileKey } = await storeStudentFile({
       organizationId: a.organizationId,
       studentId: student.id,
-      folder: "documents",
-      fileName: upload.fileName,
       file: upload.file,
     });
     try {
@@ -447,8 +441,7 @@ router.post(
           });
       });
     } catch (error) {
-      const path = resolveStudentFile(fileKey);
-      if (path) await unlink(path).catch(() => undefined);
+      await removeStoredFile(fileKey);
       throw error;
     }
     sendResponse(res, 201, "Flight ticket file uploaded.", {
@@ -493,7 +486,7 @@ router.get(
     });
     if (!student?.ticketFileKey)
       throw new ApiError(404, "NOT_FOUND", "Flight ticket file not found.");
-    await sendStudentPreview(res, student.ticketFileKey);
+    await sendStoredFile(res, student.ticketFileKey);
   }),
 );
 
@@ -541,11 +534,9 @@ router.post(
         "CONFIGURATION_ERROR",
         "Admission letter document type is not configured.",
       );
-    const fileKey = await storeStudentFile({
+    const { fileKey, asset } = await storeStudentFile({
       organizationId: a.organizationId,
       studentId: application.studentId,
-      folder: "documents",
-      fileName: upload.fileName,
       file: upload.file,
     });
     try {
@@ -602,7 +593,9 @@ router.post(
             docTypeId: type.id,
             kind: "UPLOAD",
             version: (previous?.version ?? 0) + 1,
+            // The application finds its letter by this value, so it is kept with the Cloudinary details.
             fileKey,
+            ...asset,
             fileName: upload.fileName,
             mimeType: detected.mimeType,
             uploadedById: a.userId,
@@ -673,8 +666,7 @@ router.post(
       });
       sendResponse(res, 201, "Admission letter uploaded.", result);
     } catch (error) {
-      const path = resolveStudentFile(fileKey);
-      if (path) await unlink(path).catch(() => undefined);
+      await removeStoredFile(fileKey);
       throw error;
     }
   }),

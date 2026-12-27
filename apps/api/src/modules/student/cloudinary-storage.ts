@@ -71,15 +71,18 @@ export const uploadStudentDocumentToCloudinary = async (input: {
   organizationId: string;
   studentId: string;
   documentId?: string;
-  fileName: string;
+  fileName?: string;
   file: Buffer;
   extension: string;
+  /** Defaults to the 200 KB limit for documents uploaded by students. */
+  maxBytes?: number;
 }): Promise<CloudinaryDocumentMetadata> => {
-  if (input.file.length > MAX_STUDENT_DOCUMENT_BYTES) {
+  const maxBytes = input.maxBytes ?? MAX_STUDENT_DOCUMENT_BYTES;
+  if (input.file.length > maxBytes) {
     throw new ApiError(
       413,
       "FILE_TOO_LARGE",
-      "Please reduce the file to 200 KB or less and upload it again.",
+      `Please reduce the file to ${Math.floor(maxBytes / 1024)} KB or less and upload it again.`,
     );
   }
   const detected = detectStudentDocumentType(input.file);
@@ -159,14 +162,16 @@ export const destroyCloudinaryStudentDocument = async (
   }
 };
 
-export const sendCloudinaryStudentPreview = async (
-  res: Response,
-  document: {
-    cloudinaryPublicId: string | null;
-    cloudinaryResourceType: string | null;
-    cloudinaryFormat: string | null;
-    fileName?: string;
-  },
+type CloudinaryFileReference = {
+  cloudinaryPublicId: string | null;
+  cloudinaryResourceType: string | null;
+  cloudinaryFormat: string | null;
+  fileName?: string;
+};
+
+/** Fetches a private file with a short-lived signed URL. The URL is never returned to the browser. */
+export const readCloudinaryFile = async (
+  document: CloudinaryFileReference,
   download = false,
 ) => {
   if (
@@ -227,8 +232,17 @@ export const sendCloudinaryStudentPreview = async (
   if (!detected || (!download && ![".pdf", ".jpg", ".png"].includes(detected.extension))) {
     throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
   }
+  return { file, mimeType: detected.mimeType };
+};
+
+export const sendCloudinaryStudentPreview = async (
+  res: Response,
+  document: CloudinaryFileReference,
+  download = false,
+) => {
+  const { file, mimeType } = await readCloudinaryFile(document, download);
   res.set({
-    "Content-Type": detected.mimeType,
+    "Content-Type": mimeType,
     "Content-Disposition": download ? `attachment; filename="${(document.fileName ?? "download").replace(/["\\/\r\n]/g, "_")}"` : "inline",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-store",

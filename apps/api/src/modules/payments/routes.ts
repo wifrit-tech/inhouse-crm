@@ -4,7 +4,7 @@ import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { sendResponse } from "../../lib/response.js";
 import { tenantPrisma } from "../../lib/prisma.js";
-import { sendStudentPreview } from "../student/upload.js";
+import { sendStoredFile } from "../student/stored-file.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import {
   listAccountPayments,
@@ -61,7 +61,7 @@ paymentsRouter.get(
       (item) => item.id === String(req.params.paymentId),
     );
     if (!row?.proofFileKey) return res.sendStatus(404);
-    await sendStudentPreview(res, row.proofFileKey);
+    await sendStoredFile(res, row.proofFileKey);
   }),
 );
 paymentsRouter.patch(

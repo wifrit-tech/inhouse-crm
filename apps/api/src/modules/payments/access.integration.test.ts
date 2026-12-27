@@ -7,6 +7,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client.js";
+import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
@@ -175,7 +176,8 @@ test("payment reads accept payments:read or payments:verify inside the caller's 
   }
 });
 
-test("a payment is created only when a student submits proof of at least ₹0.01", async () => {
+test("a payment is created only when a student submits proof of at least ₹0.01", async (t) => {
+  useFakeCloudinary(t);
   const organizationId = randomUUID();
   const counsellor = randomUUID(), admission = randomUUID(), accounts = randomUUID(), oldUser = randomUUID();
   const leadId = randomUUID(), agentId = randomUUID(), branchId = randomUUID();
@@ -315,8 +317,6 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     assert.equal(approve.status, 400);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    const files = resolveStudentFile(`student/${organizationId}`);
-    if (files) await rm(files, { recursive: true, force: true });
     await inOrg(organizationId, async (tx) => {
       const where = { organizationId };
       for (const model of ["agentStudentImportRow", "agentStudentImportBatch", "notification", "auditLog", "paymentProof", "payment", "student", "agent", "lead", "branch", "roleGrant", "refreshToken", "user"])
