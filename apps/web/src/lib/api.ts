@@ -480,7 +480,8 @@ export const paymentsApi = {
 
 export const orgApi = {
   branchesRef: () => apiRequest("/api/organization/branches/reference-data"),
-  branches: () => apiRequest("/api/organization/branches"),
+  branches: (query: { search: string; stateId: string; status: string; page: number }) =>
+    apiRequest("/api/organization/branches", { query }),
   createBranch: (body: Record<string, unknown>) =>
     apiRequest("/api/organization/branches", { method: "POST", body }),
   updateBranch: (id: string, body: Record<string, unknown>) =>

@@ -868,11 +868,14 @@ model Branch {
   pincode                String?
   contactNumber          String?
   email                  String?
+  openingDate            DateTime?               @db.Date
+  branchTypeId           String?
   isActive               Boolean                 @default(true)
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   manager                User?                   @relation("BranchManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  branchType             LookupValue?            @relation("BranchType", fields: [branchTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
   areas                  BranchArea[]
   leadCursors             BranchLeadAssignmentCursor[]
   state                  State                   @relation(fields: [stateId], references: [id], onDelete: Restrict)
@@ -895,6 +898,7 @@ model Branch {
   @@unique([id, organizationId, stateId])
   @@index([organizationId, stateId])
   @@index([organizationId, managerId])
+  @@index([organizationId, branchTypeId])
 }
 
 model College {
@@ -1561,6 +1565,7 @@ model LookupValue {
   paymentVerificationDecisions       PaymentVerification[] @relation("PaymentVerificationDecision")
   paymentLedgerStages                PaymentLedger[]       @relation("PaymentLedgerStage")
   studentUpdateTypes                 StudentUpdate[]       @relation("StudentUpdateType")
+  branchTypes                        Branch[]              @relation("BranchType")
 
   @@unique([id, organizationId])
   @@unique([organizationId, category, code])

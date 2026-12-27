@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-27
+- Branches now have Phone, Address, Opening Date and Branch Type, with one form for adding and editing. The Branches table shows the Branch ID and has search, State and Status filters, pages, and Deactivate and Activate buttons. `GET /api/organization/branches` now returns pages instead of a plain list. Also fixed: clearing a branch field was ignored, and renaming a branch to a title already in use caused a server error. Needs migration `20261227120000_branch_opening_date_type`, which also adds the "Counsellor" branch type to existing organizations.
 - Added three database commands. `npm run db:setup` creates the local database from migrations and adds demo data with test logins. `npm run db:pull` backs up the local database and replaces it with a copy of Neon. `npm run db:verify` compares the two. The first two only change a database on localhost, and Neon is only read. New settings in `.env.example`: `MIGRATION_DATABASE_URL`, `LOCAL_ADMIN_DATABASE_URL`, `NEON_ADMIN_DATABASE_URL`, `DEMO_USER_PASSWORD`, and the `SMTP_*` values the API already required. Database dumps are now ignored by Git. No application code, schema or migration change.
 - Fixed `npm run build` failing after a fresh install: the web app's `react-dom` in `package-lock.json` is now 19.3.1, the same as `react`. Replaced all rows in `sample-leads-import.csv` with made-up data; the columns are unchanged.
 

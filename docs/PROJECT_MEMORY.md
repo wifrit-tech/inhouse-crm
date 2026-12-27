@@ -108,6 +108,9 @@
 - Country creation maps duplicate ISO-code constraints to HTTP 409. College dashboard list refreshes are independent from employee-directory loading; employee permission failures display in the assignment panel, and that panel supports Escape and close buttons.
 - Built-in organization admins receive ALL college permissions when INTERNAL role grants are seeded; other built-in roles default to NONE and custom roles can be granted organization-wide access.
 
+## Branches
+- `GET /api/organization/branches` is paginated (10 by default), so code that needs every branch must page through it. Branch types are `LookupValue` rows in the fixed category `branch_type`, not a field binding. `BranchesTab.tsx` loads its own data; the Org Hub page only receives the count.
+
 ## Lookup values
 - `LookupValue` CRUD is mounted at `/api/organization/lookups`; list requires `lookups:read`, mutations require `lookups:manage`, and category/code uniqueness, filters, tenant transaction audit logs, and organization scope use the existing schema.
 - Lookup permissions are available in SAAS and INTERNAL workspaces. Built-in organization admins receive ALL; other built-in roles default to NONE when role seeding runs. Existing organizations require grant backfill if their role grants predate these permission codes.

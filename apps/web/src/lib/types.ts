@@ -339,8 +339,13 @@ export interface CollegeRecord {
 
 export interface BranchRecord {
   id: string;
+  branchNumber: number;
   branchName: string;
   stateId: string;
+  contactNumber?: string | null;
+  openingDate?: string | null;
+  branchTypeId?: string | null;
+  branchType?: { id: string; label: string } | null;
   city?: string | null;
   address?: string | null;
   pincode?: string | null;
@@ -359,6 +364,12 @@ export interface BranchRecord {
       normalizedValue?: string;
     }>;
   }>;
+}
+
+export interface BranchReferenceData {
+  states: Array<{ id: string; name: string }>;
+  employees: Array<{ id: string; name: string }>;
+  branchTypes: Array<{ id: string; label: string }>;
 }
 
 export interface EmployeeRecord {
