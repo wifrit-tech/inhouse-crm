@@ -83,6 +83,40 @@ export interface LeadRecord {
   nextFollowUpAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  priority?: string;
+  /** Only in INTERNAL workspaces, and only for users who may view clashes. */
+  clashCount?: number;
+  lastClashAt?: string | null;
+}
+
+export type LeadClashChannel = "MANUAL" | "CSV_IMPORT" | "META" | "GOOGLE" | "WHATSAPP" | "WEBSITE";
+
+/** Who created a clashed lead. All empty when an old lead has no stored creator. */
+export interface LeadCreator {
+  id: string;
+  createdAt?: string;
+  createdBy?: { id: string; name: string } | null;
+  /** The integration that created the lead, if one did. */
+  createdVia?: string | null;
+  assignedTo?: { id: string; name: string } | null;
+}
+
+/** A row of the Clash Leads page. */
+export interface ClashLeadRecord extends LeadRecord {
+  createdBy?: LeadCreator["createdBy"];
+  createdVia?: string | null;
+  latestAttempt?: LeadClashAttempt | null;
+}
+
+/** One blocked attempt to add a lead that already exists. */
+export interface LeadClashAttempt {
+  id: string;
+  channel: LeadClashChannel;
+  matchedField: "PHONE" | "EMAIL" | "PHONE_AND_EMAIL";
+  submitted?: { name?: string; phone?: string; email?: string; course?: string; campaign?: string } | null;
+  createdAt: string;
+  /** Empty for integrations. */
+  attemptedBy?: { id: string; name: string } | null;
 }
 
 export interface FollowUpRecord {

@@ -36,6 +36,7 @@ The shared resolver foundation in `apps/api/src/lib/access/effective-permissions
 | Edit leads and manage follow-ups | `leads:update` |
 | Assign leads | `leads:assign` |
 | Mark leads lost or record a decline outcome | `leads:mark-lost` |
+| Clash Leads page and history (INTERNAL workspaces only) | `leads:clash-view` and `leads:read` |
 | Reports | `reports:read` |
 | Lead imports | `leads:import`; create operations also require `leads:create` |
 | Lead exports | `leads:export` |
@@ -48,6 +49,8 @@ The shared resolver foundation in `apps/api/src/lib/access/effective-permissions
 The dashboard reads effective grants from `/api/auth/me`; each API request checks current database grants. Missing custom-role grants do not inherit built-in-role grants. Role settings expose all catalog permissions, defaulting missing entries to `NONE`. The Organization Admin role is omitted from employee role choices.
 
 After deployment, run `npm run db:deploy` to add `security:mfa` and `security:sessions` rows to `RoleGrant` for existing organizations. It uses `ON CONFLICT DO NOTHING`; it does not update existing built-in grant rows or touch `CustomRoleGrant`.
+
+`leads:clash-view` is shown as "Clash Leads: View". Only the Organization Admin has it by default; an admin can grant it to other roles. It never opens more leads: results are limited by both this scope and the `leads:read` scope. SAAS workspaces do not list it and cannot grant it.
 
 ## Test coverage
 

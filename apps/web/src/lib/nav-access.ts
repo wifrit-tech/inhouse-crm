@@ -9,6 +9,8 @@ interface Access {
 interface PageRule {
   /** Any one of these is enough. */
   permissions?: readonly string[];
+  /** Every one of these is needed. */
+  allPermissions?: readonly string[];
   /** Built-in roles the API accepts, whatever permissions others hold. Empty means no staff. */
   roles?: readonly string[];
   /** The API refuses SAAS workspaces, including their admins. */
@@ -25,6 +27,7 @@ const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
  */
 const STAFF_PAGES: Record<string, PageRule> = {
   "/leads": { permissions: ["leads:read"] },
+  "/clash-leads": { allPermissions: ["leads:read", "leads:clash-view"], internalOnly: true },
   "/leads/import": { permissions: ["leads:import"] },
   "/follow-ups": { permissions: ["leads:read"] },
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
@@ -55,6 +58,16 @@ export function hasAnyPermission({ can }: Pick<Access, "can">, permissions: read
   return permissions.some(can);
 }
 
+/** Clash Leads exists only in INTERNAL workspaces, whatever the user's role. */
+export function canViewClashes({ session, can }: Access): boolean {
+  return session?.workspaceType === "INTERNAL" && can("leads:read") && can("leads:clash-view");
+}
+
+/** The name shown on the roles screens. Other permissions are shown by their code. */
+export function permissionLabel(permission: string): string {
+  return permission === "leads:clash-view" ? "Clash Leads: View" : permission;
+}
+
 export function canOpenPath(access: Access, path: string): boolean {
   const { session } = access;
   // Pages send visitors without a session to sign in.
@@ -68,8 +81,9 @@ export function canOpenPath(access: Access, path: string): boolean {
   if (role === "STUDENT") return STUDENT_PAGES.includes(page);
   if (role === "ADMISSION" && page === "/settings/security") return true;
 
-  const { permissions, roles, internalOnly } = STAFF_PAGES[page]!;
+  const { permissions, allPermissions, roles, internalOnly } = STAFF_PAGES[page]!;
   if (internalOnly && session.workspaceType !== "INTERNAL") return false;
   if (roles && !roles.includes(role)) return false;
+  if (allPermissions && !allPermissions.every(access.can)) return false;
   return !permissions || hasAnyPermission(access, permissions);
 }

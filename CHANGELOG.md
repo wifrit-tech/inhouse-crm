@@ -1,6 +1,9 @@
 # Changelog
 
 ## 2026-12-28
+- INTERNAL workspaces only: added Clash Leads. Adding a lead whose phone or email already exists is still blocked, and now each attempt is counted with who, when, source, matched field and the details entered. The first attempt marks the lead Hot. New Clash Leads page and Clash History tab, showing the lead ID, who created it, the assigned counsellor, who tried to add it, matched field, source, date and time, and total attempts. Old leads without a stored creator show "Not recorded". New Hot and Clash badges, and CSV counts for added, clashed and failed. New permission "Clash Leads: View" (`leads:clash-view`), given to the Organization Admin; others see only "This lead already exists". New `GET /api/crm/leads/clashes` and `GET /api/crm/leads/:id/clashes`. SaaS workspaces are unchanged.
+- Migration `20261228120000_clash_leads` adds the `LeadClashAttempt` table, two `Lead` columns, two `LeadImportJob` columns and the admin's permission. Nothing is removed. Apply it before deploying the code.
+- Known problem, not fixed: CSV lead import refuses every row in both workspace types. See [Lead management](docs/features/leads-management.md).
 - Email and phone now show in every application detail view. When a student has an email only on their login account, that one is shown. Applications without a status show "Created" instead of a dash.
 - After a payment is verified, a college with one Admission officer assigns that officer. With several, all of them are notified and can see and update the application until an Admin assigns one; then only that officer and Admins can. The Officer column shows their names. Existing assignments are unchanged. This replaces choosing the officer with the fewest applications.
 - The student tracker, Current Status and progress now follow seven steps: Fees, Application, Exam / Interview, Invitation, Visa, Batch, Flight Ticket. Application is complete once it was sent to the college.

@@ -30,6 +30,7 @@ import { tenantTransaction } from "../../lib/prisma.js";
 import { LeadApiError } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
+import { canViewClashes, CLASH_MESSAGE, isClashWorkspace, logClashFailure, recordLeadClash } from "./clash-service.js";
 
 export type RequestActor = {
   organizationId: string;
@@ -323,6 +324,9 @@ export const findLeadDuplicateIds = async (
   return duplicates.map(({ id }) => id);
 };
 
+const duplicateLeadMessage = (actor: RequestActor) =>
+  isClashWorkspace(actor.workspaceType) ? CLASH_MESSAGE : "Lead already exists with this phone/email";
+
 const assertNoDuplicate = async (
   tx: Prisma.TransactionClient,
   actor: RequestActor,
@@ -339,7 +343,9 @@ const assertNoDuplicate = async (
     exceptId,
   );
   if (!duplicateIds.length) return;
-  const visible = readableScopeWhere
+  // In INTERNAL workspaces, only users who may see clashes learn which lead it is.
+  const mayShowLead = !isClashWorkspace(actor.workspaceType) || (await canViewClashes(tx, actor));
+  const visible = readableScopeWhere && mayShowLead
     ? await tx.lead.findFirst({
         where: {
           id: { in: duplicateIds },
@@ -353,7 +359,7 @@ const assertNoDuplicate = async (
   throw new LeadApiError(
     409,
     "DUPLICATE_LEAD",
-    "Lead already exists with this phone/email",
+    duplicateLeadMessage(actor),
     undefined,
     visible?.id,
   );
@@ -833,8 +839,15 @@ export const listLeads = (actor: RequestActor, input: ListInput) =>
         },
       }),
     ]);
+    if (!isClashWorkspace(actor.workspaceType))
+      return { items: items.map(leadResponse), total, page: input.page, limit: input.limit };
+    const showClashes = await canViewClashes(tx, actor);
     return {
-      items: items.map(leadResponse),
+      items: items.map((lead) => ({
+        ...leadResponse(lead),
+        priority: lead.priority,
+        ...(showClashes ? { clashCount: lead.clashCount } : {}),
+      })),
       total,
       page: input.page,
       limit: input.limit,
@@ -1184,10 +1197,11 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
     });
     if (!lead) throw notFound();
-    const { lifecycleStatus, ...data } = lead;
+    const { lifecycleStatus, clashCount, lastClashAt, ...data } = lead;
     const now = new Date();
     return {
       ...data,
+      ...((await canViewClashes(tx, actor)) ? { clashCount, lastClashAt } : {}),
       status: lifecycleStatus,
       studentProfiles: lead.studentProfiles.map(({ id, registrationId, cancelledAt, user }) => ({
         id,
@@ -2140,6 +2154,9 @@ export const createLead = (actor: RequestActor, input: CreateInput) =>
   tenantTransaction(actor.organizationId, (tx) =>
     createLeadInTransaction(tx, actor, input),
   ).catch(async (error: unknown) => {
+    // The blocked save has been rolled back, so the attempt is recorded on its own.
+    if (isDuplicateLeadError(error) || isContactUniqueViolation(error))
+      await recordBlockedLead(actor, input);
     if (!isContactUniqueViolation(error)) throw error;
     return tenantTransaction(actor.organizationId, async (tx) => {
       await assertNoDuplicate(
@@ -2149,9 +2166,32 @@ export const createLead = (actor: RequestActor, input: CreateInput) =>
         normalizeLeadEmail(input.email),
         await readableLeadScopeWhere(tx, actor),
       );
-      throw duplicateLeadError();
+      throw duplicateLeadError(actor);
     });
   });
+
+export const isDuplicateLeadError = (error: unknown) =>
+  error instanceof LeadApiError && error.code === "DUPLICATE_LEAD";
+
+/** Counts a blocked manual entry in INTERNAL workspaces. A failure here must not hide the duplicate message. */
+const recordBlockedLead = async (actor: RequestActor, input: CreateInput) => {
+  if (!isClashWorkspace(actor.workspaceType)) return;
+  try {
+    await tenantTransaction(actor.organizationId, (tx) =>
+      recordLeadClash(tx, {
+        organizationId: actor.organizationId,
+        workspaceType: actor.workspaceType,
+        channel: "MANUAL",
+        attemptedById: actor.userId,
+        normalizedPhone: normalizeLeadPhone(input.phone),
+        normalizedEmail: normalizeLeadEmail(input.email),
+        submitted: input,
+      }),
+    );
+  } catch (error) {
+    logClashFailure(actor.organizationId, error);
+  }
+};
 
 const isContactUniqueViolation = (error: unknown) => {
   if (
@@ -2180,12 +2220,8 @@ const isContactUniqueViolation = (error: unknown) => {
   );
 };
 
-const duplicateLeadError = () =>
-  new LeadApiError(
-    409,
-    "DUPLICATE_LEAD",
-    "Lead already exists with this phone/email",
-  );
+const duplicateLeadError = (actor: RequestActor) =>
+  new LeadApiError(409, "DUPLICATE_LEAD", duplicateLeadMessage(actor));
 
 export const updateLead = (
   actor: RequestActor,
@@ -2353,7 +2389,7 @@ export const updateLead = (
         await readableLeadScopeWhere(tx, actor),
         id,
       );
-      throw duplicateLeadError();
+      throw duplicateLeadError(actor);
     });
   });
 
@@ -2534,6 +2570,6 @@ export const markLeadLost = (
         lostReason: input.lostReason,
       },
     });
-    const { lifecycleStatus, ...data } = updated;
+    const { lifecycleStatus, clashCount: _clashCount, lastClashAt: _lastClashAt, ...data } = updated;
     return { ...data, status: lifecycleStatus };
   });

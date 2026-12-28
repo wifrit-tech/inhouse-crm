@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
   CalendarClock,
+  CopyX,
   CreditCard,
   FileSpreadsheet,
   GraduationCap,
@@ -50,6 +51,7 @@ const navGroups: NavGroup[] = [
     title: "CRM",
     items: [
       { label: "Leads", href: "/leads", icon: <Users className="h-4 w-4" /> },
+      { label: "Clash Leads", href: "/clash-leads", icon: <CopyX className="h-4 w-4" /> },
       { label: "Follow-ups", href: "/follow-ups", icon: <CalendarClock className="h-4 w-4" /> },
       { label: "CSV Import", href: "/leads/import", icon: <FileSpreadsheet className="h-4 w-4" /> },
     ],

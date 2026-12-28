@@ -20,7 +20,7 @@
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
 | Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
-| Lead management                 | In progress | `/api/crm/leads/*`, `/api/crm/follow-ups`     | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
+| Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
 | External lead integrations      | In progress | `/api/webhooks/*`                            | [Integrations](integrations.md), [API module notes](../integrations.md)                               |
 | Core API                        | In progress | `/api/health`, `/api/csrf`, `/api-docs.json` | [Core API](../core.md)                                                                                |
 | Database configuration          | In progress | Runtime / Prisma CLI                         | [Database configuration](database-configuration.md)                                                   |

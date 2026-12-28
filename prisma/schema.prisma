@@ -159,6 +159,21 @@ enum MetaWebhookEventStatus {
   FAILED
 }
 
+enum LeadClashChannel {
+  MANUAL
+  CSV_IMPORT
+  META
+  GOOGLE
+  WHATSAPP
+  WEBSITE
+}
+
+enum LeadClashMatch {
+  PHONE
+  EMAIL
+  PHONE_AND_EMAIL
+}
+
 enum SyncStatus {
   PENDING
   QUEUED
@@ -285,6 +300,7 @@ model Organization {
   callLogs                              CallLog[]
   integrationSyncLogs                   IntegrationSyncLog[]
   leadImportJobs                        LeadImportJob[]
+  leadClashAttempts                     LeadClashAttempt[]
   notifications                         Notification[]
   webhookEvents                         WebhookEvent[]
   leadAssignmentCursor                  LeadAssignmentCursor?
@@ -468,6 +484,7 @@ model User {
   callLogEmployees                          CallLog[]                             @relation("CallLogEmployee")
   recordingEmployees                        CallRecording[]                       @relation("CallRecordingEmployee")
   createdLeadImports                        LeadImportJob[]                       @relation("LeadImportCreator")
+  leadClashAttempts                         LeadClashAttempt[]                    @relation("LeadClashAttemptActor")
   createdAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportUploader")
   assignedAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportDefaultAssignee")
   resolvedAgentStudentReviews                AgentStudentDuplicateReview[]         @relation("AgentStudentDuplicateReviewResolver")
@@ -712,6 +729,10 @@ model Lead {
   studentProfiles     Student[]
   agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportLead")
   agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewLead")
+  /// Blocked attempts to add this lead again. Used in INTERNAL workspaces only; always 0 in SAAS.
+  clashCount          Int                     @default(0)
+  lastClashAt         DateTime?
+  clashAttempts       LeadClashAttempt[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, normalizedPhone])
@@ -727,6 +748,27 @@ model Lead {
   @@index([organizationId, createdAt])
   @@index([organizationId, nextFollowUpAt])
   @@index([organizationId, youTuberId])
+  @@index([organizationId, lastClashAt])
+}
+
+/// One blocked attempt to add a lead that already exists. Rows are never changed or removed.
+model LeadClashAttempt {
+  id             String           @id @default(cuid())
+  organizationId String
+  leadId         String
+  channel        LeadClashChannel
+  matchedField   LeadClashMatch
+  /// Empty for integrations, which have no signed-in user.
+  attemptedById  String?
+  /// Name, phone, email, course and campaign as entered in the blocked attempt.
+  submitted      Json?
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Lead             @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  attemptedBy    User?            @relation("LeadClashAttemptActor", fields: [attemptedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, leadId, createdAt])
 }
 
 model Contact {
@@ -1228,6 +1270,10 @@ model LeadImportJob {
   updatedCount   Int             @default(0)
   skippedCount   Int             @default(0)
   failedCount    Int             @default(0)
+  /// Skipped rows whose lead already existed. INTERNAL workspaces only.
+  clashedCount   Int             @default(0)
+  /// SHA-256 of the uploaded file, to recognize the same file again. INTERNAL workspaces only.
+  fileHash       String?
   createdAt      DateTime        @default(now())
   startedAt      DateTime?
   finishedAt     DateTime?

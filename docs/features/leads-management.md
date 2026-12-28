@@ -16,6 +16,20 @@ Provides tenant-scoped lead creation, filtering and reporting, assignment, statu
 ### Call result rescheduling (2026-12-17)
 The lead detail Call form can record one of the existing call outcomes and requires a future next-call time. In the existing `POST /api/crm/leads/:id/follow-ups` endpoint, result-bearing calls complete the earliest pending CALL and cancel any extra pending CALL entries for that lead; when none is pending, the request records a completed CALL entry. Both paths create exactly one pending CALL at the submitted time in the same tenant transaction. `LEAD_DECLINE` retains its `leads:mark-lost` permission requirement. Calls without a result and Email, WhatsApp, Meeting, and Second Call scheduling retain the existing scheduling behavior. The Follow-ups page is unchanged.
 
+### Clash Leads (2026-12-28, INTERNAL workspaces only)
+When someone tries to add a lead whose phone or email already exists, no second lead is created and the existing one keeps its details. In an INTERNAL workspace the attempt is also recorded:
+- The lead's `clashCount` goes up by one, `lastClashAt` is set, and the first attempt sets `priority` to `HIGH` (shown as "Hot"; `URGENT` stays). If the phone matches one lead and the email another, both get the attempt.
+- `LeadClashAttempt` keeps who, when, the channel (`MANUAL`, `CSV_IMPORT`, `META`, `GOOGLE`, `WHATSAPP`, `WEBSITE`), the matched field and the details entered. Integrations have no user, so the screen shows the channel name. Rows cannot be changed or removed by the API.
+- Not counted: rows repeated inside one CSV, the same file uploaded again (compared by SHA-256), trial runs, webhooks sent twice, and editing a lead's phone or email into one already in use.
+- The message is "This lead already exists". `existingLeadId` is sent only to users with `leads:clash-view` who can already open that lead.
+- The CSV result adds `clashed`, which is part of `skipped`. The rest of `skipped` is repeats inside the file. A row with an invalid reference counts as failed.
+- If recording fails, the duplicate is still blocked and only an error code is logged.
+- The page and the Clash History tab show the lead ID, who created the lead, the assigned counsellor, who tried to add it, matched field, source, date and time, and total attempts. The page shows the latest attempt, or the latest one matching the filters. A lead created by an integration shows the integration, because `createdById` then holds only the connection's default owner. Old leads without a stored creator show "Not recorded".
+
+SAAS workspaces keep the plain duplicate check: nothing is recorded, responses have no clash fields, the permission is not offered, and the clash routes return 403.
+
+**Known problem, not caused by Clash Leads:** CSV import refuses every row in both workspace types. The wizard fails with `Unrecognized keys: "areaName", "pincode"` because `createInternalImportLeadSchema` does not list them, and `POST /import` fails with `Unrecognized key: "countryId"` because `createCrmLeadSchema` does not list it. `clash-leads.integration.test.ts` works around the first one.
+
 ## 2. Who can use it
 Authenticated tenant users need the endpoint permission below. SELF, TEAM, ALL, and NONE record scope applies. Internal CRM COUNSELLOR users are additionally restricted to their assigned leads, even when their permission scope includes ownership or team records. LOST updates also require `leads:mark-lost`; reopening a LOST lead requires ALL scope.
 
@@ -42,6 +56,8 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | POST | `/api/crm/leads/import` | Cookie + `leads:import` and create grant | Yes | Queue CSV import. |
 | POST | `/api/crm/leads/register-student` | Cookie + built-in COUNSELLOR role, lead assigned to the caller, INTERNAL workspace only | Yes | Register the lead using its stored name/email; returns student IDs, never a password. |
 | GET | `/api/crm/leads/import/jobs` | Cookie + `leads:import` | No | List visible import jobs. |
+| GET | `/api/crm/leads/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | List leads with blocked attempts; filters: search, channel, matched field, dates. |
+| GET | `/api/crm/leads/:id/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | Blocked attempts for one visible lead, newest first. |
 | GET | `/api/crm/leads/import/reference-data` | Cookie + `leads:import` | No | Download active tenant lead sources, states, and permitted branches. |
 | GET | `/api/crm/leads/import/jobs/:jobId` | Cookie + `leads:import` | No | Read status and first 50 errors; `?format=csv` downloads all sanitized errors. |
 
@@ -120,6 +136,7 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2026-12-28: Added Clash Leads for INTERNAL workspaces: blocked duplicates are counted and recorded, the lead becomes Hot, and users with `leads:clash-view` get a Clash Leads page and a Clash History tab. Needs migration `20261228120000_clash_leads`.
 - 2026-12-28: The activity timeline shows employee names. `fromEmployeeName` and `toEmployeeName` are looked up when read, so older entries have them too. Other internal IDs are hidden in the drawer.
 - 2026-12-26: Restored sending student login details after registration, with a resend option backed by an encrypted temporary password. Tests: `apps/api/src/modules/auth/student-login.integration.test.ts`.
 - 2026-12-26: Corrected this document: Internal registration and password setting depend on the COUNSELLOR role and lead assignment, not on `students:write`. No code change.

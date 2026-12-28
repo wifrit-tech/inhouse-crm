@@ -355,6 +355,28 @@ const paginationQuery = {
   limit: z.coerce.number().int().min(1).max(100).default(20),
 };
 
+/** Where a blocked duplicate came from. INTERNAL workspaces only. */
+export const LEAD_CLASH_CHANNEL_VALUES = ["MANUAL", "CSV_IMPORT", "META", "GOOGLE", "WHATSAPP", "WEBSITE"] as const;
+export const LEAD_CLASH_MATCH_VALUES = ["PHONE", "EMAIL", "PHONE_AND_EMAIL"] as const;
+
+export const listLeadClashesQuerySchema = z
+  .object({
+    ...paginationQuery,
+    search: z.string().trim().max(200).optional(),
+    channel: z.enum(LEAD_CLASH_CHANNEL_VALUES).optional(),
+    /** PHONE and EMAIL also find attempts that matched both. */
+    matchedField: z.enum(["PHONE", "EMAIL"]).optional(),
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+  })
+  .strict()
+  .refine(({ from, to }) => !from || !to || from.getTime() <= to.getTime(), {
+    path: ["to"],
+    message: "The end date must be on or after the start date",
+  });
+
+export const listLeadClashAttemptsQuerySchema = z.object(paginationQuery).strict();
+
 export const createLeadNoteSchema = z
   .object({
     content: z.string().trim().min(1, "Note content is required").max(2000),

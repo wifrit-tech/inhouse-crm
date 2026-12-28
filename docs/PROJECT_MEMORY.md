@@ -84,7 +84,14 @@
 - `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
 - Internal counsellor lead creation and import auto-assign to the creator with assignment history; INTERNAL round-robin targets counsellors only. SaaS assignment behavior is unchanged.
 
+## Clash Leads
+- INTERNAL only. `recordLeadClash` in `apps/api/src/modules/leads/clash-service.ts` is the only code that counts a blocked duplicate; manual add, CSV import and `ingestExternalLead` call it. New ways to add a lead must call it too.
+- `leads:clash-view` belongs to the `study_abroad` module in `permission-modules.ts`, which is what keeps it out of SAAS workspaces.
+- A new `Lead` column appears in `GET /api/crm/leads/:id` because `getLead` returns the whole row. Remove it there if some users must not see it.
+- To run the API tests, apply `20261228120000_clash_leads` to `crm_permissions_test` as `crm_migrator` and grant `test` SELECT, INSERT and DELETE on `LeadClashAttempt`.
+
 ## Lead CSV import
+- Known problem (2026-12-28): both import routes refuse every row. See Clash Leads in `docs/features/leads-management.md`.
 - `apps/api/src/modules/leads/import-csv.ts` parses UTF-8 CSV with BOM, enforces 5 MB / 5000 rows, normalizes headers and aliases, warns on unknown columns, and formula-sanitizes exports.
 - `import-service.ts` loads source/state/branch references once per import job, resolves tenant IDs as opaque strings or normalized names without per-row master queries, enforces active/unique/consistent references and branch access, clears invalid optional values with row warnings, and processes invalid required rows independently. CSV headers must match the web template. Import jobs keep dry-run, duplicate modes, row limits, partial-success behavior, and row-level errors.
 - Added optional student/contact columns to Lead; apply migration `20261211100000_lead_csv_fields` before deploying the API.

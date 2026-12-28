@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 import { orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
+import { permissionLabel } from "@/lib/nav-access";
 import type { BranchRecord, CollegeRecord, EmployeeRecord } from "@/lib/types";
 
 type Option = { id: string; name: string };
@@ -471,7 +472,7 @@ export function EmployeePermissionsModal({
                 }
                 className="rounded border-slate-300 text-brand"
               />
-              {p.permission}
+              {permissionLabel(p.permission)}
             </span>
             <Badge tone="slate">{p.scope}</Badge>
           </label>

@@ -104,6 +104,10 @@ export const leadsApi = {
     apiRequest("/api/crm/leads/stats", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
+  clashes: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/crm/leads/clashes", { query }),
+  clashHistory: (id: string, query?: Record<string, string | number>) =>
+    apiRequest(`/api/crm/leads/${id}/clashes`, { query }),
   get: (id: string) => apiRequest(`/api/crm/leads/${id}`),
   create: (body: Record<string, unknown>) =>
     apiRequest("/api/crm/leads", { method: "POST", body }),

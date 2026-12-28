@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useAuth } from "@/components/AuthProvider";
 import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { cn, formatDateTime } from "@/lib/cn";
@@ -52,6 +53,7 @@ const CRM_FIELDS = [
 
 export default function LeadImportPage() {
   const toast = useToast();
+  const isInternal = useAuth().session?.workspaceType === "INTERNAL";
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -181,6 +183,15 @@ export default function LeadImportPage() {
     { key: "id", header: "Job ID", render: (r) => <span className="font-mono text-xs">{String(r.id || "").slice(0, 10)}</span> },
     { key: "file", header: "File", render: (r) => String(r.sourceFileName || r.fileName || r.originalName || "leads.csv") },
     { key: "status", header: "Status", render: (r) => <StatusBadge status={String(r.status || "PENDING")} /> },
+    ...(isInternal
+      ? [
+          { key: "added", header: "Added", render: (r: Record<string, unknown>) => Number(r.created ?? 0) },
+          { key: "clashed", header: "Clashed", render: (r: Record<string, unknown>) => Number(r.clashed ?? 0) },
+          { key: "failed", header: "Failed", render: (r: Record<string, unknown>) => Number(r.failed ?? 0) },
+          // Rows repeated inside the file itself.
+          { key: "skipped", header: "Repeated in file", render: (r: Record<string, unknown>) => Math.max(0, Number(r.skipped ?? 0) - Number(r.clashed ?? 0)) },
+        ]
+      : []),
     { key: "created", header: "Created", render: (r) => formatDateTime(String(r.createdAt || "")) },
     {
       key: "report",

@@ -19,7 +19,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { StatusBadge } from "@/components/ui/Badge";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -35,7 +35,8 @@ import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 function LeadsContent() {
   const toast = useToast();
   const params = useSearchParams();
-  const { can } = useAuth();
+  const { session, can } = useAuth();
+  const isInternal = session?.workspaceType === "INTERNAL";
   const canUpdate = can("leads:update");
   const canAssign = can("leads:assign");
 
@@ -166,7 +167,11 @@ function LeadsContent() {
       header: "Lead",
       render: (r) => (
         <div>
-          <p className="font-medium text-ink">{r.name || r.fullName || "Unnamed"}</p>
+          <p className="flex flex-wrap items-center gap-1.5 font-medium text-ink">
+            {r.name || r.fullName || "Unnamed"}
+            {isInternal && r.priority === "HIGH" && <Badge tone="rose">Hot</Badge>}
+            {isInternal && Boolean(r.clashCount) && <Badge tone="amber">Clash · {r.clashCount}</Badge>}
+          </p>
           <p className="text-xs text-ink-muted">{r.email || "—"}</p>
         </div>
       ),

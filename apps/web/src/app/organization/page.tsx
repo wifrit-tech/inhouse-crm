@@ -21,7 +21,7 @@ import { Input, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi, orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
-import { hasAnyPermission, isOrgAdmin } from "@/lib/nav-access";
+import { hasAnyPermission, isOrgAdmin, permissionLabel } from "@/lib/nav-access";
 import type { BuiltInRolePermissions, CollegeRecord, EmployeeRecord, FieldBindingRecord, LookupItem, RoleRecord } from "@/lib/types";
 
 const FIELD_KEYS = [
@@ -376,7 +376,7 @@ export default function OrganizationPage() {
                 <div className="grid gap-2 sm:grid-cols-2">
                   {(availablePerms.length > 0 ? availablePerms : (selectedRole.grants || []).map((g) => g.permission)).map((perm) => (
                     <div key={perm} className="flex items-center justify-between gap-2 rounded-lg border border-borderline px-3 py-2 text-xs">
-                      <span className="truncate font-mono text-ink">{perm}</span>
+                      <span className="truncate font-mono text-ink">{permissionLabel(perm)}</span>
                       <select
                         value={grantsDraft[perm] || "NONE"}
                         onChange={(e) => setGrantsDraft((prev) => ({ ...prev, [perm]: e.target.value as Scope }))}

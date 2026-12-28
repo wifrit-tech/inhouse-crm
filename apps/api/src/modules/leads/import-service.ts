@@ -25,11 +25,13 @@ import {
   createLeadInTransaction,
   findLeadDuplicateIds,
   findVisibleLead,
+  isDuplicateLeadError,
   leadScopeWhere,
   permissionScope,
   studentOwnDataWhere,
   type RequestActor,
 } from "./service.js";
+import { CLASH_MESSAGE, isClashWorkspace, logClashFailure, recordLeadClash } from "./clash-service.js";
 import { LeadApiError } from "./http.js";
 import { importRowValue, normalizeImportHeader, safeImportRowCopy, type DynamicImportHeader, type ParsedLeadImportRow } from "./import-csv.js";
 import { readLegacyStudentDocumentForImport } from "../student/upload.js";
@@ -297,6 +299,7 @@ const rowPayload = (row: StoredRow, sanitize = false) =>
 export const queueLeadImport = async (input: {
   actor: RequestActor;
   sourceFileName: string;
+  fileHash?: string;
   parsedRows: ParsedLeadImportRow[];
   headers: string[];
   warnings: string[];
@@ -365,6 +368,7 @@ export const queueLeadImport = async (input: {
         organizationId: input.actor.organizationId,
         createdBy: input.actor.userId,
         sourceFileName: input.sourceFileName.slice(0, 255),
+        ...(isClashWorkspace(input.actor.workspaceType) ? { fileHash: input.fileHash } : {}),
         status: "QUEUED",
         totalRows: input.parsedRows.length,
         options: storedOptions,
@@ -531,6 +535,7 @@ export const cleanupStaleLeadImportDrafts = (organizationId: string) =>
 export const createDynamicLeadImportDraft = async (input: {
   actor: RequestActor;
   sourceFileName: string;
+  fileHash?: string;
   headers: DynamicImportHeader[];
   rows: ParsedLeadImportRow[];
   warnings: string[];
@@ -563,6 +568,7 @@ export const createDynamicLeadImportDraft = async (input: {
         organizationId: input.actor.organizationId,
         createdBy: input.actor.userId,
         sourceFileName: input.sourceFileName.slice(0, 255),
+        ...(isClashWorkspace(input.actor.workspaceType) ? { fileHash: input.fileHash } : {}),
         status: "PENDING",
         totalRows: input.rows.length,
         options: jsonOptions(options),
@@ -608,12 +614,13 @@ const importJobView = (job: {
   createdCount: number;
   updatedCount: number;
   skippedCount: number;
+  clashedCount: number;
   failedCount: number;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
   options: PrismaTypes.JsonValue;
-}) => {
+}, workspaceType: string | null) => {
   const options =
     job.options &&
     typeof job.options === "object" &&
@@ -641,6 +648,8 @@ const importJobView = (job: {
         }
       : {}),
     skipped: job.skippedCount,
+    // Part of skipped: rows whose lead already existed. The rest are repeats inside the file.
+    ...(isClashWorkspace(workspaceType) ? { clashed: job.clashedCount } : {}),
     failed: job.failedCount,
     createdAt: job.createdAt,
     startedAt: job.startedAt,
@@ -657,6 +666,7 @@ const jobSelect = {
   createdCount: true,
   updatedCount: true,
   skippedCount: true,
+  clashedCount: true,
   failedCount: true,
   createdAt: true,
   startedAt: true,
@@ -682,7 +692,7 @@ export const listLeadImportJobs = (
       }),
       tx.leadImportJob.count({ where }),
     ]);
-    return { items: jobs.map(importJobView), total, page, limit };
+    return { items: jobs.map((job) => importJobView(job, actor.workspaceType)), total, page, limit };
   });
 
 const visibleJob = async (
@@ -1324,7 +1334,8 @@ export const getLeadImportJob = (actor: RequestActor, jobId: string) =>
       tx.leadImportRow.findMany({ where: { jobId, status: SyncStatus.SUCCEEDED }, orderBy: { rowNumber: "asc" }, select: { rowNumber: true, payload: true } }),
     ]);
     const rowWarnings = warningRows.flatMap((row) => parseStoredRow(row.payload, row.rowNumber).warnings.map((message) => `Row ${row.rowNumber}: ${message}`));
-    return { ...importJobView(job), warnings: [...(importJobView(job).warnings as string[]), ...rowWarnings], errorsTotal, errors: rows.map((row) => { const values = parseStoredRow(row.payload, row.rowNumber).values; const error = parseRowError(row.errorDetails); return { rowNumber: row.rowNumber, name: importRowValue(values, "name") || importRowValue(values, "phone"), status: row.status, ...error, reason: error.message }; }) };
+    const view = importJobView(job, actor.workspaceType);
+    return { ...view, warnings: [...(view.warnings as string[]), ...rowWarnings], errorsTotal, errors: rows.map((row) => { const values = parseStoredRow(row.payload, row.rowNumber).values; const error = parseRowError(row.errorDetails); return { rowNumber: row.rowNumber, name: importRowValue(values, "name") || importRowValue(values, "phone"), status: row.status, ...error, reason: error.message }; }) };
   });
 
 const parseRowError = (errorDetails: string | null) => {
@@ -2179,6 +2190,7 @@ const processImportRow = async (
   updateScope: RequestActor["scope"],
   dryRun: boolean,
   references: ImportReferences,
+  beforeUpdate?: () => Promise<void>,
 ) => {
   const duplicateInFile = row.duplicateKeys.some((key) =>
     seenFileKeys.has(key),
@@ -2264,6 +2276,7 @@ const processImportRow = async (
         "IGNORED",
       );
     if (!dryRun) {
+      await beforeUpdate?.();
       const updated = await tx.lead.update({
         where: {
           id_organizationId: {
@@ -2432,6 +2445,7 @@ const processDynamicImportRow = async (
   updateScope: RequestActor["scope"],
   dryRun: boolean,
   references: DynamicReferences,
+  beforeUpdate?: () => Promise<void>,
 ) => {
   if (row.duplicateKeys.some((key) => seenFileKeys.has(key)))
     throw new ImportRowError(
@@ -2502,6 +2516,7 @@ const processDynamicImportRow = async (
         "IGNORED",
       );
     if (!dryRun) {
+      await beforeUpdate?.();
       const updated = await tx.lead.update({
         where: {
           id_organizationId: { id: duplicate.id, organizationId: actor.organizationId },
@@ -2557,6 +2572,52 @@ const processDynamicImportRow = async (
   return { counter: dryRun ? ("validated" as const) : ("created" as const), warnings: resolved.warnings };
 };
 
+/** True when an earlier job already imported this exact file. Dry runs do not count. */
+const isRepeatedImportFile = async (
+  tx: PrismaTypes.TransactionClient,
+  organizationId: string,
+  jobId: string,
+  fileHash: string | null,
+) => {
+  if (!fileHash) return false;
+  const earlier = await tx.leadImportJob.findMany({
+    where: { organizationId, id: { not: jobId }, fileHash, startedAt: { not: null } },
+    select: { options: true },
+  });
+  return earlier.some(({ options }) =>
+    !(options && typeof options === "object" && !Array.isArray(options) && options.dryRun === true));
+};
+
+/** Import cells that look like formulas are stored with a leading quote. The clash history shows what was typed. */
+const typedValue = (value: string | undefined) => value?.replace(/^'(?=[=+\-@\t\r])/, "");
+
+/** Counts a blocked row. Its own savepoint keeps a failure here from affecting the import. */
+const recordImportClash = async (tx: PrismaTypes.TransactionClient, actor: RequestActor, row: StoredRow) => {
+  const phone = row.values.phone ?? row.values.phonenumber;
+  await tx.$executeRaw`SAVEPOINT lead_import_clash`;
+  try {
+    await recordLeadClash(tx, {
+      organizationId: actor.organizationId,
+      workspaceType: actor.workspaceType,
+      channel: "CSV_IMPORT",
+      attemptedById: actor.userId,
+      normalizedPhone: normalizeImportPhone(phone),
+      normalizedEmail: normalizeLeadEmail(typedValue(row.values.email)),
+      submitted: {
+        name: typedValue(row.values.name),
+        phone: typedValue(phone),
+        email: typedValue(row.values.email),
+        course: typedValue(row.values.course),
+        campaign: typedValue(row.values.campaign),
+      },
+    });
+  } catch (error) {
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT lead_import_clash`;
+    logClashFailure(actor.organizationId, error);
+  }
+  await tx.$executeRaw`RELEASE SAVEPOINT lead_import_clash`;
+};
+
 export const claimQueuedLeadImport = (organizationId: string) =>
   tenantTransaction(organizationId, async (tx) => {
     const job = await tx.leadImportJob.findFirst({
@@ -2601,7 +2662,7 @@ export const processLeadImport = async (
     if (!organization) return { error: "Organization is unavailable" } as const;
     const job = await tx.leadImportJob.findFirst({
       where: { id: jobId, organizationId, status: "PROCESSING" },
-      select: { id: true, createdBy: true, options: true },
+      select: { id: true, createdBy: true, options: true, fileHash: true },
     });
     if (!job || !job.createdBy) return null;
     const user = await tx.user.findFirst({
@@ -2662,7 +2723,7 @@ export const processLeadImport = async (
       tx.leadImportRow.findMany({
         where: { jobId },
         orderBy: { rowNumber: "asc" },
-        select: { id: true, rowNumber: true, payload: true, status: true },
+        select: { id: true, rowNumber: true, payload: true, status: true, errorDetails: true },
       }),
       tx.leadSource.findMany({ where: { organizationId, isActive: true }, select: { id: true, organizationId: true, code: true, name: true, isActive: true } }),
       tx.state.findMany({ select: { id: true, name: true, countryId: true, isActive: true } }),
@@ -2672,10 +2733,13 @@ export const processLeadImport = async (
     const common = {
       actor,
       updateScope,
+      repeatedFile: isClashWorkspace(organization.workspaceType)
+        && await isRepeatedImportFile(tx, organizationId, jobId, job.fileHash),
       rows: rows.map((row) => ({
         id: row.id,
         ...parseStoredRow(row.payload, row.rowNumber),
         status: row.status,
+        errorDetails: row.errorDetails,
       })),
     };
     if (isDynamic && dynamicConfig && dynamicReferences)
@@ -2700,7 +2764,11 @@ export const processLeadImport = async (
   }
 
   const seenFileKeys = new Set<string>();
-  const doneRows = state.rows.filter((row) => row.status === "SUCCEEDED");
+  const recordsClashes = isClashWorkspace(state.actor.workspaceType);
+  // After a restart, a repeat of an already blocked row must still count as a repeat inside the file.
+  const doneRows = state.rows.filter((row) => row.status === "SUCCEEDED"
+    || (recordsClashes && row.status === "IGNORED" && !row.errorDetails?.includes("DUPLICATE_IN_FILE")));
+  const countsAttempts = recordsClashes && !state.options.dryRun && !state.repeatedFile;
   for (const row of doneRows)
     row.duplicateKeys.forEach((key) => seenFileKeys.add(key));
 
@@ -2719,9 +2787,11 @@ export const processLeadImport = async (
         let created = 0;
         let updated = 0;
         let skipped = 0;
+        let clashed = 0;
         let failed = 0;
         for (const stored of batch) {
           const row = parseStoredRow(stored.payload, stored.rowNumber);
+          const beforeUpdate = countsAttempts ? () => recordImportClash(tx, state.actor, row) : undefined;
           await tx.$executeRaw`SAVEPOINT lead_import_row`;
           try {
             const result =
@@ -2736,6 +2806,7 @@ export const processLeadImport = async (
                     state.updateScope,
                     state.options.dryRun,
                     state.references,
+                    beforeUpdate,
                   )
                 : await processImportRow(
                     tx,
@@ -2747,6 +2818,7 @@ export const processLeadImport = async (
                     state.updateScope,
                     state.options.dryRun,
                     state.references,
+                    beforeUpdate,
                   );
             row.warnings = result.warnings;
             if (result.counter === "created") created += 1;
@@ -2768,10 +2840,12 @@ export const processLeadImport = async (
             };
             if (error instanceof ImportRowError) issue = rowFailure(error);
             else if (
-              error &&
+              (error &&
               typeof error === "object" &&
               "code" in error &&
-              error.code === "P2002"
+              error.code === "P2002") ||
+              // Someone added the same lead while this row was being processed.
+              (recordsClashes && isDuplicateLeadError(error))
             )
               issue = {
                 code: "DUPLICATE_LEAD",
@@ -2789,11 +2863,16 @@ export const processLeadImport = async (
                 code: "ROW_VALIDATION_FAILED",
                 message: "A referenced record is invalid",
                 field: "reference",
-                rowStatus: "IGNORED",
+                rowStatus: recordsClashes ? "FAILED" : "IGNORED",
               };
             else throw error;
             if (issue.rowStatus === "IGNORED") skipped += 1;
             else failed += 1;
+            if (recordsClashes && issue.code === "DUPLICATE_LEAD") {
+              issue.message = CLASH_MESSAGE;
+              clashed += 1;
+              if (countsAttempts) await recordImportClash(tx, state.actor, row);
+            }
             await tx.leadImportRow.update({
               where: { id: stored.id },
               data: {
@@ -2817,6 +2896,7 @@ export const processLeadImport = async (
             createdCount: { increment: created },
             updatedCount: { increment: updated },
             skippedCount: { increment: skipped },
+            ...(clashed ? { clashedCount: { increment: clashed } } : {}),
             failedCount: { increment: failed },
           },
         });

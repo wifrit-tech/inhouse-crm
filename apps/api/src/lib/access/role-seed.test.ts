@@ -41,6 +41,19 @@ test("INTERNAL role seeding grants college access only to organization admins by
   }
 });
 
+test("Clash Leads is seeded for the INTERNAL organization admin only", async () => {
+  const rows: Array<{ role: string; permission: string; scope: string }> = [];
+  const db = { roleGrant: { createMany: async ({ data }: { data: typeof rows }) => rows.push(...data) } } as never;
+  await seedOrganizationRoles(db, "org-saas", "SAAS");
+  assert.equal(rows.some((row) => row.permission === "leads:clash-view"), false);
+  await seedOrganizationRoles(db, "internal-org", "INTERNAL");
+  const clashRows = rows.filter((row) => row.permission === "leads:clash-view");
+  assert.deepEqual(
+    clashRows.filter((row) => row.scope !== "NONE"),
+    [{ ...clashRows.find((row) => row.role === "CRM_ORGANIZATION_ADMIN"), scope: "ALL" }],
+  );
+});
+
 test("INTERNAL admission and account roles receive only their approved workflow permissions", async () => {
   const rows: Array<{ role: string; permission: string; scope: string }> = [];
   const db = { roleGrant: { createMany: async ({ data }: { data: typeof rows }) => rows.push(...data) } } as never;

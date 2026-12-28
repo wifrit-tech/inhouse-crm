@@ -6,6 +6,8 @@ import {
   createLeadFollowUpSchema,
   leadIdParamSchema,
   listLeadActivitiesQuerySchema,
+  listLeadClashAttemptsQuerySchema,
+  listLeadClashesQuerySchema,
   listLeadFollowUpsQuerySchema,
   listLeadsQuerySchema,
   leadStatsQuerySchema,
@@ -20,6 +22,7 @@ import {
 } from "./auth.js";
 import { crmLeadImportRouter } from "./import-routes.js";
 import * as service from "./service.js";
+import { CLASH_VIEW_PERMISSION, listClashLeads, listLeadClashAttempts } from "./clash-service.js";
 import {
   leadErrorHandler,
   LeadApiError,
@@ -217,6 +220,26 @@ crmLeadRouter.get(
   asyncRoute(async (req, res) => {
     const counsellors = await service.listAssignableCounsellors(actor(req));
     sendLeadSuccess(res, 200, "Assignable counsellors fetched successfully", counsellors);
+  }),
+);
+
+// INTERNAL workspaces only: withLeadPermission refuses this permission everywhere else.
+crmLeadRouter.get(
+  "/clashes",
+  withLeadPermission(CLASH_VIEW_PERMISSION),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadClashesQuerySchema, req.query);
+    sendLeadSuccess(res, 200, "Clash leads fetched successfully", await listClashLeads(actor(req), query));
+  }),
+);
+
+crmLeadRouter.get(
+  "/:id/clashes",
+  withLeadPermission(CLASH_VIEW_PERMISSION),
+  asyncRoute(async (req, res) => {
+    const query = parse(listLeadClashAttemptsQuerySchema, req.query);
+    const result = await listLeadClashAttempts(actor(req), id(req.params.id), query);
+    sendLeadSuccess(res, 200, "Clash history fetched successfully", result);
   }),
 );
 

@@ -31,6 +31,15 @@ test("Agent management permission is available only to INTERNAL workspaces", () 
   assert.equal(isPermissionEnabledForWorkspace("SAAS", "agents:manage"), false);
 });
 
+test("Clash Leads permission is available only to INTERNAL workspaces", () => {
+  assert.equal(isPermissionEnabledForWorkspace("INTERNAL", "leads:clash-view"), true);
+  assert.equal(isPermissionEnabledForWorkspace("SAAS", "leads:clash-view"), false);
+  assert.throws(
+    () => assertPermissionsEnabledForWorkspace("SAAS", ["leads:clash-view"]),
+    PermissionModuleError,
+  );
+});
+
 test("college permissions are available only to INTERNAL workspaces", () => {
   for (const permission of ["colleges:read", "colleges:manage"]) {
     assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true);
