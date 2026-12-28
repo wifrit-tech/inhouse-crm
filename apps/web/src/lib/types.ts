@@ -165,8 +165,11 @@ export interface AdmissionApplication {
   remarks?: string | null;
   invitationStatus?: CodeLabel | string | null;
   invitationFileUrl?: string | null;
+  /** The day the student may enter the country. */
+  invitationEntryDate?: string | null;
   visaStatus?: CodeLabel | string | null;
   visaFileUrl?: string | null;
+  visaValidityDays?: number | null;
   letterUrl?: string | null;
   letterReceivedAt?: string | null;
   staffLetters?: Array<{ id: string; fileName?: string; createdAt?: string; uploadedBy?: { name: string } | null; fileUrl: string }>;
@@ -273,7 +276,7 @@ export interface StudentDetail {
     status?: CodeLabel | string | null;
     fileUrl?: string | null;
   } | null;
-  batch?: { id?: string; name?: string | null; destination?: string; departureDate?: string; status?: CodeLabel | string | null } | null;
+  batch?: { id?: string; batchNo?: string | null; name?: string | null; destination?: string | null; departureDate?: string; status?: CodeLabel | string | null } | null;
   documents?: StudentDocument[];
   payments?: PaymentRecord[];
   colleges?: CollegeRecord[];
@@ -324,10 +327,19 @@ export interface StudentUpdateItem {
 
 export interface BatchRecord {
   id: string;
+  batchNo: string | null;
   name: string;
-  destination: string;
+  destination: string | null;
+  /** Shown as Batch Date. */
   departureDate: string;
-  capacity: number;
+  /** Null means no limit. */
+  capacity: number | null;
+  flyStatus: "FLY" | "NOT_FLY";
+  collegeId: string | null;
+  college: string | null;
+  /** Who Manage. It is only a name and gives no permission. */
+  managedById: string | null;
+  managedBy: string | null;
   studentCount: number;
 }
 

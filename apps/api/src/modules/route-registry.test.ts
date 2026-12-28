@@ -405,10 +405,30 @@ test("staff student routes include only the approved payment link actions", () =
   );
 });
 
-test("batches are listed and created on their own router", () => {
+test("the Batch module exposes only its approved routes", () => {
   assert.deepEqual(
     routeRegistry(batchRouter as unknown as RouterLike, "/api/organization/batches"),
-    ["GET /api/organization/batches", "POST /api/organization/batches"],
+    [
+      "DELETE /api/organization/batches/:batchId",
+      "GET /api/organization/batches",
+      "GET /api/organization/batches/:batchId/eligible-students",
+      "GET /api/organization/batches/:batchId/history",
+      "GET /api/organization/batches/export/apply",
+      "GET /api/organization/batches/export/assigned",
+      "GET /api/organization/batches/export/batches",
+      "GET /api/organization/batches/export/final",
+      "GET /api/organization/batches/permission-history",
+      "GET /api/organization/batches/reference-data",
+      "GET /api/organization/batches/students/:studentId/files/:kind",
+      "GET /api/organization/batches/students/apply",
+      "GET /api/organization/batches/students/assigned",
+      "GET /api/organization/batches/students/final",
+      "GET /api/organization/batches/summary",
+      "POST /api/organization/batches",
+      "POST /api/organization/batches/:batchId/students",
+      "POST /api/organization/batches/:batchId/students/remove",
+      "PUT /api/organization/batches/:batchId",
+    ].sort(),
   );
 });
 

@@ -120,7 +120,7 @@ test("shared applications, batches and student updates", async (t) => {
         await tx.refreshToken.create({ data: { id: randomUUID(), userId: member.id, familyId, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) } });
         tokens.set(name as Who, accessToken({ userId: member.id, organizationId, role: member.role as never, sessionId: familyId }));
       }
-      // Batch permissions go to every staff role here, to prove that the Admin check does not depend on them.
+      // Viewing batches is given to every staff role here, to prove that it does not allow changing them.
       const grants: Array<[string, string]> = [
         ...["CRM_ORGANIZATION_ADMIN", "ADMISSION", "COUNSELLOR", "ACCOUNTS"].flatMap((role): Array<[string, string]> => [[role, "batches:read"], [role, "batches:manage"]]),
         ...["CRM_ORGANIZATION_ADMIN", "ADMISSION"].flatMap((role): Array<[string, string]> => [[role, "applications:read"], [role, "applications:manage"], [role, "colleges:read"]]),
@@ -217,28 +217,33 @@ test("shared applications, batches and student updates", async (t) => {
   });
 
   let first = "", second = "";
-  await t.test("only an Organization Admin can manage batches", async () => {
-    const batch = { name: "April 2027", destination: "Tokyo", departureDate: "2027-04-02", capacity: 1 };
+  await t.test("viewing batches does not allow changing them", async () => {
+    const batch = { batchNo: "1", name: "April 2027", collegeId: shared, destination: "Tokyo", departureDate: "2027-04-02", capacity: 1 };
     for (const who of ["asha", "counsellor", "accounts", "studentOne"] as const) {
-      assert.equal((await call(who, "GET", "/api/organization/batches")).status, 403, who);
+      assert.equal((await call(who, "GET", "/api/organization/batches")).status, who === "studentOne" ? 403 : 200, who);
       assert.equal((await call(who, "POST", "/api/organization/batches", batch)).status, 403, who);
       assert.equal((await call(who, "PUT", `/api/organization/students/${one}/batch`, { batchId: null })).status, 403, who);
     }
     const created = await call("admin", "POST", "/api/organization/batches", batch);
     assert.equal(created.status, 201, JSON.stringify(created.json));
     first = created.json.data.id;
-    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, name: "april 2027" })).status, 409);
-    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, name: "X", organizationId: orgB })).status, 400);
-    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, name: "X", capacity: 0 })).status, 400);
-    second = (await call("admin", "POST", "/api/organization/batches", { ...batch, name: "May 2027", capacity: 5 })).json.data.id;
+    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, batchNo: "2", name: "april 2027" })).status, 409);
+    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, name: "X" })).status, 409, "the Batch No is unique");
+    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, batchNo: "3", name: "X", organizationId: orgB })).status, 400);
+    assert.equal((await call("admin", "POST", "/api/organization/batches", { ...batch, batchNo: "3", name: "X", capacity: 0 })).status, 400);
+    second = (await call("admin", "POST", "/api/organization/batches", { ...batch, batchNo: "2", name: "May 2027", capacity: 5 })).json.data.id;
     assert.deepEqual((await call("foreignAdmin", "GET", "/api/organization/batches")).json.data, []);
   });
 
   const setBatch = (who: Who, studentId: string, batchId: string | null) => call(who, "PUT", `/api/organization/students/${studentId}/batch`, { batchId });
   await t.test("a batch is assigned, changed and removed within its capacity and organization", async () => {
     assert.equal((await setBatch("foreignAdmin", one, first)).status, 404);
-    const foreignBatch = (await call("foreignAdmin", "POST", "/api/organization/batches", { name: "Foreign", destination: "X", departureDate: "2027-01-01", capacity: 5 })).json.data.id;
+    const foreignCollege = randomUUID();
+    await inOrg(orgB, (tx) => tx.college.create({ data: { id: foreignCollege, organizationId: orgB, name: "Foreign College", city: "C", country: "Test" } }));
+    const foreignBatch = (await call("foreignAdmin", "POST", "/api/organization/batches", { batchNo: "1", name: "Foreign", collegeId: foreignCollege, departureDate: "2027-01-01" })).json.data.id;
     assert.equal((await setBatch("admin", one, foreignBatch)).status, 404);
+    assert.equal((await setBatch("admin", two, first)).status, 409, "the student has no application to the batch's college");
+    await inOrg(orgA, (tx) => tx.collegeApplication.create({ data: { id: randomUUID(), organizationId: orgA, studentId: two, collegeId: shared, preference: 2, slug: "same-name-shared-college-2" } }));
 
     // Both students ask for the last place at the same moment.
     const race = await Promise.all([setBatch("admin", one, first), setBatch("admin", two, first)]);

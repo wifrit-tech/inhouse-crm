@@ -219,13 +219,13 @@ export const getAdmissionApplication = async (input: {
     examType: { select: { id: true, code: true, label: true } },
     examMode: { select: { id: true, code: true, label: true } },
     examStatus: { select: { id: true, code: true, label: true } },
-    invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
-    visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
+    invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true, invitationEntryDate: true,
+    visaStatus: { select: { code: true, label: true } }, visaFileKey: true, visaValidityDays: true,
     college: { select: { id: true, name: true, city: true, country: true, employeeAccess: collegeOfficers(input.organizationId) } },
     assignedTo: { select: { id: true, name: true, email: true } },
     student: {
       select: {
-        batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, name: true, destination: true, departureDate: true } } } },
+        batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, batchNo: true, name: true, destination: true, departureDate: true } } } },
         id: true, fullName: true, firstName: true, middleName: true, lastName: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true, ticketFileKey: true,
         ticketStatus: { select: { code: true, label: true } },
@@ -598,7 +598,7 @@ export const updateApplicationExam = async (input: {
 
 export const applicationTravelStatusData = (kind: "invitation" | "visa", statusId: string) => kind === "invitation" ? { invitationStatusId: statusId } : { visaStatusId: statusId };
 
-export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string; isAdmissionEmployee?: boolean }) =>
+export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string; entryDate?: string | null; validityDays?: number | null; isAdmissionEmployee?: boolean }) =>
   tenantTransaction(input.organizationId, async (tx) => {
     const application = await tx.collegeApplication.findFirst({ where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId }, select: { id: true, collegeId: true, assignedToId: true, status: { select: { code: true } }, examStatus: { select: { code: true } }, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatus: { select: { code: true } }, visaStatus: { select: { code: true } } } });
     if (!application) {
@@ -628,8 +628,14 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
     const category = `college_application.${input.kind}_status`;
     const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category, code: input.statusCode, isActive: true }, select: { id: true, code: true, label: true } });
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
-    await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: applicationTravelStatusData(input.kind, status.id) });
-    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code } } });
+    await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: {
+      ...applicationTravelStatusData(input.kind, status.id),
+      // Undefined leaves the stored value as it is.
+      ...(input.kind === "invitation"
+        ? { invitationEntryDate: input.entryDate ? new Date(input.entryDate) : input.entryDate }
+        : { visaValidityDays: input.validityDays }),
+    } });
+    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code, ...(input.entryDate === undefined ? {} : { entryDate: input.entryDate }), ...(input.validityDays === undefined ? {} : { validityDays: input.validityDays }) } } });
     const message = `${input.kind === "visa" ? "Visa" : "Invitation"} status for ${application.college.name}: ${status.label}.`;
     await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: `${input.kind.toUpperCase()}_UPDATED`, newValue: status.code, studentMessage: message } });
     const recipients = [application.student.userId, application.student.lead?.assignedToId].filter((id): id is string => Boolean(id));

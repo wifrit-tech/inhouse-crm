@@ -46,7 +46,7 @@
 - Migrations: `20261217190000_admission_portal_history` (additive history/backfill/RLS) and `20261217200000_admission_withdrawn_preferences` (withdrawal marker and active-preference unique indexes). Apply migrations before deploying API code.
 
 - Application page addresses use `CollegeApplication.slug`. Call `assignApplicationSlugs` after creating applications. A slug is only an address; every request still checks access.
-- Batches are for the Organization Admin by role, because ADMISSION holds `batches:manage`. `Batch` needs `tenantTransaction`. See `docs/features/batches.md`.
+- The Batch module opens only with `batches:read` for the whole organization, plus one permission per action (`BATCH_ACTION_PERMISSIONS`). Only the Organization Admin holds them by role; an Admin grants them to each employee. "Who Manage" is a name and gives no access. `batches:manage` no longer opens anything except the drawer route, which also needs the Admin role. Use `batchUser()` in every batch route. The lists use raw SQL in `batches/student-list.ts`, so use database column names there (`Lead.assignedToId` is `assignedEmployeeId`). `Batch` needs `tenantTransaction`. See `docs/features/batches.md`.
 
 ## Accounts portal
 - `/accounts-portal` (Dashboard, Payments) is for `ACCOUNTS` users in INTERNAL workspaces, and login sends them there. Both pages derive every count and total from one unpaginated payment list in `PaymentsProvider`. `VerifyPaymentModal` is shared with `/payments`.
@@ -88,7 +88,7 @@
 - INTERNAL only. `recordLeadClash` in `apps/api/src/modules/leads/clash-service.ts` is the only code that counts a blocked duplicate; manual add, CSV import and `ingestExternalLead` call it. New ways to add a lead must call it too.
 - `leads:clash-view` belongs to the `study_abroad` module in `permission-modules.ts`, which is what keeps it out of SAAS workspaces.
 - A new `Lead` column appears in `GET /api/crm/leads/:id` because `getLead` returns the whole row. Remove it there if some users must not see it.
-- To run the API tests, apply `20261228120000_clash_leads` to `crm_permissions_test` as `crm_migrator` and grant `test` SELECT, INSERT and DELETE on `LeadClashAttempt`.
+- To run the API tests, apply `20261228120000_clash_leads` and `20261229120000_batch_module` to `crm_permissions_test` as `crm_migrator` and grant `test` SELECT, INSERT and DELETE on `LeadClashAttempt`.
 
 ## Lead CSV import
 - Known problem (2026-12-28): both import routes refuse every row. See Clash Leads in `docs/features/leads-management.md`.

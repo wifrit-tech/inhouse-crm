@@ -134,6 +134,9 @@ export const travelStatusSchema = z
     ]),
   })
   .strict();
+/** Left out means unchanged; null clears the value. */
+export const invitationUpdateSchema = travelStatusSchema.extend({ entryDate: z.string().date().nullable().optional() });
+export const visaUpdateSchema = travelStatusSchema.extend({ validityDays: z.number().int().min(1).max(3650).nullable().optional() });
 export const ticketSchema = z
   .object({
     airline: z.string().trim().min(1).max(120),

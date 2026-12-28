@@ -40,3 +40,4 @@ Student Fee Profiles (installments and due dates) needs new tables and a separat
 - 2026-12-26: Added the portal with Dashboard and Payments.
 - 2026-12-26: Added online payments and the notification bell.
 - 2026-12-27: Added View Details, the proof viewer and live refresh.
+- 2026-12-28: The sidebar links to the shared `/batches` pages when an Admin has granted batch permissions.

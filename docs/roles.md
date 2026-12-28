@@ -37,6 +37,7 @@ The shared resolver foundation in `apps/api/src/lib/access/effective-permissions
 | Assign leads | `leads:assign` |
 | Mark leads lost or record a decline outcome | `leads:mark-lost` |
 | Clash Leads page and history (INTERNAL workspaces only) | `leads:clash-view` and `leads:read` |
+| Batch module (INTERNAL workspaces only) | `batches:read` with scope `ALL`, plus one permission per action; see [Batches](features/batches.md) |
 | Reports | `reports:read` |
 | Lead imports | `leads:import`; create operations also require `leads:create` |
 | Lead exports | `leads:export` |

@@ -15,6 +15,8 @@ interface PageRule {
   roles?: readonly string[];
   /** The API refuses SAAS workspaces, including their admins. */
   internalOnly?: boolean;
+  /** The permissions count only when they cover the whole organization. */
+  wholeOrganization?: boolean;
 }
 
 const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
@@ -34,6 +36,8 @@ const STAFF_PAGES: Record<string, PageRule> = {
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },
   "/students": { roles: [ORG_ADMIN, "COUNSELLOR"], permissions: ["students:read"], internalOnly: true },
   "/student-portal": { roles: [] },
+  "/batches": { allPermissions: ["batches:read"], internalOnly: true, wholeOrganization: true },
+  "/batches/apply": { allPermissions: ["batches:read", "batches:apply"], internalOnly: true, wholeOrganization: true },
   "/payments": { permissions: ["payments:read", "payments:verify"], internalOnly: true },
   "/organization": { permissions: ["branches:read", "colleges:read", "users:manage", "lookups:read"] },
   "/integrations": { roles: [ORG_ADMIN] },
@@ -63,9 +67,28 @@ export function canViewClashes({ session, can }: Access): boolean {
   return session?.workspaceType === "INTERNAL" && can("leads:read") && can("leads:clash-view");
 }
 
+export const BATCH_PERMISSION_LABELS: Record<string, string> = {
+  "batches:read": "View",
+  "batches:create": "Create",
+  "batches:edit": "Edit",
+  "batches:delete": "Delete",
+  "batches:add-students": "Add Students",
+  "batches:remove-students": "Remove Students",
+  "batches:apply": "Batch Apply",
+  "batches:export": "Export",
+};
+
+/** Batches have no owner, so a permission counts only for the whole organization. Admins always have access. */
+export function canUseBatches({ session }: Pick<Access, "session">, ...permissions: string[]): boolean {
+  if (session?.workspaceType !== "INTERNAL") return false;
+  return isOrgAdmin(session) || ["batches:read", ...permissions].every((permission) => session.permissions[permission] === "ALL");
+}
+
 /** The name shown on the roles screens. Other permissions are shown by their code. */
 export function permissionLabel(permission: string): string {
-  return permission === "leads:clash-view" ? "Clash Leads: View" : permission;
+  if (permission === "leads:clash-view") return "Clash Leads: View";
+  const batchLabel = BATCH_PERMISSION_LABELS[permission];
+  return batchLabel ? `Batch: ${batchLabel}` : permission;
 }
 
 export function canOpenPath(access: Access, path: string): boolean {
@@ -81,9 +104,9 @@ export function canOpenPath(access: Access, path: string): boolean {
   if (role === "STUDENT") return STUDENT_PAGES.includes(page);
   if (role === "ADMISSION" && page === "/settings/security") return true;
 
-  const { permissions, allPermissions, roles, internalOnly } = STAFF_PAGES[page]!;
+  const { permissions, allPermissions, roles, internalOnly, wholeOrganization } = STAFF_PAGES[page]!;
   if (internalOnly && session.workspaceType !== "INTERNAL") return false;
   if (roles && !roles.includes(role)) return false;
-  if (allPermissions && !allPermissions.every(access.can)) return false;
+  if (allPermissions && !(wholeOrganization ? canUseBatches(access, ...allPermissions) : allPermissions.every(access.can))) return false;
   return !permissions || hasAnyPermission(access, permissions);
 }

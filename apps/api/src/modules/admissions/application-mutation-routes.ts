@@ -6,7 +6,7 @@ import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, detectStudentDocumentType } from "../student/upload.js";
 import { removeStoredFile, sendStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, officerApplicationAccess, officerIdsForStudent, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket } from "./service.js";
-import { account, admissionEmployee, asyncRoute, organizationAdmin, examSchema, statusSchema, ticketSchema, travelStatusSchema } from "./route-support.js";
+import { account, admissionEmployee, asyncRoute, organizationAdmin, examSchema, invitationUpdateSchema, statusSchema, ticketSchema, visaUpdateSchema } from "./route-support.js";
 
 export const registerAdmissionApplicationMutationRoutes = (router: Router) => {router.patch(
   "/applications/:applicationId/status",
@@ -111,9 +111,17 @@ for (const kind of ["invitation", "visa"] as const) {
     withTenant(["applications:manage", "students:write"]),
     asyncRoute(async (req, res) => {
       const a = await admissionEmployee(req, true);
-      const parsed = travelStatusSchema.safeParse(req.body);
+      const invitation = kind === "invitation" ? invitationUpdateSchema.safeParse(req.body) : null;
+      const visa = kind === "visa" ? visaUpdateSchema.safeParse(req.body) : null;
+      const parsed = (invitation ?? visa)!;
       if (!parsed.success)
-        throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          kind === "invitation"
+            ? "Choose a valid status and entry date."
+            : "Choose a valid status, and enter the visa validity as 1 to 3650 days.",
+        );
       const result = await updateApplicationTravelStatus({
         organizationId: a.organizationId,
         userId: a.userId,
@@ -123,6 +131,8 @@ for (const kind of ["invitation", "visa"] as const) {
         applicationId: String(req.params.applicationId),
         kind,
         statusCode: parsed.data.status,
+        entryDate: invitation?.data?.entryDate,
+        validityDays: visa?.data?.validityDays,
         isAdmissionEmployee: a.role === "ADMISSION",
       });
       sendResponse(res, 200, `${kind} status updated.`, result);

@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { FileText, GraduationCap, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { batchLinks } from "@/features/batches/nav";
 import { cn } from "@/lib/cn";
 
-const items = [
+const portalItems = [
   { label: "Dashboard", href: "/admission-portal", icon: LayoutDashboard },
   { label: "Applications", href: "/admission-portal/applications", icon: FileText },
   { label: "Agent Students", href: "/admission-portal/agent-students", icon: Users },
@@ -20,6 +21,9 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const router = useRouter();
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
+  // The Batch links appear only when an Organization Admin has allowed them.
+  const batchItems = batchLinks({ session }, "/admission-portal/batches");
+  const items = [...portalItems.slice(0, -1), ...batchItems, ...portalItems.slice(-1)];
   const title = items.find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href))?.label ?? "Dashboard";
 
   useEffect(() => {
@@ -40,9 +44,11 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
         <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col lg:gap-1 lg:overflow-visible lg:py-6">
           {items.map(({ label, href, icon: Icon }) => {
             const active = href === "/admission-portal" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
-            return <Link key={href} href={href} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
+            return <Fragment key={href}>
+              {href === batchItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Batch</p>}
+              <Link href={href} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
               <Icon className="h-4 w-4" /><span>{label}</span>
-            </Link>;
+            </Link></Fragment>;
           })}
         </nav>
         <button onClick={logout} className="flex shrink-0 items-center gap-3 border-t border-borderline px-5 py-4 text-sm text-ink-secondary hover:text-ink"><LogOut className="h-4 w-4" />Log Out</button>

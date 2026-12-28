@@ -13,7 +13,7 @@
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student portal | In progress | `/api/student/me/*` (including `/updates`) | [Student portal](student-portal.md) |
-| Batches | In progress | `/api/organization/batches`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
+| Batches | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
 | Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |

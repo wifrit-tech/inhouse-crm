@@ -1,39 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Input, Select } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
+import { BatchFormModal } from "@/features/batches/BatchFormModal";
+import { useBatchReference } from "@/features/batches/hooks";
+import { batchLabel, calendarDay } from "@/features/batches/types";
 import { batchesApi } from "@/lib/api";
-import { unwrapData, unwrapList } from "@/lib/api-client";
-import { formatDate } from "@/lib/cn";
-import type { BatchRecord, StudentDetail } from "@/lib/types";
-
-const emptyBatch = { name: "", destination: "", departureDate: "", capacity: "" };
+import type { StudentDetail } from "@/lib/types";
 
 /** Organization Admin only. The API checks this too. */
-export function BatchPanel({ studentId, batch, onChanged }: {
+export function BatchPanel({ studentId, collegeId, batch, onChanged }: {
   studentId: string;
+  /** A student can join only batches of a college they applied to. */
+  collegeId: string;
   batch: StudentDetail["batch"];
   onChanged: () => void;
 }) {
   const toast = useToast();
   const currentId = batch?.id || "";
-  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const { reference, reload } = useBatchReference();
   const [selectedId, setSelectedId] = useState(currentId);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState(emptyBatch);
   const [busy, setBusy] = useState(false);
-
-  const loadBatches = useCallback(async () => {
-    try {
-      setBatches(unwrapList<BatchRecord>(await batchesApi.list()).items);
-    } catch (err) {
-      toast.error("Could not load batches", err instanceof Error ? err.message : "Please try again.");
-    }
-  }, [toast]);
-  useEffect(() => { void loadBatches(); }, [loadBatches]);
   useEffect(() => { setSelectedId(currentId); }, [currentId]);
+
+  const batches = reference.batches.filter((item) => item.collegeId === collegeId || item.id === currentId);
 
   const save = async (batchId: string | null) => {
     setBusy(true);
@@ -45,29 +38,7 @@ export function BatchPanel({ studentId, batch, onChanged }: {
     } catch (err) {
       toast.error("Batch was not saved", err instanceof Error ? err.message : "Please try again.");
     } finally {
-      await loadBatches();
-      setBusy(false);
-    }
-  };
-
-  const create = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      const created = unwrapData<BatchRecord>(await batchesApi.create({
-        name: draft.name.trim(),
-        destination: draft.destination.trim(),
-        departureDate: draft.departureDate,
-        capacity: Number(draft.capacity),
-      }));
-      toast.success("Batch created", "Choose Save to put this student in it.");
-      setDraft(emptyBatch);
-      setAdding(false);
-      await loadBatches();
-      setSelectedId(created.id);
-    } catch (err) {
-      toast.error("Batch was not created", err instanceof Error ? err.message : "Please try again.");
-    } finally {
+      await reload();
       setBusy(false);
     }
   };
@@ -75,19 +46,19 @@ export function BatchPanel({ studentId, batch, onChanged }: {
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-secondary">
-        Current batch: <span className="font-medium text-ink">{batch?.name ? `${batch.name} · ${batch.destination} · departs ${formatDate(batch.departureDate)}` : "None"}</span>
+        Current batch: <span className="font-medium text-ink">{batch?.name ? `${batchLabel({ batchNo: batch.batchNo ?? null, name: batch.name })} · ${calendarDay(batch.departureDate)}` : "None"}</span>
       </p>
       <div className="flex flex-wrap items-end gap-2 rounded-xl border border-borderline bg-slate-50/70 p-4">
         <div className="min-w-[220px] flex-1">
           <Select
             label="Batch"
             aria-label="Batch"
-            placeholder={batches.length ? "Select batch…" : "No batches yet"}
+            placeholder={batches.length ? "Select batch…" : "No batches for this college yet"}
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
             options={batches.map((item) => ({
               value: item.id,
-              label: `${item.name} · ${item.destination} · ${formatDate(item.departureDate)} (${item.studentCount}/${item.capacity}${item.studentCount >= item.capacity ? ", full" : ""})`,
+              label: `${batchLabel(item)} · ${calendarDay(item.departureDate)} (${item.studentCount}${item.capacity ? `/${item.capacity}` : ""}${item.capacity && item.studentCount >= item.capacity ? ", full" : ""})`,
             }))}
           />
         </div>
@@ -96,23 +67,19 @@ export function BatchPanel({ studentId, batch, onChanged }: {
         </Button>
         {currentId && <Button size="sm" variant="danger" disabled={busy} onClick={() => save(null)}>Remove</Button>}
       </div>
-
-      {adding ? (
-        <form onSubmit={create} className="space-y-3 rounded-xl border border-borderline p-4">
-          <h3 className="text-sm font-semibold text-ink">New Batch</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input label="Batch Name" required maxLength={120} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <Input label="Destination" required maxLength={120} value={draft.destination} onChange={(e) => setDraft({ ...draft, destination: e.target.value })} />
-            <Input label="Departure Date" type="date" required value={draft.departureDate} onChange={(e) => setDraft({ ...draft, departureDate: e.target.value })} />
-            <Input label="Capacity" type="number" required min={1} max={1000} step={1} value={draft.capacity} onChange={(e) => setDraft({ ...draft, capacity: e.target.value })} />
-          </div>
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" loading={busy}>Create Batch</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
-          </div>
-        </form>
-      ) : (
-        <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>New Batch</Button>
+      <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>New Batch</Button>
+      {adding && (
+        <BatchFormModal
+          batch={null}
+          defaultCollegeId={collegeId}
+          reference={reference}
+          isAdmin
+          onClose={() => setAdding(false)}
+          onSaved={(created) => {
+            setAdding(false);
+            void reload().then(() => setSelectedId(created.id));
+          }}
+        />
       )}
     </div>
   );

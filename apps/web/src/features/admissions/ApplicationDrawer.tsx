@@ -7,6 +7,7 @@ import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { DateInput } from "@/components/ui/DateInput";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -126,6 +127,8 @@ export function ApplicationDrawer({
   // Visa & Invitation state
   const [visaStatus, setVisaStatus] = useState("PENDING");
   const [invStatus, setInvStatus] = useState("PENDING");
+  const [entryDate, setEntryDate] = useState("");
+  const [visaDays, setVisaDays] = useState("");
 
   // Flight ticket state
   const [airline, setAirline] = useState("");
@@ -164,6 +167,8 @@ export function ApplicationDrawer({
       setExamModeId(data.examMode?.id || "");
       setVisaStatus(statusCodeOf(data.visaStatus) || "PENDING");
       setInvStatus(statusCodeOf(data.invitationStatus) || "PENDING");
+      setEntryDate(data.invitationEntryDate?.slice(0, 10) || "");
+      setVisaDays(String(data.visaValidityDays ?? ""));
       // Backend student flight fields are flat (airline, ..., ticketStatus{code,label}).
       const st = data.student;
       setAirline(st?.airline || st?.flightTicket?.airline || "");
@@ -377,11 +382,12 @@ export function ApplicationDrawer({
         onChange={(e) => setInvStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
+      <DateInput label="Entry Date" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
       <Button
         size="sm"
         onClick={async () => {
           try {
-            await admissionsApi.updateInvitation(app.id, invStatus);
+            await admissionsApi.updateInvitation(app.id, invStatus, { entryDate: entryDate || null });
             toast.success("Invitation status updated");
             void reload();
             onChanged();
@@ -435,11 +441,12 @@ export function ApplicationDrawer({
         onChange={(e) => setVisaStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
+      <Input label="Validity (days)" type="number" min={1} max={3650} step={1} value={visaDays} onChange={(e) => setVisaDays(e.target.value)} />
       <Button
         size="sm"
         onClick={async () => {
           try {
-            await admissionsApi.updateVisa(app.id, visaStatus);
+            await admissionsApi.updateVisa(app.id, visaStatus, { validityDays: visaDays ? Number(visaDays) : null });
             toast.success("Visa status updated");
             void reload();
             onChanged();
@@ -749,6 +756,7 @@ export function ApplicationDrawer({
             {tab === "batch" && isAdmin && app.student?.id && (
               <BatchPanel
                 studentId={app.student.id}
+                collegeId={app.college?.id || ""}
                 batch={app.student.batch}
                 onChanged={() => {
                   void reload();

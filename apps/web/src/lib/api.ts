@@ -210,10 +210,10 @@ export const admissionsApi = {
       method: "PATCH",
       body,
     }),
-  updateVisa: (id: string, status: string) =>
+  updateVisa: (id: string, status: string, details?: { validityDays: number | null }) =>
     apiRequest(`/api/organization/admissions/applications/${id}/visa`, {
       method: "PATCH",
-      body: { status },
+      body: { status, ...details },
     }),
   uploadVisaFile: (id: string, file: File) => {
     const fd = new FormData();
@@ -226,10 +226,10 @@ export const admissionsApi = {
       },
     );
   },
-  updateInvitation: (id: string, status: string) =>
+  updateInvitation: (id: string, status: string, details?: { entryDate: string | null }) =>
     apiRequest(`/api/organization/admissions/applications/${id}/invitation`, {
       method: "PATCH",
-      body: { status },
+      body: { status, ...details },
     }),
   uploadInvitationFile: (id: string, file: File) => {
     const fd = new FormData();
@@ -288,10 +288,46 @@ export const admissionsApi = {
     ),
 };
 
+export type BatchQuery = Record<string, string | number | undefined>;
+export interface BatchInput {
+  batchNo: string;
+  name: string;
+  collegeId: string;
+  departureDate: string;
+  flyStatus: "FLY" | "NOT_FLY";
+  /** Only an Organization Admin may send this. */
+  managedById?: string | null;
+  destination: string | null;
+  capacity: number | null;
+}
+const BATCHES = "/api/organization/batches";
+
 export const batchesApi = {
-  list: () => apiRequest("/api/organization/batches"),
-  create: (body: { name: string; destination: string; departureDate: string; capacity: number }) =>
-    apiRequest("/api/organization/batches", { method: "POST", body }),
+  list: (query?: BatchQuery) => apiRequest(BATCHES, { query }),
+  summary: () => apiRequest(`${BATCHES}/summary`),
+  referenceData: () => apiRequest(`${BATCHES}/reference-data`),
+  create: (body: BatchInput) => apiRequest(BATCHES, { method: "POST", body }),
+  update: (id: string, body: BatchInput) => apiRequest(`${BATCHES}/${id}`, { method: "PUT", body }),
+  remove: (id: string) => apiRequest(`${BATCHES}/${id}`, { method: "DELETE" }),
+  history: (id: string, query?: BatchQuery) => apiRequest(`${BATCHES}/${id}/history`, { query }),
+  permissionHistory: (query?: BatchQuery) => apiRequest(`${BATCHES}/permission-history`, { query }),
+  students: (list: "apply" | "assigned" | "final", query?: BatchQuery) =>
+    apiRequest(`${BATCHES}/students/${list}`, { query }),
+  eligibleStudents: (id: string, query?: BatchQuery) =>
+    apiRequest(`${BATCHES}/${id}/eligible-students`, { query }),
+  addStudents: (id: string, studentIds: string[]) =>
+    apiRequest(`${BATCHES}/${id}/students`, { method: "POST", body: { studentIds } }),
+  removeStudents: (id: string, studentIds: string[]) =>
+    apiRequest(`${BATCHES}/${id}/students/remove`, { method: "POST", body: { studentIds } }),
+  /** For openBlob and saveBlob. */
+  studentFilePath: (studentId: string, kind: "invitation" | "visa" | "ticket") =>
+    `${BATCHES}/students/${studentId}/files/${kind}`,
+  exportPath: (list: "batches" | "apply" | "assigned" | "final", query: BatchQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    return `${BATCHES}/export/${list}?${params}`;
+  },
   /** Null removes the student from their batch. */
   setForStudent: (studentId: string, batchId: string | null) =>
     apiRequest(`/api/organization/students/${studentId}/batch`, { method: "PUT", body: { batchId } }),

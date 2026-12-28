@@ -1,5 +1,6 @@
 import { PASSWORD_MIN_LENGTH } from "@crm/shared";
 import swaggerJSDoc, { type Options } from "swagger-jsdoc";
+import { batchPaths } from "./swagger-batches.js";
 
 type Schema = Record<string, unknown>;
 type Responses = Record<string, unknown>;
@@ -4718,7 +4719,10 @@ apiDoc.paths["/api/organization/colleges/{id}/employees/{employeeId}"] = {
   }),
 };
 
+Object.assign(apiDoc.paths, batchPaths);
+
 const tagForPath = (path: string) => {
+  if (path.startsWith("/api/organization/batches")) return "Batches";
   if (path.startsWith("/api/organization/colleges")) return "Colleges";
   if (path.startsWith("/api/webhooks/")) return "Webhooks";
   if (path.startsWith("/api/platform/auth")) return "Platform Authentication";

@@ -510,6 +510,7 @@ model User {
   handedDocumentMovements                   DocumentMovement[]                    @relation("DocumentMovementHandedBy")
   receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
   cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
+  managedBatches                            Batch[]                               @relation("BatchManager")
 
   @@unique([id, organizationId])
   @@index([organizationId, role])
@@ -959,6 +960,7 @@ model College {
   employeeAccess        EmployeeCollegeAccess[]
   employeeAccessHistory EmployeeCollegeAccessHistory[]
   applications          CollegeApplication[]
+  batches               Batch[]
   agents                Agent[]
   agentStudentCollegeSnapshots Student[] @relation("AgentStudentCollegeSnapshot")
 
@@ -1920,8 +1922,11 @@ model CollegeApplication {
   examResult         String?
   invitationStatusId String?
   invitationFileKey  String?
+  /// The date the student may enter the country.
+  invitationEntryDate DateTime?                             @db.Date
   visaStatusId       String?
   visaFileKey        String?
+  visaValidityDays   Int?
   remarks            String?
   slug               String?
   createdAt          DateTime                              @default(now())
@@ -2018,24 +2023,39 @@ model DocumentMovement {
   @@index([organizationId, batchId])
 }
 
+enum BatchFlyStatus {
+  NOT_FLY
+  FLY
+}
+
 model Batch {
   id             String             @id @default(cuid())
   organizationId String
+  /// Required for new batches. Batches created before this column have none until an admin edits them.
+  batchNo        String?
   name           String
-  destination    String
+  collegeId      String?
+  managedById    String?
+  flyStatus      BatchFlyStatus     @default(NOT_FLY)
+  destination    String?
   departureDate  DateTime
-  capacity       Int
+  capacity       Int?
   statusId       String?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   status         LookupValue?       @relation("BatchStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  college        College?           @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  managedBy      User?              @relation("BatchManager", fields: [managedById, organizationId], references: [id, organizationId], onDelete: Restrict)
   students       BatchStudent[]
   movements      DocumentMovement[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, name])
+  @@unique([organizationId, batchNo])
   @@index([organizationId, departureDate, statusId])
+  @@index([organizationId, collegeId])
+  @@index([organizationId, managedById])
 }
 
 model BatchStudent {
@@ -2048,6 +2068,8 @@ model BatchStudent {
   cancelledAt    DateTime?
   cancelledById  String?
   departedAt     DateTime?
+  /// When the student last joined this batch. A returning student reuses the row, so createdAt can be older.
+  assignedAt     DateTime     @default(now())
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -2059,4 +2081,5 @@ model BatchStudent {
   @@unique([id, organizationId])
   @@unique([organizationId, batchId, studentId])
   @@index([organizationId, studentId, statusId])
+  @@index([organizationId, batchId, cancelledAt])
 }

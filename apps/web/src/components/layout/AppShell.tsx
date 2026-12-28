@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
+import { batchLinks } from "@/features/batches/nav";
 import { canOpenPath } from "@/lib/nav-access";
 import { Badge } from "@/components/ui/Badge";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -132,16 +133,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!isStudent && pathname === "/student-portal") router.replace("/");
   }, [isAdmission, isStudent, loading, pathname, router, session]);
 
-  const visibleGroups = useMemo(
-    () =>
-      navGroups
-        .map((group) => ({
-          ...group,
-          items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
-        }))
-        .filter((group) => group.items.length > 0),
-    [can, session],
-  );
+  const visibleGroups = useMemo(() => {
+    const batchGroup: NavGroup = {
+      title: "Batch",
+      items: batchLinks({ session }, "/batches").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
+    };
+    const organization = navGroups.length - 1;
+    return [...navGroups.slice(0, organization), batchGroup, ...navGroups.slice(organization)]
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [can, session]);
 
   if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;

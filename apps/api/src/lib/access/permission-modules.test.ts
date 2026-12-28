@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CRM_PERMISSIONS } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
 import {
   assertPermissionsEnabledForWorkspace,
   filterPermissionsForWorkspace,
@@ -38,6 +38,15 @@ test("Clash Leads permission is available only to INTERNAL workspaces", () => {
     () => assertPermissionsEnabledForWorkspace("SAAS", ["leads:clash-view"]),
     PermissionModuleError,
   );
+});
+
+test("Batch actions are available only to INTERNAL workspaces", () => {
+  assert.equal(BATCH_ACTION_PERMISSIONS.length, 7);
+  for (const permission of BATCH_ACTION_PERMISSIONS) {
+    assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);
+  }
 });
 
 test("college permissions are available only to INTERNAL workspaces", () => {
