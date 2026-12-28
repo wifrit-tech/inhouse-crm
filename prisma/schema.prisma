@@ -45,6 +45,16 @@ enum GrantScope {
   NONE
 }
 
+enum UserPermissionMode {
+  INHERIT
+  CUSTOM
+}
+
+enum UserPermissionEffect {
+  ALLOW
+  DENY
+}
+
 enum AuthTokenType {
   INVITATION
   PASSWORD_RESET
@@ -190,6 +200,16 @@ enum PaymentStage {
   REMAINING
 }
 
+enum PaymentLinkStatus {
+  CREATING
+  ACTIVE
+  PAID
+  EXPIRED
+  CANCELLED
+  FAILED
+  REVIEW
+}
+
 enum PaymentStatus {
   PENDING
   VERIFIED
@@ -247,6 +267,10 @@ model Organization {
   roleGrants                            RoleGrant[]
   customRoles                           CustomRole[]
   branches                              Branch[]
+  branchNumberCounter                   OrganizationBranchNumberCounter?
+  branchAreas                           BranchArea[]
+  branchAreaValues                      BranchAreaValue[]
+  branchLeadCursors                     BranchLeadAssignmentCursor[]
   colleges                              College[]
   employeeCollegeAccess                 EmployeeCollegeAccess[]
   employeeCollegeAccessHistory          EmployeeCollegeAccessHistory[]
@@ -276,6 +300,7 @@ model Organization {
   payments                              Payment[]
   paymentProofs                         PaymentProof[]
   paymentVerifications                  PaymentVerification[]
+  paymentLinks                          PaymentLink[]
   paymentLedgers                        PaymentLedger[]
   studentUpdates                        StudentUpdate[]
   collegeApplications                   CollegeApplication[]
@@ -293,6 +318,57 @@ model LeadAssignmentCursor {
   lastAssignedUserId String?
   updatedAt          DateTime     @updatedAt
   organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model OrganizationBranchNumberCounter {
+  organizationId  String       @id
+  nextBranchNumber Int
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
+model BranchLeadAssignmentCursor {
+  organizationId     String
+  branchId           String
+  lastAssignedUserId String?
+  updatedAt          DateTime @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch             Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lastAssignedUser   User? @relation(fields: [lastAssignedUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@id([organizationId, branchId])
+}
+
+model BranchArea {
+  id             String @id @default(cuid())
+  organizationId String
+  branchId       String
+  name           String
+  normalizedName String
+  isActive       Boolean @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch         Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  values         BranchAreaValue[]
+  leads          Lead[]
+  @@unique([id, organizationId])
+  @@index([organizationId, branchId, isActive])
+}
+
+model BranchAreaValue {
+  id             String @id @default(cuid())
+  organizationId String
+  areaId         String
+  kind           String
+  normalizedValue String
+  displayValue   String
+  isActive       Boolean @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  area           BranchArea @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@index([organizationId, areaId, isActive])
 }
 
 model PlatformAdmin {
@@ -350,6 +426,7 @@ model User {
   passwordSetAt                             DateTime?
   mustChangePassword                        Boolean                               @default(true)
   role                                      Role                                  @default(SALES_REPRESENTATIVE)
+  permissionMode                            UserPermissionMode                   @default(INHERIT)
   customRoleId                              String?
   customRole                                CustomRole?                           @relation(fields: [customRoleId, organizationId], references: [id, organizationId], onDelete: Restrict)
   status                                    AccountStatus                         @default(INVITED)
@@ -361,6 +438,7 @@ model User {
   refreshTokens                             RefreshToken[]
   authTokens                                AuthToken[]
   mfaFactor                                 MfaFactor?
+  temporaryPassword                         StudentTemporaryPassword?
   recoveryCodes                             MfaRecoveryCode[]
   teamLinks                                 TeamMember[]
   leads                                     Lead[]                                @relation("LeadOwner")
@@ -370,7 +448,11 @@ model User {
   deals                                     Deal[]                                @relation("DealOwner")
   tasks                                     Task[]                                @relation("TaskOwner")
   auditLogs                                 AuditLog[]
+  customPermissions                         UserPermission[]                     @relation("UserPermissionTarget")
+  grantedUserPermissions                    UserPermission[]                     @relation("UserPermissionGrantor")
   branchLinks                               BranchUser[]
+  managedBranches                           Branch[]                              @relation("BranchManager")
+  branchLeadCursors                         BranchLeadAssignmentCursor[]
   collegeAccess                             EmployeeCollegeAccess[]               @relation("EmployeeCollegeAccessEmployee")
   collegeAccessHistory                      EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryEmployee")
   collegeAccessHistoryActors                EmployeeCollegeAccessHistory[]        @relation("EmployeeCollegeAccessHistoryActor")
@@ -401,6 +483,7 @@ model User {
   verifiedPayments                          Payment[]                             @relation("PaymentVerifiedBy")
   uploadedPaymentProofs                     PaymentProof[]                        @relation("PaymentProofUploader")
   paymentVerifications                      PaymentVerification[]                 @relation("PaymentVerificationDecider")
+  createdPaymentLinks                       PaymentLink[]                         @relation("PaymentLinkCreator")
   createdStudentUpdates                     StudentUpdate[]                       @relation("StudentUpdateCreator")
   assignedCollegeApplications               CollegeApplication[]                  @relation("CollegeApplicationAssignee")
   collegeApplicationHistoryActors           CollegeApplicationHistory[]           @relation("CollegeApplicationHistoryActor")
@@ -487,6 +570,17 @@ model MfaFactor {
   updatedAt    DateTime  @updatedAt
 }
 
+/// Encrypted copy of a password set by a counsellor. Deleted when the student sets their own.
+model StudentTemporaryPassword {
+  userId         String   @id
+  organizationId String
+  passwordCipher String
+  expiresAt      DateTime
+  user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
 model MfaRecoveryCode {
   id        String    @id @default(cuid())
   userId    String
@@ -533,6 +627,21 @@ model RoleGrant {
   @@index([organizationId, permission])
 }
 
+model UserPermission {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  permissionId   String
+  effect         UserPermissionEffect @default(ALLOW)
+  grantedBy      String
+  grantedAt      DateTime     @default(now())
+  user           User         @relation("UserPermissionTarget", fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  grantor        User         @relation("UserPermissionGrantor", fields: [grantedBy, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([userId, permissionId])
+  @@index([organizationId, userId])
+}
+
 model Lead {
   id                  String                  @id @default(cuid())
   organizationId      String
@@ -559,6 +668,7 @@ model Lead {
   countryId           String?
   stateId             String?
   branchId            String?
+  areaId              String?
   city                String?
   pincode             String?
   phone               String?
@@ -583,6 +693,7 @@ model Lead {
   country             Country?                @relation(fields: [countryId], references: [id], onDelete: Restrict)
   state               State?                  @relation(fields: [stateId, countryId], references: [id, countryId], onDelete: Restrict)
   branch              Branch?                 @relation(fields: [branchId, organizationId, stateId], references: [id, organizationId, stateId], onDelete: Restrict)
+  area                BranchArea?             @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
   sourceRecord        LeadSource?             @relation(fields: [sourceId, organizationId], references: [id, organizationId], onDelete: Restrict)
   campaignRecord      LeadCampaign?           @relation(fields: [campaignId, organizationId], references: [id, organizationId], onDelete: Restrict)
   leadStatus          LeadStatus?             @relation(fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
@@ -750,6 +861,8 @@ model Branch {
   stateId                String
   branchName             String
   branchCode             String
+  branchNumber           Int
+  managerId              String?
   address                String?
   city                   String?
   pincode                String?
@@ -759,6 +872,9 @@ model Branch {
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  manager                User?                   @relation("BranchManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  areas                  BranchArea[]
+  leadCursors             BranchLeadAssignmentCursor[]
   state                  State                   @relation(fields: [stateId], references: [id], onDelete: Restrict)
   users                  BranchUser[]
   leads                  Lead[]
@@ -774,9 +890,11 @@ model Branch {
   documentMovementsTo    DocumentMovement[]      @relation("DocumentMovementToBranch")
 
   @@unique([organizationId, branchCode])
+  @@unique([organizationId, branchNumber])
   @@unique([id, organizationId])
   @@unique([id, organizationId, stateId])
   @@index([organizationId, stateId])
+  @@index([organizationId, managerId])
 }
 
 model College {
@@ -1532,6 +1650,7 @@ model Student {
   documents             StudentDocument[]
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
+  paymentLinks          PaymentLink[]
   studentUpdates        StudentUpdate[]
   applications          CollegeApplication[]
   movements             DocumentMovement[]
@@ -1617,6 +1736,7 @@ model Payment {
   stageLookup     LookupValue?          @relation("PaymentStageLookup", fields: [stageLookupId, organizationId], references: [id, organizationId], onDelete: Restrict)
   proofs          PaymentProof[]
   verifications   PaymentVerification[]
+  paymentLink     PaymentLink?
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, stage, attemptNo])
@@ -1626,6 +1746,35 @@ model Payment {
 }
 
 // Accounts payments and student updates: additive tables and relations.
+model PaymentLink {
+  id                String            @id @default(cuid())
+  organizationId    String
+  studentId         String
+  stage             PaymentStage
+  amount            Decimal           @db.Decimal(12, 2)
+  status            PaymentLinkStatus @default(CREATING)
+  razorpayLinkId    String?           @unique
+  razorpayPaymentId String?
+  shortUrl          String?
+  reviewReason      String?
+  paymentId         String?
+  expiresAt         DateTime
+  lastCheckedAt     DateTime?
+  createdById       String
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student           Student           @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  payment           Payment?          @relation(fields: [paymentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy         User              @relation("PaymentLinkCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([paymentId, organizationId])
+  @@unique([organizationId, studentId, stage], map: "PaymentLink_one_active_per_student_stage", where: raw("\"status\" IN ('CREATING', 'ACTIVE')"))
+  @@index([organizationId, studentId, createdAt])
+  @@index([organizationId, status, lastCheckedAt])
+}
+
 model PaymentProof {
   id             String       @id @default(cuid())
   organizationId String

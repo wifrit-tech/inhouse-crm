@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { passwordSchema } from "@crm/shared";
 import { PrismaClient } from "../apps/api/src/generated/prisma/client.js";
 import { seedOrganizationRoles } from "../apps/api/src/lib/access/role-seed.js";
+import { seedLeadSources } from "../apps/api/src/modules/leads/source-seed.js";
 const db = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
@@ -109,20 +110,28 @@ async function main() {
       );
     }
     await seedOrganizationRoles(db, organization.id, organization.workspaceType);
+    await db.$transaction((tx) => seedLeadSources(tx, organization.id));
     const passwordHash =
       existingAdmin?.passwordHash ?? (await bcrypt.hash(password, 12));
+    // Without these, sign-in treats the password as an expired temporary one.
+    const passwordState = {
+      passwordSetAt: existingAdmin?.passwordSetAt ?? new Date(),
+      mustChangePassword: false,
+    };
     await db.user.upsert({
       where: { email },
       update: {
         role: "CRM_ORGANIZATION_ADMIN",
         status: "ACTIVE",
         passwordHash,
+        ...passwordState,
       },
       create: {
         organizationId: organization.id,
         email,
         name: "CRM Organization Admin",
         passwordHash,
+        ...passwordState,
         role: "CRM_ORGANIZATION_ADMIN",
         status: "ACTIVE",
       },

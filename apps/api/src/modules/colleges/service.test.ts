@@ -39,6 +39,7 @@ test("admin college assignment persists a User ID access row with history and au
   const audits: Array<Record<string, unknown>> = [];
   const tx = {
     college: { findFirst: async () => ({ id: "college-a", isActive: true }) },
+    collegeApplication: { findMany: async () => [] },
     user: { findFirst: async ({ where }: { where: { id: string; organizationId: string; role: string } }) => {
       assert.deepEqual(where, { id: "admission-user-id", organizationId: "org-a", status: "ACTIVE", role: "ADMISSION" });
       return { id: "admission-user-id" };

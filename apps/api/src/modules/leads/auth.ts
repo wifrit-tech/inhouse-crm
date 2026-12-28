@@ -3,7 +3,9 @@ import { runWithTenant, tenantPrisma } from "../../lib/prisma.js";
 import { requireAuth, type AuthRequest } from "../../middleware/require-auth.js";
 import { LeadApiError, sendLeadFailure } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
-import { resolvePermissionScope } from "../../lib/access/effective-permissions.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
+import { ACCESS_COOKIE } from "../../lib/cookies.js";
+import { verifyAccessToken } from "../../lib/tokens.js";
 
 export const assertMarkLostPermission = (scope: string) => {
   if (scope === "NONE") throw new LeadApiError(403, "FORBIDDEN", "You do not have permission to perform this action");
@@ -31,7 +33,8 @@ export const withLeadPermission = (permission: string) => Object.assign(
       res,
       () => {
         const authRequest = req as AuthRequest;
-        const auth = authRequest.auth!;
+        const auth = authRequest.auth ?? verifyAccessToken(req.cookies?.[ACCESS_COOKIE] ?? "");
+        authRequest.auth = auth;
         if (
           !isPermissionEnabledForWorkspace(
             authRequest.workspaceType,
@@ -48,16 +51,6 @@ export const withLeadPermission = (permission: string) => Object.assign(
               role: true,
               studentProfile: { select: { id: true } },
               organization: { select: { status: true } },
-              customRole: {
-                select: {
-                  active: true,
-                  grants: {
-                    where: { permission },
-                    select: { scope: true },
-                    take: 1,
-                  },
-                },
-              },
             },
           });
           if (!user || user.organization.status !== "ACTIVE") {
@@ -70,28 +63,13 @@ export const withLeadPermission = (permission: string) => Object.assign(
             return;
           }
 
-          const customRole = user.customRole?.active
-            ? user.customRole
-            : undefined;
-          const grant = customRole
-            ? customRole.grants[0]
-            : await tenantPrisma.roleGrant.findUnique({
-                where: {
-                  organizationId_role_permission: {
-                    organizationId: auth.organizationId,
-                    role: user.role,
-                    permission,
-                  },
-                },
-                select: { scope: true },
-              });
-          const effectiveScope = resolvePermissionScope({
+          const effectiveScope = await getUserEffectivePermissionScope(
+            tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+            auth.organizationId,
+            auth.userId,
             permission,
-            customRoleActive: Boolean(customRole),
-            departmentGrant: customRole || !grant ? null : { ...grant, permission },
-            customRoleGrant: customRole && grant ? { ...grant, permission } : null,
-          });
-          if (!grant || effectiveScope === "NONE") {
+          );
+          if (effectiveScope === "NONE") {
             respondAuthFailure(req, res, 403);
             return;
           }
@@ -114,19 +92,13 @@ export const hasLeadPermission = async (
   if (!isPermissionEnabledForWorkspace(workspaceType, permission))
     return "NONE" as const;
   return runWithTenant(organizationId, async () => {
-    const user = await tenantPrisma.user.findFirst({
-      where: { id: userId, status: "ACTIVE" },
-      select: { role: true, organization: { select: { status: true } }, customRole: { select: { active: true, grants: { where: { permission }, select: { scope: true }, take: 1 } } } },
-    });
-    if (!user || user.organization.status !== "ACTIVE") return "NONE" as const;
-    const grant = user.customRole?.active ? user.customRole.grants[0] : await tenantPrisma.roleGrant.findUnique({
-      where: { organizationId_role_permission: { organizationId, role: user.role, permission } }, select: { scope: true },
-    });
-    return resolvePermissionScope({
+    const organization = await tenantPrisma.organization.findFirst({ where: { id: organizationId, status: "ACTIVE" }, select: { id: true } });
+    if (!organization) return "NONE" as const;
+    return getUserEffectivePermissionScope(
+      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      organizationId,
+      userId,
       permission,
-      customRoleActive: Boolean(user.customRole?.active),
-      departmentGrant: user.customRole?.active || !grant ? null : { ...grant, permission },
-      customRoleGrant: user.customRole?.active && grant ? { ...grant, permission } : null,
-    });
+    );
   });
 };

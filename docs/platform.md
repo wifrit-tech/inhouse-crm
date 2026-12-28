@@ -6,6 +6,8 @@ Platform administrator authentication, organization provisioning/status manageme
 ## Features
 Platform sessions use separate cookies; authenticated platform admins can list, create, activate, and suspend organizations, and manage whether each organization uses a `SAAS` or `INTERNAL` workspace. New organizations default to `SAAS` unless another type is selected.
 
+The sign-in form is on the web page `/platform`; `/platform/login` redirects there.
+
 ## Endpoints
 State-changing endpoints require CSRF.
 

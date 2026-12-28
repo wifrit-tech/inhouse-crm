@@ -64,3 +64,10 @@ test("permission NONE and explicit DENY resolve to denial", () => {
     override: { permission: "payments:verify", effect: "DENY" },
   }), "NONE");
 });
+
+test("ALLOW grants ALL even when the role has no grant", () => {
+  assert.equal(resolvePermissionScope({
+    permission: "payments:verify",
+    override: { permission: "payments:verify", effect: "ALLOW" },
+  }), "ALL");
+});

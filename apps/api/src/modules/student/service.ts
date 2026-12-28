@@ -3,6 +3,18 @@ import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { studentAdmissionUpdates } from "../admissions/service.js";
 import {
+  hasOpenPaymentLink,
+  lockStudentPayments,
+  paymentLinkSelect,
+  toPublicPaymentLink,
+} from "../payments/link-service.js";
+import {
+  handoffToAdmission,
+  isListedPayment,
+  MIN_PAYMENT_AMOUNT,
+  notifyRole,
+} from "../payments/service.js";
+import {
   destroyCloudinaryStudentDocument,
   getCloudinaryDocumentExtension,
   uploadStudentDocumentToCloudinary,
@@ -21,6 +33,9 @@ const studentForUser = async (tx: Tx, organizationId: string, userId: string) =>
     where: { organizationId, userId },
     select: { id: true, organizationId: true, userId: true },
   });
+
+export const studentAdmissionFileWhere = (organizationId: string, studentId: string, applicationId: string) => ({ id: applicationId, organizationId, studentId, withdrawnAt: null });
+export const studentFlightFileWhere = (organizationId: string, userId: string) => ({ organizationId, userId });
 
 const requireStudent = async (
   tx: Tx,
@@ -71,7 +86,8 @@ const preferencesForStudent = (
           countryId: true,
         },
       },
-      status: { select: { label: true } },
+      status: { select: { code: true, label: true } },
+      histories: { where: { eventType: "APPLICATION_STATUS" }, orderBy: { createdAt: "desc" }, take: 1, select: { studentMessage: true } },
       examStatus: { select: { code: true, label: true } },
       examType: { select: { label: true } },
       examMode: { select: { label: true } },
@@ -79,6 +95,8 @@ const preferencesForStudent = (
       examResult: true,
       letterFileKey: true,
       letterReceivedAt: true,
+      invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
+      visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
     },
   });
 
@@ -95,10 +113,11 @@ const documentsForStudent = (
       fileName: true,
       kind: true,
       mimeType: true,
+      sizeBytes: true,
       version: true,
       createdAt: true,
       status: { select: { label: true, code: true } },
-      docType: { select: { code: true, label: true, isRequired: true } },
+      docType: { select: { id: true, code: true, label: true, isRequired: true } },
       rejectReason: true,
     },
   });
@@ -115,6 +134,7 @@ const paymentsForStudent = (
       id: true,
       stage: true,
       amount: true,
+      amountPaid: true,
       paidOn: true,
       utr: true,
       attemptNo: true,
@@ -134,6 +154,7 @@ const mapDocument = (
   fileName: document.fileName,
   kind: document.kind,
   mimeType: document.mimeType,
+  sizeBytes: document.sizeBytes,
   version: document.version,
   status: document.status?.label ?? null,
   ...(internal
@@ -153,6 +174,7 @@ const mapPayment = (
   id: payment.id,
   stage: payment.stage,
   amount: Number(payment.amount),
+  amountPaid: payment.amountPaid === null ? null : Number(payment.amountPaid),
   paidOn: payment.paidOn,
   utr: payment.utr,
   attemptNo: payment.attemptNo,
@@ -164,6 +186,21 @@ const mapPayment = (
   proofUrl: payment.proofFileKey
     ? `/api/student/me/payments/${payment.id}/proof`
     : null,
+});
+
+export const paymentProofResubmissionData = (input: {
+  amount: number;
+  paidOn: Date;
+  utr: string | null;
+  proofFileKey: string;
+}) => ({
+  ...input,
+  status: "PENDING" as const,
+  remarks: null,
+  rejectionReason: null,
+  amountPaid: null,
+  verifiedById: null,
+  verifiedAt: null,
 });
 
 export const getStudentPortal = (organizationId: string, userId: string) =>
@@ -233,9 +270,20 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         dob: true,
         registrationNo: true,
         registrationId: true,
+        airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true,
+        ticketStatus: { select: { code: true, label: true } }, ticketFileKey: true,
+        batchLinks: {
+          where: { cancelledAt: null },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: {
+            status: { select: { code: true, label: true } },
+            batch: { select: { name: true, status: { select: { code: true, label: true } } } },
+          },
+        },
         createdAt: true,
         branch: { select: { branchName: true } },
-        state: { select: { name: true } },
+        state: { select: { id: true, name: true } },
         user: { select: { email: true } },
         lead: {
           select: {
@@ -250,11 +298,15 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
     if (!profile)
       throw new ApiError(404, "NOT_FOUND", "Student profile was not found.");
 
-    const [preferences, documents, payments, updates] = await Promise.all([
+    const [preferences, documents, payments, paymentLink, updates] = await Promise.all([
       preferencesForStudent(tx, organizationId, student.id),
       documentsForStudent(tx, organizationId, student.id),
       paymentsForStudent(tx, organizationId, student.id),
-      studentAdmissionUpdates(organizationId, student.id),
+      tx.paymentLink.findFirst({
+        where: { organizationId, studentId: student.id, status: "ACTIVE" },
+        select: paymentLinkSelect,
+      }),
+      studentAdmissionUpdates(organizationId, student.id, tx),
     ]);
 
     const basicProfile = {
@@ -275,20 +327,28 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       status: profile.status?.label ?? null,
     };
     const studentPreferences = preferences.map(
-      ({ letterFileKey, ...preference }) => ({
+      ({ letterFileKey, invitationFileKey, visaFileKey, ...preference }) => ({
         ...preference,
+        statusReason: preference.histories[0]?.studentMessage ?? null,
+        letterFileUrl: letterFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/letter/file` : null,
         hasLetter: Boolean(letterFileKey),
+        invitationFileUrl: invitationFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/invitation/file` : null,
+        visaFileUrl: visaFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/visa/file` : null,
+        hasInvitationFile: Boolean(invitationFileKey), hasVisaFile: Boolean(visaFileKey),
       }),
     );
     return {
       isStudent: true as const,
       profile: {
         ...basicProfile,
+        flightTicket: { airline: profile.airline, flightNumber: profile.flightNumber, fromAirport: profile.fromAirport, toAirport: profile.toAirport, departureAt: profile.departureAt, reference: profile.ticketRef, status: profile.ticketStatus, fileUrl: profile.ticketFileKey ? "/api/student/me/flight-ticket/file" : null },
+        batch: profile.batchLinks[0] ? { name: profile.batchLinks[0].batch.name, status: profile.batchLinks[0].status ?? profile.batchLinks[0].batch.status } : null,
         ...(internal
           ? {
               firstName: profile.firstName,
               middleName: profile.middleName,
               lastName: profile.lastName,
+              phone: profile.phone,
               photoFileKey: profile.photoFileKey,
               fatherName: profile.fatherName,
               fatherMobile: profile.fatherMobile,
@@ -323,10 +383,29 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
               : null,
           })),
       documents: documents.map((document) => mapDocument(document, internal)),
-      payments: payments.map(mapPayment),
+      payments: payments.filter(isListedPayment).map(mapPayment),
+      paymentLink: paymentLink ? toPublicPaymentLink(paymentLink) : null,
+      registrationConfirmed: payments.some((payment) => payment.stage === "REGISTRATION" && payment.status === "VERIFIED"),
       updates: internal ? updates : [],
     };
   });
+
+/** A student who paid before choosing a college reaches Admission as soon as they choose one. */
+const saveCollegeChoice = async (
+  tx: Tx,
+  organizationId: string,
+  student: { id: string; userId: string | null },
+  collegeIds: string[],
+) => {
+  const changed = await reconcileStudentCollegeApplications(tx, organizationId, student.id, collegeIds);
+  if (!changed) return;
+  const paid = await tx.payment.findFirst({
+    where: { organizationId, studentId: student.id, stage: "REGISTRATION", status: "VERIFIED" },
+    select: { id: true },
+  });
+  if (paid)
+    await handoffToAdmission(tx, { organizationId, studentId: student.id, actorUserId: student.userId });
+};
 
 export const savePreferences = (
   organizationId: string,
@@ -360,12 +439,7 @@ export const savePreferences = (
         "Selected colleges must be active in your organization.",
       );
 
-    await reconcileStudentCollegeApplications(
-      tx,
-      organizationId,
-      student.id,
-      collegeIds,
-    );
+    await saveCollegeChoice(tx, organizationId, student, collegeIds);
     return preferencesForStudent(tx, organizationId, student.id);
   });
 
@@ -445,7 +519,7 @@ export const reconcileStudentCollegeApplications = async (
         application.preference === desired[index]?.preference,
     )
   )
-    return;
+    return false;
 
   for (const application of existing) {
     if (!preferenceHasProcessing(application)) continue;
@@ -501,6 +575,7 @@ export const reconcileStudentCollegeApplications = async (
         preference,
       })),
     });
+  return true;
 };
 
 export const saveStudentProfile = (
@@ -510,6 +585,7 @@ export const saveStudentProfile = (
     firstName: string;
     middleName?: string | null;
     lastName: string;
+    phone: string;
     gender: string;
     dob: string;
     fatherName: string;
@@ -542,6 +618,7 @@ export const saveStudentProfile = (
         firstName: input.firstName,
         middleName: input.middleName || null,
         lastName: input.lastName,
+        phone: input.phone,
         fullName: [input.firstName, input.middleName, input.lastName]
           .filter(Boolean)
           .join(" "),
@@ -619,12 +696,7 @@ export const saveStudentProfile = (
         "VALIDATION_ERROR",
         "The selected college must match its country.",
       );
-    await reconcileStudentCollegeApplications(
-      tx,
-      organizationId,
-      student.id,
-      ids,
-    );
+    await saveCollegeChoice(tx, organizationId, student, ids);
     return {
       fullName: [input.firstName, input.middleName, input.lastName]
         .filter(Boolean)
@@ -685,23 +757,13 @@ export const addStudentDocument = (
     const latest = await tx.studentDocument.findFirst({
       where: { organizationId, studentId: student.id, kind, docTypeId },
       orderBy: { version: "desc" },
-      select: { version: true, status: { select: { code: true } } },
+      select: { version: true },
     });
-    if (
-      organization?.workspaceType === "INTERNAL" &&
-      latest &&
-      latest.status?.code !== "REJECTED"
-    )
-      throw new ApiError(
-        409,
-        "DOCUMENT_NOT_REJECTED",
-        "A document can only be replaced after it is rejected.",
-      );
     const pendingStatus = await tx.lookupValue.findFirst({
       where: {
         organizationId,
         category: "student_document_status",
-        code: "PENDING",
+        code: "UPLOADED",
       },
       select: { id: true },
     });
@@ -739,10 +801,11 @@ export const addStudentDocument = (
         fileName: true,
         kind: true,
         mimeType: true,
+        sizeBytes: true,
         version: true,
         createdAt: true,
         status: { select: { label: true, code: true } },
-        docType: { select: { code: true, label: true, isRequired: true } },
+        docType: { select: { id: true, code: true, label: true, isRequired: true } },
         rejectReason: true,
       },
     });
@@ -751,6 +814,22 @@ export const addStudentDocument = (
         where: { id: student.id, organizationId },
         data: { photoFileKey: null },
       });
+    const assignedApplications = await tx.collegeApplication.findMany({
+      where: {
+        organizationId,
+        studentId: student.id,
+        withdrawnAt: null,
+        assignedToId: { not: null },
+      },
+      select: { assignedToId: true, collegeId: true },
+    });
+    const employeeAccess = await tx.employeeCollegeAccess.findMany({
+      where: { organizationId, collegeId: { in: assignedApplications.map(({ collegeId }) => collegeId) } },
+      select: { employeeId: true, collegeId: true },
+    });
+    const accessKeys = new Set(employeeAccess.map(({ employeeId, collegeId }) => `${employeeId}:${collegeId}`));
+    const recipients = [...new Set(assignedApplications.filter((item) => item.assignedToId && accessKeys.has(`${item.assignedToId}:${item.collegeId}`)).map(({ assignedToId }) => assignedToId as string))];
+    if (recipients.length) await tx.notification.createMany({ data: recipients.map((recipientId) => ({ organizationId, userId: recipientId, type: "admission.student_document_uploaded", payload: { studentId: student.id, documentId: document.id, message: "A student document was uploaded or re-uploaded." } })) });
     return mapDocument(document, organization?.workspaceType === "INTERNAL");
   }).catch(async (error: unknown) => {
     if (uploadedAsset)
@@ -760,6 +839,35 @@ export const addStudentDocument = (
       );
     throw error;
   });
+};
+
+const requireProofReference = (fields: ParsedUpload["fields"]) => {
+  const utr = fields.utr?.trim();
+  if (!utr || utr.length > 100)
+    throw new ApiError(400, "VALIDATION_ERROR", "Enter the UTR or transaction reference from your payment.");
+  const paidOn = new Date(fields.paidOn ?? "");
+  // One day of tolerance: the date is sent without a time zone.
+  if (Number.isNaN(paidOn.getTime()) || paidOn.getTime() > Date.now() + 24 * 60 * 60 * 1000)
+    throw new ApiError(400, "VALIDATION_ERROR", "Enter the date you paid. It cannot be in the future.");
+  return { utr, paidOn };
+};
+
+const assertProofAllowed = async (tx: Tx, organizationId: string, studentId: string, stage: "REGISTRATION" | "REMAINING", utr: string) => {
+  if (stage === "REGISTRATION" && (await hasOpenPaymentLink(tx, organizationId, studentId)))
+    throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "You have an online payment link. Pay with it, or ask your counsellor to cancel it before uploading a proof.");
+  if (stage === "REGISTRATION" && (await tx.payment.findFirst({ where: { organizationId, studentId, stage, status: "VERIFIED" }, select: { id: true } })))
+    throw new ApiError(409, "REGISTRATION_ALREADY_PAID", "Your registration fee is already paid.");
+  const used = await tx.payment.findFirst({
+    where: {
+      organizationId,
+      utr: { equals: utr, mode: "insensitive" },
+      // Students may resubmit their own proof for the same payment.
+      OR: [{ status: "VERIFIED" }, { status: "PENDING", NOT: { studentId, stage } }],
+    },
+    select: { id: true },
+  });
+  if (used)
+    throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been submitted. Check the number and try again.");
 };
 
 export const addPaymentProof = (
@@ -772,22 +880,19 @@ export const addPaymentProof = (
     const stage =
       upload.fields.stage === "REMAINING" ? "REMAINING" : "REGISTRATION";
     const amount = Number(upload.fields.amount);
-    if (!Number.isFinite(amount) || amount <= 0)
+    if (!Number.isFinite(amount) || amount < MIN_PAYMENT_AMOUNT)
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        "Enter the amount paid on the payment proof.",
+        "Enter the amount paid on the payment proof. It must be at least ₹0.01.",
       );
-    const paidOn = upload.fields.paidOn
-      ? new Date(upload.fields.paidOn)
-      : new Date();
-    if (Number.isNaN(paidOn.getTime()))
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "The payment date is invalid.",
-      );
+    if (!upload.file.length)
+      throw new ApiError(400, "FILE_REQUIRED", "Choose a file to upload.");
+    const { utr, paidOn } = requireProofReference(upload.fields);
 
+    // Two uploads at once must not both create the first payment for this stage.
+    await lockStudentPayments(tx, organizationId, student.id);
+    await assertProofAllowed(tx, organizationId, student.id, stage, utr);
     const fileKey = await storeStudentFile({
       organizationId,
       studentId: student.id,
@@ -800,16 +905,12 @@ export const addPaymentProof = (
       orderBy: { attemptNo: "desc" },
       select: { id: true, attemptNo: true, status: true },
     });
-    const data = {
+    const data = paymentProofResubmissionData({
       amount,
       paidOn,
-      utr: upload.fields.utr?.trim() || null,
+      utr,
       proofFileKey: fileKey,
-      status: "PENDING" as const,
-      remarks: null,
-      verifiedById: null,
-      verifiedAt: null,
-    };
+    });
     const payment =
       existing && existing.status !== "VERIFIED"
         ? await tx.payment.update({
@@ -819,6 +920,7 @@ export const addPaymentProof = (
               id: true,
               stage: true,
               amount: true,
+              amountPaid: true,
               paidOn: true,
               utr: true,
               attemptNo: true,
@@ -841,6 +943,7 @@ export const addPaymentProof = (
               id: true,
               stage: true,
               amount: true,
+              amountPaid: true,
               paidOn: true,
               utr: true,
               attemptNo: true,
@@ -851,6 +954,12 @@ export const addPaymentProof = (
               proofFileKey: true,
             },
           });
+    await tx.paymentProof.create({ data: { organizationId, paymentId: payment.id, storageKey: fileKey, fileName: upload.fileName, mimeType: upload.mimeType, sizeBytes: upload.file.length, uploadedById: userId } });
+    await notifyRole(tx, organizationId, "ACCOUNTS", "payment.registration_proof_uploaded", {
+      paymentId: payment.id,
+      studentId: student.id,
+      message: "A student uploaded a payment proof. Open Payments to review it.",
+    });
     return mapPayment(payment);
   });
 
@@ -866,6 +975,7 @@ export const getStudentFile = (
       const document = await tx.studentDocument.findFirst({
         where: { id, organizationId, studentId: student.id },
         select: {
+          fileName: true,
           storageProvider: true,
           fileKey: true,
           cloudinaryPublicId: true,

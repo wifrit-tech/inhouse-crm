@@ -1,7 +1,8 @@
 ﻿import { Router, type Request } from "express";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import QRCode from "qrcode";
 import {
+  CRM_PERMISSIONS,
   assignableRolesForWorkspace,
   inviteSchema,
   loginSchema,
@@ -29,6 +30,7 @@ import * as service from "./service.js";
 import { sendResponse } from "../../lib/response.js";
 import { sendListResponse } from "../../lib/response.js";
 import { addWorkspaceType } from "./profile-response.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 export const authRouter = Router();
 const limiter = rateLimit({
   windowMs: 15 * 60_000,
@@ -43,6 +45,22 @@ const accountLimiter = rateLimit({
     String(req.body?.email ?? "unknown")
       .trim()
       .toLowerCase(),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+// Every signed-in user refreshes about every 15 minutes, often from one shared
+// address, so this must not use up the stricter sign-in limit above.
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+// Setting and sending student logins must not use up the shared sign-in limit above.
+const studentLoginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  keyGenerator: (req) => (req as AuthRequest).auth?.userId ?? ipKeyGenerator(req.ip ?? "unknown"),
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -152,7 +170,7 @@ authRouter.post("/mfa/verify", limiter, async (req, res) => {
       });
   }
 });
-authRouter.post("/refresh", limiter, async (req, res) => {
+authRouter.post("/refresh", refreshLimiter, async (req, res) => {
   try {
     const session = await service.rotate(
       req.cookies?.[REFRESH_COOKIE] as string | undefined,
@@ -266,27 +284,36 @@ authRouter.post("/reset-password", limiter, async (req, res) => {
       });
   }
 });
+// With `password` this sets a student's temporary password. With `share` instead,
+// it returns or emails the saved one and changes nothing.
 authRouter.post(
   "/set-password",
-  limiter,
   requireAuth,
+  studentLoginLimiter,
   async (req, res) => {
-    const { leadId, password, sendByEmail = false } = (req.body ?? {}) as {
+    res.setHeader("Cache-Control", "no-store");
+    const { leadId, password, sendByEmail = false, share } = (req.body ?? {}) as {
       leadId: string;
-      password: string;
+      password?: string;
       sendByEmail?: boolean;
+      share?: string;
     };
-    if (typeof leadId !== "string" || !leadId || typeof password !== "string" || !password) {
+    const channel = parse(service.shareChannelSchema, share);
+    if (share !== undefined && (!channel || password !== undefined)) {
+      res.status(400).json({ error: "VALIDATION_ERROR", message: "Choose how to share the login details, without a new password." });
+      return;
+    }
+    if (typeof leadId !== "string" || !leadId || (!channel && (typeof password !== "string" || !password))) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
         message: "leadId and password are required",
       });
       return;
     }
-    if (password.length < 6) {
+    if (!channel && !passwordSchema.safeParse(password).success) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
-        message: "Password must be at least 6 characters",
+        message: "Use 12 to 72 characters with an uppercase letter, a lowercase letter, a number and a special character.",
       });
       return;
     }
@@ -295,9 +322,14 @@ authRouter.post(
       return;
     }
     try {
+      if (channel) {
+        const login = await service.shareTemporaryPassword(leadId, channel, meta(req), userId(req), organizationId(req));
+        res.status(200).json({ ok: true, ...login });
+        return;
+      }
       const result = await service.setPassword(
         leadId,
-        password,
+        password!,
         meta(req),
         userId(req),
         organizationId(req),
@@ -315,6 +347,11 @@ authRouter.post(
         res.status(404).json({
           error: "USER_NOT_FOUND",
           message: "Student user not found.",
+        });
+      } else if (err.message === "TEMPORARY_PASSWORD_UNAVAILABLE") {
+        res.status(409).json({
+          error: "TEMPORARY_PASSWORD_UNAVAILABLE",
+          message: "There is no active temporary password for this student. The assigned counsellor can set a new one.",
         });
       } else if (err.message === "STUDENT_ACCOUNT_CONFLICT") {
         res.status(409).json({
@@ -445,12 +482,15 @@ authRouter.get("/me", withTenant(), async (req, res) => {
         },
       })
     : null;
-  const grants = filterPermissionsForWorkspace((req as AuthRequest).workspaceType, customRole
-    ? customRole.grants
-    : await tenantPrisma.roleGrant.findMany({
-          where: { role: account.role },
-          select: { permission: true, scope: true },
-        }));
+  const grants = await Promise.all(filterPermissionsForWorkspace((req as AuthRequest).workspaceType, CRM_PERMISSIONS.map((permission) => ({ permission, scope: "ALL" as const }))).map(async ({ permission }) => ({
+    permission,
+    scope: await getUserEffectivePermissionScope(
+      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      account.organization.id,
+      account.id,
+      permission,
+    ),
+  })));
   res.json(addWorkspaceType({
     user: {
       ...account,
@@ -459,7 +499,7 @@ authRouter.get("/me", withTenant(), async (req, res) => {
         : null,
     },
     permissions: Object.fromEntries(
-      grants.map((grant) => [grant.permission, grant.scope]),
+      grants.filter((grant) => grant.scope !== "NONE").map((grant) => [grant.permission, grant.scope]),
     ),
     message: "Account profile and permissions retrieved successfully.",
   }, (req as AuthRequest).workspaceType));

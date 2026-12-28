@@ -231,6 +231,8 @@ const ingestInTransaction = async (
     email,
     course: input.course,
     campaign: input.campaign,
+    areaName: input.areaName,
+    pincode: input.pincode,
     purpose,
     purposeNote: input.purposeNote,
     source,

@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { v2 as cloudinary } from "cloudinary";
 import type { Response } from "express";
 import { ApiError } from "../../lib/errors.js";
+import { sendStudentDownload } from "./upload.js";
 import {
   detectStudentDocumentType,
   MAX_STUDENT_DOCUMENT_BYTES,
@@ -164,7 +165,9 @@ export const sendCloudinaryStudentPreview = async (
     cloudinaryPublicId: string | null;
     cloudinaryResourceType: string | null;
     cloudinaryFormat: string | null;
+    fileName?: string;
   },
+  download = false,
 ) => {
   if (
     !document.cloudinaryPublicId ||
@@ -183,8 +186,10 @@ export const sendCloudinaryStudentPreview = async (
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     png: "image/png",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   };
-  if (!mimeByFormat[cloudinaryFormat.toLowerCase()]) {
+  if (!mimeByFormat[cloudinaryFormat.toLowerCase()] || (!download && ["doc", "docx"].includes(cloudinaryFormat.toLowerCase()))) {
     throw new ApiError(
       415,
       "PREVIEW_UNSUPPORTED",
@@ -199,7 +204,7 @@ export const sendCloudinaryStudentPreview = async (
       resource_type: cloudinaryResourceType,
       type: "authenticated",
       expires_at: Math.floor(Date.now() / 1000) + PRIVATE_URL_TTL_SECONDS,
-      attachment: false,
+      attachment: download,
     },
   );
   let response: globalThis.Response;
@@ -219,12 +224,12 @@ export const sendCloudinaryStudentPreview = async (
     throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
   }
   const detected = detectStudentDocumentType(file);
-  if (!detected || ![".pdf", ".jpg", ".png"].includes(detected.extension)) {
+  if (!detected || (!download && ![".pdf", ".jpg", ".png"].includes(detected.extension))) {
     throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
   }
   res.set({
     "Content-Type": detected.mimeType,
-    "Content-Disposition": "inline",
+    "Content-Disposition": download ? `attachment; filename="${(document.fileName ?? "download").replace(/["\\/\r\n]/g, "_")}"` : "inline",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-store",
   });
@@ -239,23 +244,30 @@ export const sendStudentDocumentPreview = async (
     cloudinaryPublicId: string | null;
     cloudinaryResourceType: string | null;
     cloudinaryFormat: string | null;
+    fileName?: string;
   },
+  download = false,
 ) => {
   if (document.storageProvider === "LOCAL") {
+    if (download) {
+      if (!document.fileKey) throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
+      await sendStudentDownload(res, document.fileKey, document.fileName);
+      return;
+    }
     if (!document.fileKey)
       throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
     const local = await readStudentPreviewFile(document.fileKey);
     if (!local) throw new ApiError(404, "NOT_FOUND", "Preview file not found.");
     res.set({
       "Content-Type": local.mimeType,
-      "Content-Disposition": "inline",
+      "Content-Disposition": download ? "attachment" : "inline",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     });
     res.send(local.file);
     return;
   }
-  await sendCloudinaryStudentPreview(res, document);
+  await sendCloudinaryStudentPreview(res, document, download);
 };
 
 export const getCloudinaryDocumentExtension = (

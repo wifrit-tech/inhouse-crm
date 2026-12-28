@@ -1,7 +1,17 @@
-const safe = (value: unknown) => String(value ?? "—").normalize("NFKD").replace(/[^\x20-\x7E]/g, "?").replace(/[()\\]/g, "\\$&");
+const safe = (value: unknown) =>
+  String(value ?? "—")
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7E]/g, "?")
+    .replace(/[()\\]/g, "\\$&");
 
 export const registrationLetterPdf = (lines: string[]) => {
-  const commands = ["BT", "/F1 18 Tf", "50 790 Td", `(Registration Letter) Tj`, "/F1 11 Tf"];
+  const commands = [
+    "BT",
+    "/F1 18 Tf",
+    "50 790 Td",
+    `(Registration Letter) Tj`,
+    "/F1 11 Tf",
+  ];
   for (const line of lines) commands.push("0 -28 Td", `(${safe(line)}) Tj`);
   commands.push("ET");
   const stream = commands.join("\n");
@@ -14,10 +24,14 @@ export const registrationLetterPdf = (lines: string[]) => {
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = [0];
-  objects.forEach((object, index) => { offsets.push(Buffer.byteLength(pdf, "ascii")); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; });
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(pdf, "ascii"));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
   const xref = Buffer.byteLength(pdf, "ascii");
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets.slice(1)) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  for (const offset of offsets.slice(1))
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   return Buffer.from(pdf, "ascii");
 };

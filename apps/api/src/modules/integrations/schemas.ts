@@ -17,6 +17,8 @@ export const normalizedExternalLeadSchema = z
     email: z.string().max(254).optional(),
     course: z.string().trim().max(160).optional(),
     campaign: z.string().trim().max(160).optional(),
+    areaName: z.string().trim().max(160).optional(),
+    pincode: z.string().trim().max(16).optional(),
     purpose: z.enum(LEAD_PURPOSE_VALUES).optional(),
     purposeNote: z.string().trim().max(500).optional(),
     rawMeta: z.record(z.string(), z.unknown()).optional(),

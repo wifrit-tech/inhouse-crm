@@ -3,6 +3,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { MAX_ADMISSION_COLLEGES_PER_EMPLOYEE } from "@crm/shared";
+import { handoffVerifiedStudent } from "../admissions/payment-handoff.js";
 
 const collegeFields = {
   name: z.string().trim().min(1).max(200),
@@ -275,7 +276,10 @@ export const assignEmployeeToCollegeInTransaction = async (
     const existing = await tx.employeeCollegeAccess.findUnique({
       where: { organizationId_employeeId_collegeId: key },
     });
-    if (existing) return { access: existing, created: false };
+    if (existing) {
+      await assignUnassignedCollegeApplications(tx, organizationId, collegeId, context.actorUserId);
+      return { access: existing, created: false };
+    }
     const assignedCollegeCount = await tx.employeeCollegeAccess.count({
       where: { organizationId, employeeId },
     });
@@ -294,7 +298,32 @@ export const assignEmployeeToCollegeInTransaction = async (
       collegeId,
       { employeeId },
     );
+    await assignUnassignedCollegeApplications(tx, organizationId, collegeId, context.actorUserId);
     return { access, created: true };
+};
+
+const assignUnassignedCollegeApplications = async (
+  tx: Tx,
+  organizationId: string,
+  collegeId: string,
+  actorUserId: string,
+) => {
+  const applications = await tx.collegeApplication.findMany({
+    where: {
+      organizationId,
+      collegeId,
+      withdrawnAt: null,
+      assignedToId: null,
+      student: {
+        cancelledAt: null,
+        payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+      },
+    },
+    select: { studentId: true },
+    distinct: ["studentId"],
+  });
+  for (const { studentId } of applications)
+    await handoffVerifiedStudent(tx, { organizationId, studentId, actorUserId });
 };
 
 export const assignEmployeeToCollege = (

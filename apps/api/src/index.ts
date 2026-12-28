@@ -37,8 +37,12 @@ import { backfillStudentRoles } from "./lib/access/student-role.js";
 import { startLeadImportWorker } from "./modules/leads/import-worker.js";
 import { startFollowUpWorker } from "./modules/leads/follow-up-worker.js";
 import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-worker.js";
+import { startPaymentLinkWorker } from "./modules/payments/link-worker.js";
 import { errorHandler } from "./lib/errors.js";
 import { sendError } from "./lib/errors.js";
+import { notificationRouter } from "./modules/notifications/routes.js";
+import { branchRouter } from "./modules/branches/routes.js";
+import { admissionRoleApiBoundary } from "./middleware/admission-role-boundary.js";
 assertCloudinaryConfigured();
 const app = express();
 const trustedOrigins = new Set([env.WEB_ORIGIN]);
@@ -99,6 +103,7 @@ app.use(
           "/api/webhooks/google-leads",
           "/api/webhooks/whatsapp",
           "/api/webhooks/website-leads",
+          "/api/webhooks/razorpay",
         ].includes(req.url?.split("?")[0] ?? "");
       const contentType = req.headers["content-type"]
         ?.split(";")[0]
@@ -109,6 +114,7 @@ app.use(
   }),
 );
 app.use(cookieParser());
+app.use("/api", admissionRoleApiBoundary);
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
@@ -200,6 +206,7 @@ app.use("/api/roles", rolesRouter);
 app.use("/api/platform", platformRouter);
 app.use("/api/organization/employees", employeeDirectoryRouter);
 app.use("/api/organization/colleges", collegeRouter);
+app.use("/api/organization/branches", branchRouter);
 app.use("/api/organization/lookups", lookupRouter);
 app.use("/api/student", studentRouter);
 app.use("/api/organization/students", studentStaffRouter);
@@ -207,6 +214,7 @@ app.use("/api/organization/admissions", admissionRouter);
 app.use("/api/organization/admissions/agents", agentRouter);
 app.use("/api/organization/admissions/agent-students", agentStudentRouter);
 app.use("/api/organization/payments", accountPaymentRouter);
+app.use("/api/notifications", notificationRouter);
 app.use("/api/webhooks", integrationWebhookRouter);
 
 app.use("/api/crm/leads", leadErrorHandler);
@@ -235,6 +243,7 @@ const stopMetaWebhookWorker = startMetaWebhookWorker({
   batchSize: env.META_WORKER_BATCH_SIZE,
   leaseTimeoutMs: env.META_WORKER_LEASE_TIMEOUT_MS,
 });
+const stopPaymentLinkWorker = startPaymentLinkWorker();
 
 const server = app.listen(env.API_PORT, () =>
   console.log(`CRM API listening on ${env.API_PORT}`),
@@ -246,6 +255,7 @@ const shutdown = async () => {
   await stopMetaWebhookWorker();
   await stopLeadImportWorker();
   stopFollowUpWorker();
+  stopPaymentLinkWorker();
   await serverClosed;
   await prisma.$disconnect();
   process.exit(0);

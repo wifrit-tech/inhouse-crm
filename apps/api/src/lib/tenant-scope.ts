@@ -12,6 +12,7 @@
   "MetaWebhookEvent",
   "CustomRole",
   "CustomRoleGrant",
+  "UserPermission",
 ]);
 export const RELATION_SCOPED_MODELS = new Set([
   "CustomRoleGrant",

@@ -3,6 +3,8 @@ import { randomBytes, createHmac } from "node:crypto";
 import { z } from "zod";
 export const META_GRAPH_FETCH_TIMEOUT_MS = 8_000;
 
+const optionalSetting = z.string().trim().optional().transform((value) => value || undefined);
+
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
@@ -31,11 +33,21 @@ export const envSchema = z.object({
   SMTP_PASS: z.string().min(1),
   SMTP_SENDER_EMAIL: z.string().email(),
   SMTP_SENDER_NAME: z.string().min(1).max(100),
+  RAZORPAY_KEY_ID: optionalSetting,
+  RAZORPAY_KEY_SECRET: optionalSetting,
+  RAZORPAY_WEBHOOK_SECRET: optionalSetting,
   FRONTEND_URL: z
     .string()
     .url()
     .default(process.env.WEB_ORIGIN ?? "http://localhost:3000"),
 }).superRefine((values, ctx) => {
+  const razorpaySettings = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"] as const;
+  if (razorpaySettings.some((name) => values[name]))
+    for (const name of razorpaySettings)
+      if (!values[name])
+        ctx.addIssue({ code: "custom", path: [name], message: "Set all three RAZORPAY_* values, or none of them" });
+  if (values.RAZORPAY_KEY_ID?.startsWith("rzp_live_") && values.NODE_ENV !== "production")
+    ctx.addIssue({ code: "custom", path: ["RAZORPAY_KEY_ID"], message: "Live Razorpay keys are allowed only in production" });
   if (
     values.META_WORKER_LEASE_TIMEOUT_MS <
     META_GRAPH_FETCH_TIMEOUT_MS + 5_000

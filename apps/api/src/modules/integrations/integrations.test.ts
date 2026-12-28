@@ -5,7 +5,7 @@ import test from "node:test";
 import express, { type RequestHandler } from "express";
 
 process.env.DATABASE_URL ??=
-  "postgresql://crm_app:test@127.0.0.1:5432/crm_test";
+  "postgresql://crm_app:test@127.0.0.1:5432/crm_permissions_test";
 process.env.JWT_ACCESS_SECRET ??=
   "test-access-secret-with-at-least-32-characters";
 process.env.JWT_REFRESH_SECRET ??=
@@ -133,6 +133,10 @@ const makeTx = (
         )
           ? { id: where.id }
           : null,
+      findMany: async () => [],
+    },
+    notification: {
+      createMany: async () => ({ count: 0 }),
     },
     lead: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => {
@@ -996,7 +1000,7 @@ test("mock webhook router is absent in production and token-bound outside produc
     productionRouter.stack.flatMap((layer) =>
       "route" in layer && layer.route ? [layer.route.path] : [],
     ),
-    ["/meta", "/meta", "/whatsapp", "/whatsapp", "/google-leads", "/website-leads"],
+    ["/meta", "/meta", "/whatsapp", "/whatsapp", "/razorpay", "/google-leads", "/website-leads"],
   );
 
   let ingested = false;

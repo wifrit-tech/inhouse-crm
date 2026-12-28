@@ -7,8 +7,12 @@
         "build": "tsc -p tsconfig.json",
         "start": "node dist/index.js",
         "lint": "tsc --noEmit",
-        "test": "tsx --env-file=../../.env.test --test \"src/**/*.test.ts\"",
-        "test:tenant-db": "node --env-file=../../.env --test src/lib/tenant-relationships.integration.test.mjs"
+        "test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test --test-reporter=dot \"dist/**/*.test.js\"",
+        "test:tenant-db": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test src/lib/tenant-relationships.integration.test.mjs",
+        "seed:admission-lookups:test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test dist/modules/admissions/seed-payment-lookups-test.js",
+        "seed:admission-lookups:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/admissions/seed-existing-lookups.js",
+        "seed:lead-sources:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/leads/seed-existing-sources.js",
+        "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js"
     },
     "dependencies": {
         "@crm/shared": "*",
@@ -28,6 +32,7 @@
         "nodemailer": "^10.2.0",
         "pg": "^8.23.0",
         "qrcode": "^1.5.4",
+        "razorpay": "^2.9.9",
         "swagger-jsdoc": "^6.3.0",
         "swagger-ui-express": "^5.0.1",
         "zod": "^4.6.0"

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, storeStudentFile } from "./upload.js";
@@ -12,6 +13,13 @@ import {
   cancelStudentRegistrationInTransaction,
   restoreStudentRegistrationInTransaction,
 } from "./registration-cancellation.js";
+import {
+  cancelPaymentLink,
+  checkPaymentLink,
+  createPaymentLink,
+  paymentLinkSelect,
+  toPublicPaymentLink,
+} from "../payments/link-service.js";
 import {
   internalCollegeCreateSchema,
   createCollege,
@@ -24,7 +32,10 @@ const asyncRoute =
     Promise.resolve(fn(req, res, next)).catch(next);
   };
 const auth = (req: Request) => (req as AuthRequest).auth!;
-const allowed = async (req: Request) => {
+const allowed = async (
+  req: Request,
+  permission: "students:read" | "students:write",
+) => {
   if ((req as AuthRequest).workspaceType !== "INTERNAL")
     throw new ApiError(
       403,
@@ -38,6 +49,21 @@ const allowed = async (req: Request) => {
   });
   if (!user || !["CRM_ORGANIZATION_ADMIN", "COUNSELLOR"].includes(user.role))
     throw new ApiError(403, "FORBIDDEN", "You cannot access student records.");
+  // The grant opens the module. studentWhere still limits counsellors to assigned students.
+  if (
+    user.role === "COUNSELLOR" &&
+    (await getUserEffectivePermissionScope(
+      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      a.organizationId,
+      a.userId,
+      permission,
+    )) === "NONE"
+  )
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "You do not have permission to do this. Ask your organization admin for access to student records.",
+    );
   return { ...a, role: user.role };
 };
 const studentWhere = (
@@ -50,6 +76,19 @@ const studentWhere = (
   ...(id ? { id } : {}),
   ...(role === "COUNSELLOR" ? { lead: { assignedToId: userId } } : {}),
 });
+const assignedCounsellor = async (req: Request) => {
+  const a = await allowed(req, "students:write");
+  if (a.role !== "COUNSELLOR")
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      "Only the assigned counsellor can manage payment links.",
+    );
+  return a;
+};
+const paymentLinkSchema = z
+  .object({ amount: z.number().min(1).max(9_999_999_999.99).multipleOf(0.01) })
+  .strict();
 const listQuerySchema = z
   .object({
     search: z.string().trim().max(200).optional(),
@@ -69,7 +108,7 @@ studentStaffRouter.get(
   "/",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const query = listQuerySchema.safeParse(req.query);
     if (!query.success)
       throw new ApiError(
@@ -143,7 +182,7 @@ studentStaffRouter.post(
   "/:studentId/cancel-registration",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     const body = z
       .object({ reason: z.string().trim().min(1).max(1000) })
       .strict()
@@ -169,7 +208,7 @@ studentStaffRouter.post(
   "/:studentId/restore-registration",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     const result = await tenantTransaction(a.organizationId, (tx) =>
       restoreStudentRegistrationInTransaction(
         tx,
@@ -180,11 +219,45 @@ studentStaffRouter.post(
     sendResponse(res, 200, "Student registration restored.", result);
   }),
 );
+studentStaffRouter.post(
+  "/:studentId/payment-links",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const body = paymentLinkSchema.safeParse(req.body);
+    if (!body.success)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Enter an amount of at least ₹1, with no more than two decimals.",
+      );
+    const link = await createPaymentLink(a, String(req.params.studentId), body.data.amount);
+    sendResponse(res, 201, "Payment link created.", link);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/payment-links/:linkId/cancel",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const link = await cancelPaymentLink(a, String(req.params.studentId), String(req.params.linkId));
+    sendResponse(res, 200, "Payment link updated.", link);
+  }),
+);
+studentStaffRouter.post(
+  "/:studentId/payment-links/:linkId/check",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    const a = await assignedCounsellor(req);
+    const link = await checkPaymentLink(a, String(req.params.studentId), String(req.params.linkId));
+    sendResponse(res, 200, "Payment status checked.", link);
+  }),
+);
 studentStaffRouter.get(
   "/countries",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -208,7 +281,7 @@ studentStaffRouter.post(
   "/countries",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -248,7 +321,7 @@ studentStaffRouter.get(
   "/colleges",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -273,7 +346,7 @@ studentStaffRouter.post(
   "/colleges",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,
@@ -299,7 +372,7 @@ studentStaffRouter.get(
   "/:id",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const student = await tenantPrisma.student.findFirst({
       where: studentWhere(
         a.organizationId,
@@ -340,17 +413,24 @@ studentStaffRouter.get(
             status: { select: { code: true, label: true } },
           },
         },
+        paymentLinks: { orderBy: { createdAt: "desc" }, take: 1, select: paymentLinkSelect },
+        payments: { where: { stage: "REGISTRATION", status: "VERIFIED" }, take: 1, select: { id: true } },
       },
     });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-    sendResponse(res, 200, "Student retrieved successfully.", student);
+    const { paymentLinks: [link], payments, ...detail } = student;
+    sendResponse(res, 200, "Student retrieved successfully.", {
+      ...detail,
+      paymentLink: link ? toPublicPaymentLink(link) : null,
+      registrationPaid: payments.length > 0,
+    });
   }),
 );
 studentStaffRouter.patch(
   "/:studentId/documents/:documentId/review",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "COUNSELLOR")
       throw new ApiError(
         403,
@@ -432,7 +512,7 @@ studentStaffRouter.get(
   "/:studentId/documents/:documentId/file",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:read");
     const studentId = String(req.params.studentId);
     const file = await tenantPrisma.studentDocument.findFirst({
       where: {
@@ -475,7 +555,7 @@ studentStaffRouter.post(
   "/:studentId/admission-letter",
   withTenant(),
   asyncRoute(async (req, res) => {
-    const a = await allowed(req);
+    const a = await allowed(req, "students:write");
     if (a.role !== "COUNSELLOR" && a.role !== "CRM_ORGANIZATION_ADMIN")
       throw new ApiError(
         403,

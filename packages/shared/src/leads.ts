@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { emailSchema } from "./auth";
+import { emailSchema } from "./auth.ts";
 
 export const LEAD_STATUS_VALUES = [
   "NEW",
@@ -97,6 +97,8 @@ export const createCrmLeadSchema = z
     stateId: optionalId,
     sourceId: optionalId,
     branchId: optionalId,
+    areaName: optionalText(160),
+    pincode: z.string().trim().max(16).nullish(),
     ownerId: optionalId,
     assignedToId: optionalId,
     status: z.enum(LEAD_STATUS_VALUES).default("NEW"),
@@ -122,17 +124,19 @@ export const leadImportOptionsSchema = z
 export const LEAD_IMPORT_TARGET_FIELDS = [
   "phone", "name", "email", "course", "campaign", "parentName", "dateOfBirth",
   "gender", "neetScore", "hsScore", "hsPassYear", "address", "alternatePhone",
-  "enquiryDate", "state", "source", "branch", "status", "youTuber", "owner",
+  "enquiryDate", "state", "source", "branch", "areaName", "pincode", "status", "youTuber", "owner",
   "assignedTo", "nextFollowUpAt",
 ] as const;
 export type LeadImportTargetField = (typeof LEAD_IMPORT_TARGET_FIELDS)[number];
 
 export const leadImportTargetFieldSchema = z.enum(LEAD_IMPORT_TARGET_FIELDS);
+/** Every imported lead needs these, whatever else a workspace requires. */
+export const LEAD_IMPORT_MANDATORY_FIELDS = ["name", "phone", "source"] as const satisfies readonly LeadImportTargetField[];
 export const leadImportRequiredFieldsSchema = z
   .array(leadImportTargetFieldSchema)
   .max(LEAD_IMPORT_TARGET_FIELDS.length)
   .refine((fields) => new Set(fields).size === fields.length, "Required fields must be unique")
-  .default(["phone", "source", "branch"]);
+  .default([...LEAD_IMPORT_MANDATORY_FIELDS]);
 
 export const leadImportPhoneValidationSchema = z.enum([
   "INDIAN_STANDARD",
@@ -211,6 +215,8 @@ export const createInternalImportLeadSchema = z
     alternatePhone: phoneSchema.nullish(),
     enquiryDate: dateInput(false).nullable().optional(),
     stateId: optionalId,
+    areaName: optionalText(160),
+    pincode: z.string().trim().max(16).nullish(),
     sourceId: optionalId,
     branchId: optionalId,
     ownerId: optionalId,

@@ -31,7 +31,9 @@ State-changing endpoints require the CSRF cookie and matching `X-CSRF-Token` hea
 ## Business rules
 Invitation and reset secrets are supplied through their flows and are not returned by invite creation. Password recovery uses a generic response to avoid disclosing account existence.
 
-Access tokens expire after 15 minutes. When a protected API request returns `ACCESS_TOKEN_EXPIRED`, the web client performs one refresh per session at a time, queues concurrent requests, and retries each failed request at most once. The API rotates the 30-day refresh token and returns it only as an HttpOnly cookie (Secure outside development). A refresh failure ends the session only when the API confirms the refresh token is invalid, expired, or revoked; network and server failures preserve the session.
+Access tokens expire after 15 minutes. When a protected API request returns 401 with `ACCESS_TOKEN_EXPIRED` or `UNAUTHORIZED` (lead routes report expiry as `UNAUTHORIZED`), the web client performs one refresh at a time, shares its result with concurrent requests, and retries each failed request at most once. Browser tabs take turns through the Web Locks API; without it (old browsers, or plain HTTP other than localhost), only requests within one tab are coordinated. Other 401 codes, such as a wrong password or MFA code, do not cause a refresh. The API rotates the 30-day refresh token and returns it only as an HttpOnly cookie (Secure outside development). A refresh failure ends the session only when the API confirms the refresh token is invalid, expired, or revoked; network failures, rate limits, and server failures preserve the session. If the first session check on page load fails this way, the web client retries every 10 seconds instead of opening the login page.
+
+Reusing a refresh token that was already rotated revokes the whole organization session family. Organization and Platform Admin refresh endpoints each allow 300 requests per 15 minutes per address, separate from the limit of 10 on sign-in and the other public auth endpoints.
 
 Authenticated dashboard routes validate the session before rendering, and the login route redirects an active session to the dashboard. Logout revokes the refresh-token family, clears session cookies, replaces browser history, and signals other open tabs to sign out. Dashboard and API responses use `Cache-Control: no-store`; restored pages revalidate the session before showing protected content.
 
@@ -46,6 +48,7 @@ Session management is controlled by `security:sessions`. Deploy the `security:mf
 | Route registration and baseline auth responses | `apps/api/src/modules/route-registry.test.ts` | Partial |
 | Public input checks and generic forgot-password response | `apps/api/src/modules/auth/routes.test.ts` | Partial |
 | Protected route session checks | `apps/api/src/modules/auth/routes.test.ts` | Partial |
+| Separate refresh and sign-in rate limits (organization and platform) | `apps/api/src/modules/auth/routes.test.ts` | Covered |
 | Token, MFA, and CSRF helpers | `apps/api/src/lib/mfa.test.ts`, `apps/api/src/lib/csrf.test.ts` | Covered at helper level |
 
 Success and tenant permission outcomes for session-backed auth endpoints still need endpoint tests.

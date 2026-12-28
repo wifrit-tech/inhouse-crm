@@ -3,7 +3,10 @@ import { runWithTenant, tenantPrisma } from "../lib/prisma.js";
 import { requireAuth, type AuthRequest } from "./require-auth.js";
 import { sendError } from "../lib/errors.js";
 import { isPermissionEnabledForWorkspace } from "../lib/access/permission-modules.js";
-import { resolvePermissionScope } from "../lib/access/effective-permissions.js";
+import { getUserEffectivePermissionScope } from "../lib/access/effective-permissions.js";
+import { ACCESS_COOKIE } from "../lib/cookies.js";
+import { verifyAccessToken } from "../lib/tokens.js";
+import { isAdmissionRoleSecurityApiAllowed } from "./admission-role-boundary.js";
 declare global {
   namespace Express {
     interface Request {
@@ -12,15 +15,22 @@ declare global {
   }
 }
 export const withTenant =
-  (permission?: string) => Object.assign(
+  (permission?: string | readonly string[]) => Object.assign(
   (req: Request, res: Response, next: NextFunction) => {
     requireAuth(req, res, () => {
       void (async () => {
-        const auth = (req as AuthRequest).auth!;
+        const authRequest = req as AuthRequest;
+        const auth = authRequest.auth ?? verifyAccessToken(req.cookies?.[ACCESS_COOKIE] ?? "");
+        authRequest.auth = auth;
         const workspaceType = (req as AuthRequest).workspaceType;
+        const requiredPermissions = permission
+          ? typeof permission === "string" ? [permission] : permission
+          : [];
         if (
-          permission &&
-          !isPermissionEnabledForWorkspace(workspaceType, permission)
+          requiredPermissions.length &&
+          !requiredPermissions.some((item) =>
+            isPermissionEnabledForWorkspace(workspaceType, item),
+          )
         ) {
           sendError(
             req,
@@ -78,39 +88,41 @@ export const withTenant =
               return;
             }
           }
-          if (permission) {
-            const custom = await tenantPrisma.user.findFirst({
-              where: { id: auth.userId, customRole: { active: true } },
-              select: {
-                customRole: {
-                  select: {
-                    grants: { where: { permission }, select: { scope: true } },
-                  },
-                },
-              },
-            });
-            const grant = custom?.customRole
-              ? custom.customRole.grants[0]
-              : await tenantPrisma.roleGrant.findUnique({
-                  where: {
-                    organizationId_role_permission: {
-                      organizationId: auth.organizationId,
-                      role: live.role,
-                      permission,
-                    },
-                  },
-                });
-            const effectiveScope = resolvePermissionScope({
-              permission,
-              departmentGrant: custom?.customRole || !grant ? null : { ...grant, permission },
-              customRoleActive: Boolean(custom?.customRole),
-              customRoleGrant: custom?.customRole && grant ? { ...grant, permission } : null,
-            });
-            if (!grant || effectiveScope === "NONE") {
+          if (
+            live.role === "ADMISSION" &&
+            isAdmissionRoleSecurityApiAllowed(
+              req.method,
+              req.originalUrl.split("?")[0] ?? req.path,
+            )
+          ) {
+            next();
+            return;
+          }
+          if (requiredPermissions.length) {
+            const orderedPermissions = [...requiredPermissions].sort(
+              (left, right) =>
+                Number(right === "applications:manage") -
+                Number(left === "applications:manage"),
+            );
+            const resolvedPermissions = await Promise.all(
+              orderedPermissions.map(async (item) => ({
+                permission: item,
+                scope: await getUserEffectivePermissionScope(
+                  tenantPrisma as unknown as import("../generated/prisma/client.js").PrismaClient,
+                  auth.organizationId,
+                  auth.userId,
+                  item,
+                ),
+              })),
+            );
+            const granted = resolvedPermissions.find(
+              ({ scope }) => scope !== "NONE",
+            );
+            if (!granted) {
               sendError(req, res, 403, "FORBIDDEN", "You do not have permission to access this resource.");
               return;
             }
-            req.recordScope = effectiveScope;
+            req.recordScope = granted.scope;
           }
           next();
         });

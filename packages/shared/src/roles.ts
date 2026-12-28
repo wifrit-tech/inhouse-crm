@@ -36,6 +36,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "Student",
   "StudentDocument",
   "Payment",
+  "PaymentLink",
   "CollegeApplication",
   "CollegeApplicationHistory",
   "CollegeApplicationAssignmentHistory",
@@ -101,6 +102,8 @@ export const assignableRolesForWorkspace = (
 export type CrmRole = (typeof CRM_ROLES)[number];
 export const CRM_PERMISSIONS = [
   "leads:read",
+  "branches:read",
+  "branches:manage",
   "leads:write",
   "leads:create",
   "leads:update",

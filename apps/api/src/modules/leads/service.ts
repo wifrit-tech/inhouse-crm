@@ -29,6 +29,7 @@ import {
 import { tenantTransaction } from "../../lib/prisma.js";
 import { LeadApiError } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 export type RequestActor = {
   organizationId: string;
@@ -116,14 +117,13 @@ export const leadScopeWhere = async (
   actor: RequestActor,
 ): Promise<Prisma.LeadWhereInput> => {
   if (actor.scope === "NONE") throw forbidden();
-  if (actor.workspaceType === "INTERNAL") {
-    const currentUser = await tx.user.findFirst({
+  const currentUser = await tx.user.findFirst({
       where: { id: actor.userId, organizationId: actor.organizationId },
-      select: { role: true },
+      select: { role: true, managedBranches: { where: { isActive: true }, select: { id: true } } },
     });
-    if (currentUser?.role === "COUNSELLOR")
-      return { assignedToId: actor.userId };
-  }
+  if (currentUser?.role === "CRM_ORGANIZATION_ADMIN") return {};
+  if (currentUser?.managedBranches?.length) return { branchId: { in: currentUser.managedBranches.map(({ id }) => id) } };
+  if (actor.workspaceType === "INTERNAL" && currentUser?.role === "COUNSELLOR") return { assignedToId: actor.userId };
   if (actor.scope === "ALL") return {};
   const ownerIds =
     actor.scope === "TEAM" ? await reporteeIds(tx, actor) : [actor.userId];
@@ -163,36 +163,12 @@ export const permissionScope = async (
 ) => {
   if (!isPermissionEnabledForWorkspace(actor.workspaceType, permission))
     return "NONE" as const;
-  const user = await tx.user.findFirst({
-    where: { id: actor.userId, organizationId: actor.organizationId },
-    select: {
-      role: true,
-      customRole: {
-        select: {
-          active: true,
-          grants: {
-            where: { permission },
-            select: { scope: true },
-            take: 1,
-          },
-        },
-      },
-    },
-  });
-  if (!user) return "NONE" as const;
-  if (user.customRole?.active)
-    return user.customRole.grants[0]?.scope ?? "NONE";
-  const grant = await tx.roleGrant.findUnique({
-    where: {
-      organizationId_role_permission: {
-        organizationId: actor.organizationId,
-        role: user.role,
-        permission,
-      },
-    },
-    select: { scope: true },
-  });
-  return grant?.scope ?? "NONE";
+  return getUserEffectivePermissionScope(
+    tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+    actor.organizationId,
+    actor.userId,
+    permission,
+  );
 };
 
 const readableLeadScopeWhere = async (
@@ -308,7 +284,6 @@ const validateBranch = async (
   if (!branchId) return undefined;
   const branch = await tx.branch.findFirst({
     where: { id: branchId, organizationId },
-    select: { id: true, stateId: true },
   });
   if (!branch)
     throw new LeadApiError(
@@ -686,38 +661,17 @@ export const selectRoundRobinAssignee = async (
       role: workspaceType === "INTERNAL" ? "COUNSELLOR" : { not: "STUDENT" },
       studentProfile: { is: null },
     },
-    select: {
-      id: true,
-      role: true,
-      customRole: {
-        select: {
-          active: true,
-          grants: {
-            where: { permission: "leads:read" },
-            select: { scope: true },
-            take: 1,
-          },
-        },
-      },
-    },
+    select: { id: true, role: true },
     orderBy: { id: "asc" },
   });
   const eligible = [] as typeof employees;
   for (const employee of employees) {
-    const scope = employee.customRole?.active
-      ? employee.customRole.grants[0]?.scope
-      : (
-          await tx.roleGrant.findUnique({
-            where: {
-              organizationId_role_permission: {
-                organizationId,
-                role: employee.role,
-                permission: "leads:read",
-              },
-            },
-            select: { scope: true },
-          })
-        )?.scope;
+    const scope = await getUserEffectivePermissionScope(
+      tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+      organizationId,
+      employee.id,
+      "leads:read",
+    );
     if (scope && scope !== "NONE") eligible.push(employee);
   }
   if (!eligible.length) return null;
@@ -1168,6 +1122,20 @@ export const getLeadStats = async (
   return { summary, byStatus, bySource, byCounsellor };
 };
 
+/** Says where the student's login stands. The password itself is never part of a lead. */
+const studentLoginState = (
+  cancelledAt: Date | null,
+  user: { mustChangePassword: boolean; temporaryPassword: { expiresAt: Date } | null } | null,
+  now: Date,
+) => {
+  const expiresAt = user?.temporaryPassword?.expiresAt ?? null;
+  const loginStatus = cancelledAt ? "CANCELLED"
+    : expiresAt ? (expiresAt > now ? "TEMPORARY" : "EXPIRED")
+    : user && !user.mustChangePassword ? "SET_BY_STUDENT"
+    : "NOT_SET";
+  return { loginStatus, loginExpiresAt: expiresAt };
+};
+
 export const getLead = (actor: RequestActor, id: string) =>
   tenantTransaction(actor.organizationId, async (tx) => {
     const scopeWhere = await leadScopeWhere(tx, actor);
@@ -1180,7 +1148,14 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true } },
-        studentProfiles: { select: { id: true, registrationId: true } },
+        studentProfiles: {
+          select: {
+            id: true,
+            registrationId: true,
+            cancelledAt: true,
+            user: { select: { mustChangePassword: true, temporaryPassword: { select: { expiresAt: true } } } },
+          },
+        },
         assignments: {
           orderBy: { createdAt: "desc" },
           include: {
@@ -1214,6 +1189,11 @@ export const getLead = (actor: RequestActor, id: string) =>
     return {
       ...data,
       status: lifecycleStatus,
+      studentProfiles: lead.studentProfiles.map(({ id, registrationId, cancelledAt, user }) => ({
+        id,
+        registrationId,
+        ...studentLoginState(cancelledAt, user, now),
+      })),
       followUps: lead.followUps.map((followUp) => ({
         ...followUp,
         isOverdue: followUpIsOverdue(followUp, now),
@@ -1973,7 +1953,7 @@ export const createLeadInTransaction = async (
     await ensureAssignmentPermission(tx, actor, targets);
 
   await validateOwner(tx, actor.organizationId, ownerId);
-  const assignedToId =
+  let assignedToId =
     (internalCounsellor ? actor.userId : input.assignedToId) ??
     (await selectRoundRobinAssignee(
       tx,
@@ -1982,7 +1962,6 @@ export const createLeadInTransaction = async (
     ));
   if (assignedToId)
     await validateAssignee(tx, actor.organizationId, assignedToId, actor);
-  const branch = await validateBranch(tx, actor.organizationId, input.branchId);
   const normalizedPhone = normalizeLeadPhone(input.phone);
   const normalizedEmail = normalizeLeadEmail(input.email);
   await assertNoDuplicate(
@@ -1992,6 +1971,41 @@ export const createLeadInTransaction = async (
     normalizedEmail,
     readableScopeWhere,
   );
+
+  const pincode = input.pincode?.trim() || null;
+  const areaName = input.areaName?.trim() || null;
+  const areaMatches = pincode ? await tx.branchArea.findMany({ where: { organizationId: actor.organizationId, isActive: true, values: { some: { kind: "PINCODE", normalizedValue: pincode.toLocaleLowerCase("en-US"), isActive: true } } }, include: { branch: true } }) : [];
+  let area = areaMatches.length === 1 ? areaMatches[0] : null;
+  if (areaName) {
+    const named = await tx.branchArea.findMany({ where: { organizationId: actor.organizationId, isActive: true, OR: [{ normalizedName: areaName.toLocaleLowerCase("en-US") }, { values: { some: { kind: { in: ["NAME", "ALIAS"] }, normalizedValue: areaName.toLocaleLowerCase("en-US"), isActive: true } } }] }, include: { branch: true } });
+    const nameArea = named.length === 1 ? named[0] : null;
+    if (!pincode) area = nameArea;
+    else if (area && nameArea && area.id !== nameArea.id) area = null;
+    else if (!area) area = nameArea;
+  }
+  let branch = area?.branch ?? null;
+  if (!area && !pincode && !areaName && input.branchId && /^\d+$/.test(input.branchId)) {
+    branch = await tx.branch.findFirst({ where: { organizationId: actor.organizationId, branchNumber: Number(input.branchId), isActive: true } });
+  }
+  if (!branch && input.branchId && !/^\d+$/.test(input.branchId)) branch = (await validateBranch(tx, actor.organizationId, input.branchId)) ?? null;
+  if (branch && input.stateId && branch.stateId !== input.stateId) { branch = null; area = null; }
+  if (branch) {
+    const counselors = await tx.branchUser.findMany({ where: { organizationId: actor.organizationId, branchId: branch.id, user: { status: "ACTIVE", role: "COUNSELLOR" } }, select: { userId: true }, orderBy: { userId: "asc" } });
+    if (counselors.length) {
+      const [cursor] = await tx.$queryRaw<Array<{ lastAssignedUserId: string | null }>>`
+        INSERT INTO "BranchLeadAssignmentCursor" ("organizationId", "branchId", "lastAssignedUserId", "updatedAt")
+        VALUES (${actor.organizationId}, ${branch.id}, NULL, CURRENT_TIMESTAMP)
+        ON CONFLICT ("organizationId", "branchId") DO UPDATE SET "updatedAt" = CURRENT_TIMESTAMP
+        RETURNING "lastAssignedUserId"
+      `;
+      const index = counselors.findIndex((row) => row.userId === cursor?.lastAssignedUserId);
+      assignedToId = counselors[(index + 1) % counselors.length]!.userId;
+      await tx.branchLeadAssignmentCursor.update({ where: { organizationId_branchId: { organizationId: actor.organizationId, branchId: branch.id } }, data: { lastAssignedUserId: assignedToId } });
+    } else {
+      assignedToId = null;
+      if (branch.managerId) await tx.notification.create({ data: { organizationId: actor.organizationId, userId: branch.managerId, type: "BRANCH_LEAD_UNASSIGNED", payload: { branchId: branch.id, branchNumber: branch.branchNumber, reason: "NO_ACTIVE_COUNSELLORS" } } });
+    }
+  }
 
   const lead = await tx.lead.create({
     data: {
@@ -2020,6 +2034,8 @@ export const createLeadInTransaction = async (
       source: input.source,
       campaign: input.campaign ?? null,
       branchId: branch?.id,
+      areaId: area?.id ?? null,
+      pincode,
       ownerId,
       assignedToId,
       lifecycleStatus: input.status,

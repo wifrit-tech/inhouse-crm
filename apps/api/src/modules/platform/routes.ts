@@ -32,6 +32,14 @@ const accountLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+// Every signed-in user refreshes about every 15 minutes, often from one shared
+// address, so this must not use up the stricter sign-in limit above.
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 const organizationSchema = z.object({
   name: z.string().trim().min(2).max(160),
   slug: z
@@ -118,7 +126,7 @@ platformRouter.post("/auth/logout", async (req, res) => {
   clearPlatformSessionCookies(res);
   res.json({ ok: true, message: "Platform Admin logout successful." });
 });
-platformRouter.post("/auth/refresh", limiter, async (req, res) => {
+platformRouter.post("/auth/refresh", refreshLimiter, async (req, res) => {
   try {
     const session = await service.rotate(
       req.cookies?.[PLATFORM_REFRESH_COOKIE] as string | undefined,

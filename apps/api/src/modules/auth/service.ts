@@ -13,13 +13,17 @@ import {
 } from "../../lib/tokens.js";
 import {
   decryptSecret,
+  encryptSecret,
   recoveryCode,
   recoveryHash,
   verifyTotp,
 } from "../../lib/mfa.js";
 import { writeAudit } from "../../lib/audit.js";
+import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { sendAuthEmail, sendNotificationBestEffort } from "../../lib/email.js";
+import { notifyCounsellorOfStudentLogin } from "../notifications/service.js";
 const HASH_ROUNDS = 12;
+const TEMPORARY_PASSWORD_TTL_MS = 72 * 60 * 60 * 1000;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   "not-a-real-user-password",
   HASH_ROUNDS,
@@ -135,12 +139,13 @@ export async function login(
   // A user linked to a student profile is always a student account, never
   // staff, even if it was created with a staff role earlier.
   if (user.studentProfile && (user.role !== "STUDENT" || user.customRoleId)) {
-    await tenantTransaction(user.organizationId, (tx) =>
-      tx.user.update({
-        where: { id: user.id },
-        data: { role: "STUDENT", customRoleId: null },
-      }),
-    );
+    await tenantTransaction(user.organizationId, async (tx) => {
+      const previous = await tx.user.findFirst({ where: { id: user.id, organizationId: user.organizationId }, select: { role: true, customRoleId: true, permissionMode: true, customPermissions: { select: { permissionId: true } } } });
+      if (!previous) return;
+      await tx.userPermission.deleteMany({ where: { organizationId: user.organizationId, userId: user.id } });
+      await tx.user.update({ where: { id: user.id }, data: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT" } });
+      await tx.auditLog.create({ data: { organizationId: user.organizationId, actorUserId: user.id, action: "USER_DEPARTMENT_CHANGED", recordType: "User", recordId: user.id, metadata: { oldValue: { role: previous.role, customRoleId: previous.customRoleId, permissionMode: previous.permissionMode, permissions: previous.customPermissions.map(({ permissionId }) => permissionId) }, newValue: { role: "STUDENT", customRoleId: null, permissionMode: "INHERIT", permissions: [] }, reason: "student_profile_normalization" } } });
+    });
     user.role = "STUDENT";
     user.customRoleId = null;
   }
@@ -155,9 +160,8 @@ export async function login(
   const passwordAge = mustChange && user.passwordSetAt
     ? new Date().getTime() - user.passwordSetAt.getTime()
     : Infinity;
-  const SEVENTY_TWO_HOURS_MS = 72 * 60 * 60 * 1000;
 
-  if (mustChange && passwordAge > SEVENTY_TWO_HOURS_MS) {
+  if (mustChange && passwordAge > TEMPORARY_PASSWORD_TTL_MS) {
     // Password expired (72 hours since counsellor-set temporary password); force reset
     throw new Error("PASSWORD_EXPIRED: Temporary password has expired. Please set a new password.");
   }
@@ -183,6 +187,8 @@ export async function login(
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
   });
+  if (user.role === "STUDENT")
+    await notifyCounsellorOfStudentLogin(user.organizationId, user.id);
   await sendNotificationBestEffort(
     user.email,
     "New Organization Login Detected",
@@ -242,6 +248,8 @@ export async function verifyMfa(
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
   });
+  if (user.role === "STUDENT")
+    await notifyCounsellorOfStudentLogin(user.organizationId, user.id);
   await sendNotificationBestEffort(
     user.email,
     "New Organization Login Detected",
@@ -287,12 +295,13 @@ export async function changeOwnStudentPassword(
     if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash)))
       throw new Error("INVALID_PASSWORD");
     const passwordHash = await bcrypt.hash(newPassword, HASH_ROUNDS);
-    await tenantTransaction(organizationId, (tx) =>
-      tx.user.update({
+    await tenantTransaction(organizationId, async (tx) => {
+      await tx.user.update({
         where: { id: userId },
         data: { passwordHash, passwordSetAt: new Date(), mustChangePassword: false },
-      }),
-    );
+      });
+      await tx.studentTemporaryPassword.deleteMany({ where: { userId, organizationId } });
+    });
     await writeAudit({
       organizationId,
       actorUserId: userId,
@@ -613,7 +622,14 @@ export async function resetPassword(raw: string, password: string) {
     if (used.count !== 1) throw new Error("INVALID_LINK");
     await tx.user.update({
       where: { id: token.userId, organizationId: user.organizationId },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        // The student has now chosen their own password, so the temporary one is over.
+        ...(user.role === "STUDENT" ? { passwordSetAt: new Date(), mustChangePassword: false } : {}),
+      },
+    });
+    await tx.studentTemporaryPassword.deleteMany({
+      where: { userId: token.userId, organizationId: user.organizationId },
     });
     await tx.refreshToken.updateMany({
       where: { userId: token.userId, revokedAt: null },
@@ -688,6 +704,42 @@ export async function mfaStatus(userId: string) {
   return { enabled: Boolean(factor?.confirmedAt) };
 }
 
+const NOT_ASSIGNED = "FORBIDDEN: You are not assigned to this student's lead";
+
+const findLeadForStudentLogin = async (
+  tx: Parameters<Parameters<typeof tenantTransaction>[1]>[0],
+  leadId: string,
+  organizationId: string,
+  actorUserId: string,
+) => {
+  const lead = await tx.lead.findFirst({
+    where: { id: leadId, organizationId, deletedAt: null },
+    select: {
+      id: true,
+      assignedToId: true,
+      email: true,
+      name: true,
+      organization: { select: { status: true, workspaceType: true } },
+    },
+  });
+  if (!lead || lead.organization.status !== "ACTIVE") throw new Error("USER_NOT_FOUND");
+  const actor = await tx.user.findFirst({
+    where: { id: actorUserId, organizationId, status: "ACTIVE" },
+    select: { role: true },
+  });
+  if (!actor) throw new Error(NOT_ASSIGNED);
+  return { lead, actor, assigned: lead.assignedToId === actorUserId };
+};
+
+const studentLoginMessage = (loginId: string, password: string) =>
+  `Your student portal account is ready.\n\nPortal login link: ${env.FRONTEND_URL}/student-portal\nLogin ID: ${loginId}\nTemporary password: ${password}\n\nYou must set a new password after your first login.`;
+
+const sendStudentLoginEmail = async (loginId: string, password: string) => {
+  const delivery = await sendAuthEmail(loginId, "Student portal login details", studentLoginMessage(loginId, password));
+  const accepted = delivery.accepted.some((recipient) => recipient.toLowerCase() === loginId.toLowerCase());
+  if (!accepted) throw new Error("SMTP did not accept the student's email address.");
+};
+
 export async function setPassword(
   leadId: string,
   newPassword: string,
@@ -699,58 +751,26 @@ export async function setPassword(
   return runWithTenant(actorOrganizationId, async () => {
     const passwordHash = await bcrypt.hash(newPassword, HASH_ROUNDS);
     const resolved = await tenantTransaction(actorOrganizationId, async (tx) => {
-      const lead = await tx.lead.findFirst({
-        where: { id: leadId, organizationId: actorOrganizationId, deletedAt: null },
-        select: {
-          id: true,
-          assignedToId: true,
-          email: true,
-          name: true,
-          organization: { select: { status: true, workspaceType: true } },
-        },
-      });
-      if (!lead || lead.organization.status !== "ACTIVE") throw new Error("USER_NOT_FOUND");
+      const { lead, actor, assigned } = await findLeadForStudentLogin(tx, leadId, actorOrganizationId, actorUserId);
 
-      const actor = await tx.user.findFirst({
-        where: { id: actorUserId, organizationId: actorOrganizationId, status: "ACTIVE" },
-        select: {
-          role: true,
-          customRole: {
-            select: {
-              active: true,
-              grants: { where: { permission: "students:write" }, select: { scope: true }, take: 1 },
-            },
-          },
-        },
-      });
-      const assigned = lead.assignedToId === actorUserId;
-      if (!actor) throw new Error("FORBIDDEN: You are not assigned to this student's lead");
-
-      let studentsGrant = null as { scope: string } | null;
-      if (lead.organization.workspaceType !== "INTERNAL") {
-        studentsGrant = actor.customRole?.active
-          ? actor.customRole.grants[0] ?? null
-          : await tx.roleGrant.findUnique({
-              where: {
-                organizationId_role_permission: {
-                  organizationId: actorOrganizationId,
-                  role: actor.role,
-                  permission: "students:write",
-                },
-              },
-              select: { scope: true },
-            });
-      }
+      const studentsScope = lead.organization.workspaceType !== "INTERNAL"
+        ? await getUserEffectivePermissionScope(
+            tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
+            actorOrganizationId,
+            actorUserId,
+            "students:write",
+          )
+        : "NONE";
       const canManageStudents =
-        actor.role === "CRM_ORGANIZATION_ADMIN" || Boolean(studentsGrant && studentsGrant.scope !== "NONE");
+        studentsScope !== "NONE";
       if (
         lead.organization.workspaceType === "INTERNAL"
           ? actor.role !== "COUNSELLOR" || !assigned
           : !assigned && !canManageStudents
-      ) throw new Error("FORBIDDEN: You are not assigned to this student's lead");
+      ) throw new Error(NOT_ASSIGNED);
 
       const student = await tx.student.findFirst({
-        where: { leadId, organizationId: actorOrganizationId },
+        where: { leadId, organizationId: actorOrganizationId, cancelledAt: null },
         select: { id: true, userId: true, email: true, fullName: true },
       });
       if (!student) throw new Error("USER_NOT_FOUND");
@@ -800,6 +820,18 @@ export async function setPassword(
         });
       }
 
+      if (lead.organization.workspaceType === "INTERNAL") {
+        const saved = {
+          passwordCipher: encryptSecret(newPassword),
+          expiresAt: new Date(Date.now() + TEMPORARY_PASSWORD_TTL_MS),
+        };
+        await tx.studentTemporaryPassword.upsert({
+          where: { userId: studentUser.id },
+          create: { userId: studentUser.id, organizationId: actorOrganizationId, ...saved },
+          update: saved,
+        });
+      }
+
       return { studentUserId: studentUser.id, studentEmail: studentUser.email, assigned };
     });
 
@@ -814,18 +846,7 @@ export async function setPassword(
       userAgent: meta.userAgent,
     });
 
-    if (sendByEmail) {
-      const portalUrl = `${env.FRONTEND_URL}/student/portal`;
-      const delivery = await sendAuthEmail(
-        resolved.studentEmail,
-        "Student portal login details",
-        `Your student portal account is ready.\n\nPortal login link: ${portalUrl}\nLogin ID: ${resolved.studentEmail}\nTemporary password: ${newPassword}\n\nYou must set a new password after your first login.`,
-      );
-      const accepted = delivery.accepted.some((recipient) =>
-        recipient.toLowerCase() === resolved.studentEmail.toLowerCase(),
-      );
-      if (!accepted) throw new Error("SMTP did not accept the student's email address.");
-    }
+    if (sendByEmail) await sendStudentLoginEmail(resolved.studentEmail, newPassword);
 
     return {
       success: true,
@@ -833,6 +854,58 @@ export async function setPassword(
       loginId: resolved.studentEmail,
     };
   });
+}
+
+export const shareChannelSchema = z.enum(["VIEW", "COPY", "WHATSAPP", "EMAIL"]);
+
+/** Returns or emails the saved temporary password without changing it. The access is audited in the same transaction. */
+export async function shareTemporaryPassword(
+  leadId: string,
+  channel: z.infer<typeof shareChannelSchema>,
+  meta: RequestMeta,
+  actorUserId: string,
+  organizationId: string,
+) {
+  const login = await tenantTransaction(organizationId, async (tx) => {
+    const { lead, actor, assigned } = await findLeadForStudentLogin(tx, leadId, organizationId, actorUserId);
+    const allowed = actor.role === "CRM_ORGANIZATION_ADMIN" || (actor.role === "COUNSELLOR" && assigned);
+    if (lead.organization.workspaceType !== "INTERNAL" || !allowed) throw new Error(NOT_ASSIGNED);
+
+    const student = await tx.student.findFirst({
+      where: { leadId, organizationId, cancelledAt: null },
+      select: { user: { select: { id: true, email: true, status: true, temporaryPassword: true } } },
+    });
+    const user = student?.user;
+    const saved = user?.temporaryPassword;
+    if (!saved || user?.status !== "ACTIVE" || saved.expiresAt <= new Date())
+      throw new Error("TEMPORARY_PASSWORD_UNAVAILABLE");
+    let password: string;
+    try {
+      password = decryptSecret(saved.passwordCipher);
+    } catch {
+      // The encryption key was changed after this password was saved.
+      throw new Error("TEMPORARY_PASSWORD_UNAVAILABLE");
+    }
+    await tx.auditLog.create({
+      data: {
+        organizationId,
+        actorUserId,
+        action: "auth.student_password_accessed",
+        recordType: "User",
+        recordId: user.id,
+        metadata: { channel, leadId },
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      },
+    });
+    return { loginId: user.email, password };
+  });
+
+  if (channel === "EMAIL") {
+    await sendStudentLoginEmail(login.loginId, login.password);
+    return { loginId: login.loginId };
+  }
+  return { ...login, message: studentLoginMessage(login.loginId, login.password) };
 }
 
 export async function disableMfa(

@@ -1,16 +1,16 @@
 name,phone,email,source,status,course,purpose,purposenote,campaign,branch,owner,assignedto,nextfollowupat
-Rahul Sharma,9876543210,rahul.sharma@gmail.com,MANUAL,NEW,Python Programming,COURSE_ENQUIRY,Interested in weekend batch,Summer2024,,,sales@company.com,2026-12-22T10:00:00Z
-Priya Verma,9123456789,priya.verma@gmail.com,WEBSITE,CONTACTED,Data Science,ADMISSION,Want admission in January batch,,,,sales@company.com,2026-12-23T11:00:00Z
-Amit Singh,9988776655,amit.singh@yahoo.com,ADS,QUALIFIED,Java Full Stack,FEES_PRICING,Asked about EMI options,GoogleAds2024,,,,2026-12-24T09:00:00Z
-Sneha Patel,9765432100,sneha.patel@hotmail.com,WHATSAPP,FOLLOW_UP,Digital Marketing,DEMO_REQUEST,Requested demo for next week,,,,sales@company.com,2026-12-25T14:00:00Z
-Rohit Kumar,9654321098,rohit.kumar@gmail.com,META_ADS,NEW,UI/UX Design,CALLBACK_REQUEST,Call after 6 PM,MetaCampaignDec,,,,
-Meena Joshi,9543210987,meena.joshi@outlook.com,REFERRAL,CONTACTED,React Native,OTHER,Referred by existing student,,,,sales@company.com,2026-12-26T10:00:00Z
-Vikas Gupta,9432109876,vikas.gupta@gmail.com,OTHER,QUALIFIED,Machine Learning,ADMISSION,Wants to join next cohort,,,,,
-Ankita Rao,9321098765,ankita.rao@gmail.com,WEBSITE,NEW,Full Stack Development,COURSE_ENQUIRY,Asked about placement support,,,,sales@company.com,2026-12-27T11:00:00Z
-Deepak Nair,9210987654,deepak.nair@gmail.com,ADS,CONTACTED,Cloud Computing,FEES_PRICING,Corporate sponsorship query,CloudAds,,,,2026-12-28T09:00:00Z
-Pooja Mishra,9109876543,pooja.mishra@rediffmail.com,MANUAL,FOLLOW_UP,Cyber Security,DEMO_REQUEST,Asked for free demo class,,,,sales@company.com,2026-12-29T15:00:00Z
-Suresh Yadav,9098765432,suresh.yadav@gmail.com,META_ADS,NEW,Android Development,COURSE_ENQUIRY,Wants part-time batch,MetaDec2024,,,,
-Kavya Reddy,9988123456,kavya.reddy@gmail.com,REFERRAL,CONTACTED,Graphic Design,ADMISSION,Joining with friend,,,,,2026-12-30T10:00:00Z
-Manoj Tiwari,9977234567,manoj.tiwari@yahoo.com,WHATSAPP,QUALIFIED,Business Analytics,FEES_PRICING,Needs installment plan,,,,sales@company.com,
-Nisha Kapoor,9966345678,nisha.kapoor@gmail.com,WEBSITE,NEW,Content Writing,CALLBACK_REQUEST,Best time to call is evening,,,,sales@company.com,2026-12-31T17:00:00Z
-Arjun Mehta,9955456789,arjun.mehta@gmail.com,ADS,CONTACTED,DevOps,COURSE_ENQUIRY,Interested in live sessions,YearEndSale,,,,2027-01-02T10:00:00Z
+Demo Lead 01,9000000101,lead01.demo@example.com,MANUAL,NEW,Python Programming,COURSE_ENQUIRY,Demo note 01,DemoCampaign01,,,counsellor.demo@example.com,2026-12-22T10:00:00Z
+Demo Lead 02,9000000102,lead02.demo@example.com,WEBSITE,CONTACTED,Data Science,ADMISSION,Demo note 02,,,,counsellor.demo@example.com,2026-12-23T11:00:00Z
+Demo Lead 03,9000000103,lead03.demo@example.com,ADS,QUALIFIED,Java Full Stack,FEES_PRICING,Demo note 03,DemoCampaign03,,,,2026-12-24T09:00:00Z
+Demo Lead 04,9000000104,lead04.demo@example.com,WHATSAPP,FOLLOW_UP,Digital Marketing,DEMO_REQUEST,Demo note 04,,,,counsellor.demo@example.com,2026-12-25T14:00:00Z
+Demo Lead 05,9000000105,lead05.demo@example.com,META_ADS,NEW,UI/UX Design,CALLBACK_REQUEST,Demo note 05,DemoCampaign05,,,,
+Demo Lead 06,9000000106,lead06.demo@example.com,REFERRAL,CONTACTED,React Native,OTHER,Demo note 06,,,,counsellor.demo@example.com,2026-12-26T10:00:00Z
+Demo Lead 07,9000000107,lead07.demo@example.com,OTHER,QUALIFIED,Machine Learning,ADMISSION,Demo note 07,,,,,
+Demo Lead 08,9000000108,lead08.demo@example.com,WEBSITE,NEW,Full Stack Development,COURSE_ENQUIRY,Demo note 08,,,,counsellor.demo@example.com,2026-12-27T11:00:00Z
+Demo Lead 09,9000000109,lead09.demo@example.com,ADS,CONTACTED,Cloud Computing,FEES_PRICING,Demo note 09,DemoCampaign09,,,,2026-12-28T09:00:00Z
+Demo Lead 10,9000000110,lead10.demo@example.com,MANUAL,FOLLOW_UP,Cyber Security,DEMO_REQUEST,Demo note 10,,,,counsellor.demo@example.com,2026-12-29T15:00:00Z
+Demo Lead 11,9000000111,lead11.demo@example.com,META_ADS,NEW,Android Development,COURSE_ENQUIRY,Demo note 11,DemoCampaign11,,,,
+Demo Lead 12,9000000112,lead12.demo@example.com,REFERRAL,CONTACTED,Graphic Design,ADMISSION,Demo note 12,,,,,2026-12-30T10:00:00Z
+Demo Lead 13,9000000113,lead13.demo@example.com,WHATSAPP,QUALIFIED,Business Analytics,FEES_PRICING,Demo note 13,,,,counsellor.demo@example.com,
+Demo Lead 14,9000000114,lead14.demo@example.com,WEBSITE,NEW,Content Writing,CALLBACK_REQUEST,Demo note 14,,,,counsellor.demo@example.com,2026-12-31T17:00:00Z
+Demo Lead 15,9000000115,lead15.demo@example.com,ADS,CONTACTED,DevOps,COURSE_ENQUIRY,Demo note 15,DemoCampaign15,,,,2027-01-02T10:00:00Z
