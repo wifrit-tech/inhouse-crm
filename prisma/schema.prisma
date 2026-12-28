@@ -75,6 +75,7 @@ enum LeadLifecycleStatus {
   INVALID
   CONVERTED
   LOST
+  NOT_SURE
 }
 
 enum LeadSourceKind {
@@ -120,6 +121,13 @@ enum CallOutcome {
   INCOMING_NOT_AVAILABLE
   LEAD_DECLINE
   OTHER
+}
+
+enum LeadResponse {
+  INTERESTED
+  NOT_SURE
+  NOT_INTERESTED
+  CALL_LATER
 }
 
 enum LeadActivityType {
@@ -1183,6 +1191,7 @@ model LeadFollowUp {
   type           FollowUpType
   callOutcome    CallOutcome?
   outcomeReason  String?        @db.VarChar(500)
+  leadResponse   LeadResponse?
   notes          String?        @db.VarChar(2000)
   status         FollowUpStatus @default(PENDING)
   outcome        String?

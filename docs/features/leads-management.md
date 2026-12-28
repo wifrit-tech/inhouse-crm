@@ -1,6 +1,25 @@
 # Lead Management
 **Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** leads
 
+### Lead Dashboard and call responses (2026-12-28)
+- The Lead Manager's home page (`/`) reads `GET /api/crm/leads/dashboard` (`reports:read`, record scope applied; filters: dates up to 366 days, branch, source, campaign). It is separate from `/stats`, which is unchanged and still counts days in UTC.
+- `leadViewWhere` in `service.ts` defines every list. The dashboard counts and `GET /api/crm/leads?view=` both use it, so numbers and lists match. All counts are leads, not follow-ups.
+
+| View | Rule |
+|---|---|
+| `UNTOUCHED` | Status NEW, no call result, no note |
+| `NOT_PICKED` | Open lead whose latest call result is Switch Off, Not Reachable, Not Answering or Incoming Not Available |
+| `INTERESTED` / `NOT_SURE` | Status QUALIFIED / NOT_SURE |
+| `NOT_INTERESTED` | Status LOST or INVALID |
+| `REMINDER_TODAY` | Pending follow-up later today, India time |
+| `OVERDUE` | Open lead with a past PENDING or MISSED follow-up and no later pending one |
+| `REGISTERED` / `CANCELLED` | Active student registration / only cancelled registrations |
+| `REFERRAL` | Source REFERRAL. Who referred the lead is not stored |
+
+- Registering a student does not change the lead's status, so use `REGISTERED`, not CONVERTED, for registrations.
+- Completing a follow-up with `CALL_PICKUP` accepts `leadResponse`: `INTERESTED` sets QUALIFIED, `NOT_SURE` sets NOT_SURE, `NOT_INTERESTED` sets LOST (needs `lostReason` and `leads:mark-lost`), `CALL_LATER` sets FOLLOW_UP (needs `nextScheduledAt`). The web forms require a response; the API leaves it optional for older clients. An unanswered call keeps QUALIFIED and NOT_SURE.
+- Only PENDING follow-ups can be completed. A MISSED one must be rescheduled first.
+
 ### Flexible CSV import (2026-12-28)
 This applies to the import page (`/import/analyze` and `/import/drafts/*`) and replaces the older required-column rules below for it. The single-step `POST /api/crm/leads/import` still requires Phone, Lead Source and Branch.
 - Name, Phone and Source (`LEAD_IMPORT_MANDATORY_FIELDS`) are required in every row and cannot be turned off. An Internal user with `lookups:manage` may add more `requiredFields` through the API.
@@ -40,6 +59,7 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | GET | `/api/crm/leads/:id` | Cookie + `leads:read` | No | Read one visible lead with counsellor, assignment history, and follow-ups. |
 | GET | `/api/crm/leads/assignable-counsellors` | Cookie + `leads:assign` | No | List active counsellors within assignment scope. |
 | GET | `/api/crm/leads/export` | Cookie + `leads:export` | No | Download scoped, formula-sanitized CSV; accepts list filters. |
+| GET | `/api/crm/leads/dashboard` | Cookie + `reports:read` | No | Lead Dashboard counts. |
 | GET | `/api/crm/leads/stats` | Cookie + `leads:read` | No | Summary, status, source, and counsellor statistics. |
 | PATCH | `/api/crm/leads/:id` | Cookie + `leads:update`; LOST also `leads:mark-lost` | Yes | Update fields/status, including LOST with `lostReason`. |
 | PATCH | `/api/crm/leads/bulk/assign` | Cookie + `leads:assign` | Yes | Assign or reassign up to 100 leads. |

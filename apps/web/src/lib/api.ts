@@ -104,6 +104,8 @@ export const platformApi = {
 export const leadsApi = {
   stats: (query?: Record<string, string>) =>
     apiRequest("/api/crm/leads/stats", { query }),
+  dashboard: (query?: Record<string, string>) =>
+    apiRequest("/api/crm/leads/dashboard", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
   get: (id: string) => apiRequest(`/api/crm/leads/${id}`),

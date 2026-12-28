@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -29,7 +29,25 @@ import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
 import { LeadModal } from "@/features/leads/LeadModal";
 import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
+import { LEAD_SOURCES, LEAD_VIEWS, dateRangeQuery, type LeadDashboard } from "@/features/leads/leadViews";
 import type { LeadRecord } from "@/lib/types";
+
+const filterClass = "h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none";
+
+function FilterSelect({ label, value, onChange, options }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<[string, string]>;
+}) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={filterClass}>
+      {options.map(([id, text]) => (
+        <option key={id} value={id}>{text}</option>
+      ))}
+    </select>
+  );
+}
 
 function LeadsContent() {
   const toast = useToast();
@@ -42,7 +60,17 @@ function LeadsContent() {
   const [stats, setStats] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(params.get("search") || "");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [filters, setFilters] = useState({
+    status: params.get("status") || "",
+    view: params.get("view") || "",
+    source: params.get("source") || "",
+    branchId: params.get("branchId") || "",
+    assignedToId: params.get("assignedToId") || "",
+    from: params.get("from") || "",
+    to: params.get("to") || "",
+  });
+  const [filterOptions, setFilterOptions] = useState<Pick<LeadDashboard, "branches" | "byCounsellor">>({ branches: [], byCounsellor: [] });
+  const canFilterTeam = can("reports:read");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
@@ -63,6 +91,21 @@ function LeadsContent() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  const listQuery = useMemo(() => {
+    const { from, to, ...rest } = filters;
+    const query = { ...rest, search: search.trim(), ...dateRangeQuery(from, to) };
+    return Object.fromEntries(Object.entries(query).filter(([, value]) => value));
+  }, [filters, search]);
+
+  // Branch and counsellor names come with the dashboard numbers, already limited to visible leads.
+  useEffect(() => {
+    if (!canFilterTeam) return;
+    leadsApi
+      .dashboard()
+      .then((res) => setFilterOptions(unwrapData<LeadDashboard>(res)))
+      .catch(() => {});
+  }, [canFilterTeam]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -70,8 +113,7 @@ function LeadsContent() {
         leadsApi.list({
           page,
           limit: pageSize,
-          search: search.trim() || undefined,
-          status: statusFilter || undefined,
+          ...listQuery,
         }),
         leadsApi.stats().catch(() => null),
       ]);
@@ -91,12 +133,17 @@ function LeadsContent() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, search, statusFilter, toast]);
+  }, [page, pageSize, listQuery, toast]);
 
   // The checkboxes only cover the rows on screen, so a new page starts with none selected.
   const goToPage = (next: number) => {
     setSelectedIds([]);
     setPage(next);
+  };
+
+  const changeFilter = (patch: Partial<typeof filters>) => {
+    setFilters((current) => ({ ...current, ...patch }));
+    goToPage(1);
   };
 
   useEffect(() => {
@@ -160,9 +207,7 @@ function LeadsContent() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter) qs.set("status", statusFilter);
+      const qs = new URLSearchParams(listQuery);
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       await saveBlob(`/api/crm/leads/export${suffix}`, "leads.csv");
       toast.success("Leads exported");
@@ -253,22 +298,58 @@ function LeadsContent() {
               className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/15"
             />
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              goToPage(1);
-            }}
-            className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none"
-          >
-            <option value="">All Statuses</option>
-            <option value="NEW">New</option>
-            <option value="CONTACTED">Contacted</option>
-            <option value="QUALIFIED">Qualified</option>
-            <option value="FOLLOW_UP">Follow-up</option>
-            <option value="CONVERTED">Converted</option>
-            <option value="LOST">Lost</option>
-          </select>
+          <FilterSelect
+            label="List"
+            value={filters.view}
+            onChange={(view) => changeFilter({ view })}
+            options={[["", "All Leads"], ...Object.entries(LEAD_VIEWS)]}
+          />
+          <FilterSelect
+            label="Status"
+            value={filters.status}
+            onChange={(status) => changeFilter({ status })}
+            options={[
+              ["", "All Statuses"],
+              ["NEW", "New"],
+              ["CONTACTED", "Contacted"],
+              ["QUALIFIED", "Qualified"],
+              ["NOT_SURE", "Not Sure"],
+              ["FOLLOW_UP", "Follow-up"],
+              ["CONVERTED", "Converted"],
+              ["LOST", "Lost"],
+              ["INVALID", "Invalid"],
+            ]}
+          />
+          <FilterSelect
+            label="Source"
+            value={filters.source}
+            onChange={(source) => changeFilter({ source })}
+            options={[["", "All Sources"], ...LEAD_SOURCES.map((s): [string, string] => [s.value, s.label])]}
+          />
+          {canFilterTeam && (
+            <>
+              <FilterSelect
+                label="Branch"
+                value={filters.branchId}
+                onChange={(branchId) => changeFilter({ branchId })}
+                options={[["", "All Branches"], ...filterOptions.branches.map((b): [string, string] => [b.id, b.name])]}
+              />
+              <FilterSelect
+                label="Counsellor"
+                value={filters.assignedToId}
+                onChange={(assignedToId) => changeFilter({ assignedToId })}
+                options={[["", "All Counsellors"], ...filterOptions.byCounsellor.flatMap((c): Array<[string, string]> => (c.id ? [[c.id, c.name ?? "Unknown"]] : []))]}
+              />
+            </>
+          )}
+          <label className="flex items-center gap-1.5 text-xs text-ink-secondary">
+            From
+            <input type="date" max={filters.to || undefined} value={filters.from} onChange={(e) => changeFilter({ from: e.target.value })} className={filterClass} />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-ink-secondary">
+            To
+            <input type="date" min={filters.from || undefined} value={filters.to} onChange={(e) => changeFilter({ to: e.target.value })} className={filterClass} />
+          </label>
         </div>
 
         {selectedIds.length > 0 && (
@@ -401,6 +482,7 @@ function LeadsContent() {
               { value: "NEW", label: "New" },
               { value: "CONTACTED", label: "Contacted" },
               { value: "QUALIFIED", label: "Qualified" },
+              { value: "NOT_SURE", label: "Not Sure" },
               { value: "FOLLOW_UP", label: "Follow-up" },
               { value: "CONVERTED", label: "Converted" },
             ]}
@@ -411,10 +493,15 @@ function LeadsContent() {
   );
 }
 
+/** A new link, such as a dashboard card, starts the page again with its own filters. */
+function LeadsForUrl() {
+  return <LeadsContent key={useSearchParams().toString()} />;
+}
+
 export default function LeadsPage() {
   return (
     <Suspense>
-      <LeadsContent />
+      <LeadsForUrl />
     </Suspense>
   );
 }

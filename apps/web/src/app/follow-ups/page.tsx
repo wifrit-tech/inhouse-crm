@@ -9,12 +9,16 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Select, Textarea } from "@/components/ui/Input";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
 import { leadsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
 import type { FollowUpRecord } from "@/lib/types";
+import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "@/features/leads/callResult";
+
+const PAGE_SIZE = 50;
 
 export default function FollowUpsPage() {
   const toast = useToast();
@@ -23,8 +27,10 @@ export default function FollowUpsPage() {
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState<FollowUpRecord | null>(null);
   const [action, setAction] = useState("COMPLETE");
-  const [outcome, setOutcome] = useState("CALL_PICKUP");
-  const [outcomeReason, setOutcomeReason] = useState("");
+  const [bucket, setBucket] = useState("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [result, setResult] = useState(EMPTY_CALL_RESULT);
   const [nextDate, setNextDate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -32,14 +38,16 @@ export default function FollowUpsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await leadsApi.listAllFollowUps({ page: 1, limit: 50 });
-      setItems(unwrapList<FollowUpRecord>(res).items);
+      const res = await leadsApi.listAllFollowUps({ page, limit: PAGE_SIZE, bucket: bucket || undefined });
+      const list = unwrapList<FollowUpRecord>(res);
+      setItems(list.items);
+      setTotal(Number(list.meta?.total ?? list.items.length));
     } catch (err) {
       toast.error("Failed to load follow-ups", err instanceof Error ? err.message : "Error");
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [bucket, page, toast]);
 
   useEffect(() => {
     load();
@@ -51,8 +59,9 @@ export default function FollowUpsPage() {
       toast.error("Please select a future date & time");
       return;
     }
-    if (action === "COMPLETE" && outcome === "OTHER" && !outcomeReason.trim()) {
-      toast.error("Outcome reason is required for Other");
+    const problem = action === "COMPLETE" ? callResultError(result) : null;
+    if (problem) {
+      toast.error(problem);
       return;
     }
     setSaving(true);
@@ -62,21 +71,12 @@ export default function FollowUpsPage() {
           ? { action: "RESCHEDULE", scheduledAt: new Date(nextDate).toISOString(), ...(notes.trim() ? { notes: notes.trim() } : {}) }
           : action === "CANCEL"
             ? { action: "CANCEL", ...(notes.trim() ? { notes: notes.trim() } : {}) }
-            : {
-                action: "COMPLETE",
-                callOutcome: outcome,
-                ...(outcome === "OTHER" ? { outcomeReason: outcomeReason.trim() } : {}),
-                ...(outcome === "CALL_PICKUP" && notes.trim() ? { notes: notes.trim() } : {}),
-                ...(nextDate && outcome !== "NUMBER_DOES_NOT_EXIST" && outcome !== "LEAD_DECLINE"
-                  ? { nextScheduledAt: new Date(nextDate).toISOString() }
-                  : {}),
-              };
+            : callResultBody(result);
       await leadsApi.updateFollowUp(active.leadId, active.id, body);
       toast.success("Follow-up updated");
       setActive(null);
       setNotes("");
       setNextDate("");
-      setOutcomeReason("");
       load();
     } catch (err) {
       toast.error("Update failed", err instanceof Error ? err.message : "Error");
@@ -103,17 +103,22 @@ export default function FollowUpsPage() {
       header: "Status",
       render: (r) => <StatusBadge status={r.isOverdue ? "OVERDUE" : r.status} />,
     },
+    { key: "result", header: "Result", render: (r) => <CallResultBadge outcome={r.callOutcome} response={r.leadResponse} /> },
     { key: "notes", header: "Notes", render: (r) => <span className="line-clamp-1 max-w-xs text-xs text-ink-secondary">{r.notes || "—"}</span> },
     {
       key: "actions",
       header: "Action",
-      render: (r) => (
+      render: (r) => r.status !== "PENDING" && r.status !== "MISSED" ? null : (
         <Button
           size="sm"
           variant="soft"
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           onClick={(e) => {
             e.stopPropagation();
+            setResult(EMPTY_CALL_RESULT);
+            setNotes("");
+            setNextDate("");
+            setAction(r.status === "MISSED" ? "RESCHEDULE" : "COMPLETE");
             setActive(r);
           }}
         >
@@ -135,6 +140,21 @@ export default function FollowUpsPage() {
         }
       />
 
+      <Tabs
+        className="mb-4"
+        active={bucket}
+        onChange={(id) => {
+          setBucket(id);
+          setPage(1);
+        }}
+        items={[
+          { id: "", label: "All" },
+          { id: "today", label: "Today" },
+          { id: "overdue", label: "Overdue" },
+          { id: "upcoming", label: "Upcoming" },
+        ]}
+      />
+
       <DataTable
         columns={can("leads:update") ? columns : columns.filter((column) => column.key !== "actions")}
         rows={items}
@@ -143,6 +163,14 @@ export default function FollowUpsPage() {
         emptyTitle="No follow-ups scheduled"
         emptyDescription="Open a lead drawer to schedule a follow-up call."
       />
+
+      {total > PAGE_SIZE && (
+        <nav aria-label="Follow-up pagination" className="mt-4 flex items-center justify-end gap-2">
+          <Button variant="secondary" size="sm" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span className="text-xs text-ink-secondary">Page {page} of {Math.ceil(total / PAGE_SIZE)}</span>
+          <Button variant="secondary" size="sm" disabled={loading || page >= Math.ceil(total / PAGE_SIZE)} onClick={() => setPage(page + 1)}>Next</Button>
+        </nav>
+      )}
 
       <Modal
         open={Boolean(active)}
@@ -163,48 +191,28 @@ export default function FollowUpsPage() {
             value={action}
             onChange={(e) => setAction(e.target.value)}
             options={[
-              { value: "COMPLETE", label: "Mark Complete" },
+              // The API only completes pending follow-ups; a missed one is rescheduled first.
+              ...(active?.status === "MISSED" ? [] : [{ value: "COMPLETE", label: "Mark Complete" }]),
               { value: "RESCHEDULE", label: "Reschedule" },
               { value: "CANCEL", label: "Cancel" },
             ]}
           />
-          {action === "COMPLETE" && (
+          {action === "COMPLETE" ? (
+            <CallResultFields value={result} onChange={setResult} />
+          ) : (
             <>
-              <Select
-                label="Call Outcome"
-                value={outcome}
-                onChange={(e) => setOutcome(e.target.value)}
-                options={[
-                  { value: "CALL_PICKUP", label: "Call Pickup" },
-                  { value: "SWITCH_OFF", label: "Switch Off" },
-                  { value: "NOT_REACHABLE", label: "Not Reachable" },
-                  { value: "NOT_ANSWERING", label: "Not Answering" },
-                  { value: "NUMBER_DOES_NOT_EXIST", label: "Number Does Not Exist" },
-                  { value: "INCOMING_NOT_AVAILABLE", label: "Incoming Not Available" },
-                  { value: "LEAD_DECLINE", label: "Lead Declined" },
-                  { value: "OTHER", label: "Other" },
-                ]}
-              />
-              {outcome === "OTHER" && (
-                <Input label="Outcome Reason" required value={outcomeReason} onChange={(e) => setOutcomeReason(e.target.value)} />
+              {action === "RESCHEDULE" && (
+                <Input
+                  label="New Scheduled Date & Time"
+                  type="datetime-local"
+                  required
+                  value={nextDate}
+                  onChange={(e) => setNextDate(e.target.value)}
+                />
               )}
+              <Textarea label="Remarks / Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </>
           )}
-          {action !== "CANCEL" && (
-            <Input
-              label={action === "RESCHEDULE" ? "New Scheduled Date & Time" : "Next Follow-up (Optional)"}
-              type="datetime-local"
-              required={action === "RESCHEDULE"}
-              value={nextDate}
-              onChange={(e) => setNextDate(e.target.value)}
-            />
-          )}
-          <Textarea
-            label="Remarks / Notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Outcome summary…"
-          />
         </div>
       </Modal>
     </AppShell>

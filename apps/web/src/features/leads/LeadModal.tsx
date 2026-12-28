@@ -42,6 +42,7 @@ const LEAD_STATUSES = [
   { value: "NEW", label: "New" },
   { value: "CONTACTED", label: "Contacted" },
   { value: "QUALIFIED", label: "Qualified" },
+  { value: "NOT_SURE", label: "Not Sure" },
   { value: "FOLLOW_UP", label: "Follow-up Scheduled" },
   { value: "CONVERTED", label: "Converted" },
   { value: "LOST", label: "Lost" },

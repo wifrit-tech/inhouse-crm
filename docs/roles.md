@@ -27,6 +27,9 @@ An employee keeps the built-in `role` value separately from `customRoleId`. Logi
 
 The shared resolver foundation in `apps/api/src/lib/access/effective-permissions.ts` defines Mode A department defaults, Mode B only-selected grants, custom-role baseline selection, and explicit override precedence. The permission middleware used by tenant and lead routes is marked for route-registry verification. Employee overrides are not persisted or enabled in this stage.
 
+## Lead Manager
+Lead Manager is a custom role, not a built-in one, so it appears in the Invite Employee role list. New organizations get it from `apps/api/src/lib/access/lead-manager-role.ts`; `npm run seed:lead-manager-role:local --workspace=apps/api` adds it to existing organizations in local `crm_dev` only. Hosted organizations must add it in Org Hub & Roles. Its code `lead_manager` makes the Lead Dashboard the user's home page (`/`), and no other role sees it. The home dashboard depends on the role; other pages depend on permissions. It has `ALL` scope for `leads:read`, `leads:create`, `leads:update`, `leads:assign`, `leads:mark-lost`, `leads:import`, `leads:export` and `reports:read`. It has no security permissions, so Security & MFA is hidden. An admin can change or delete it, and seeding never overwrites it. A user who manages a branch sees only that branch's leads.
+
 ## Workspace permission map
 
 | Module / action | Permission |
@@ -36,7 +39,7 @@ The shared resolver foundation in `apps/api/src/lib/access/effective-permissions
 | Edit leads and manage follow-ups | `leads:update` |
 | Assign leads | `leads:assign` |
 | Mark leads lost or record a decline outcome | `leads:mark-lost` |
-| Reports | `reports:read` |
+| Reports and lead statistics, including the Lead Manager's dashboard data | `reports:read` |
 | Lead imports | `leads:import`; create operations also require `leads:create` |
 | Lead exports | `leads:export` |
 | Employee directory and invitations | `users:manage` |
