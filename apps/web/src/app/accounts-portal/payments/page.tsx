@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePayments, type PaymentStatusKey } from "@/features/payments/PaymentsProvider";
+import { OnlinePaymentDetails } from "@/features/payments/OnlinePaymentDetails";
 import { VerifyPaymentModal } from "@/features/payments/VerifyPaymentModal";
 import { cn, formatCurrency, formatDate } from "@/lib/cn";
 import type { PaymentRecord } from "@/lib/types";
@@ -20,6 +21,7 @@ export default function AccountsPaymentsPage() {
   const { payments, counts, canDecide, status, reload } = usePayments();
   const [tab, setTab] = useState<"ALL" | PaymentStatusKey>("ALL");
   const [active, setActive] = useState<PaymentRecord | null>(null);
+  const [onlineId, setOnlineId] = useState<string | null>(null);
   const rows = tab === "ALL" ? payments : payments.filter((p) => p.status === tab);
 
   return (
@@ -81,14 +83,14 @@ export default function AccountsPaymentsPage() {
                     <td className="whitespace-nowrap px-5 py-3.5 text-xs text-slate-500">{formatDate(p.submittedAt)}</td>
                     <td className="px-5 py-3.5"><PaymentStatusPill status={p.status} /></td>
                     <td className="px-5 py-3.5 text-right">
-                      {p.paidOnline ? <span className="text-xs text-slate-500">Paid online</span> : <button
+                      <button
                         type="button"
-                        disabled={!canDecide}
-                        onClick={() => setActive(p)}
+                        disabled={!p.paidOnline && !canDecide}
+                        onClick={() => p.paidOnline ? setOnlineId(p.id) : setActive(p)}
                         className="whitespace-nowrap rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-[#5B45FF] hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        Review Proof
-                      </button>}
+                        {p.paidOnline ? "View Details" : "Review Proof"}
+                      </button>
                     </td>
                   </tr>
                 ))
@@ -98,6 +100,7 @@ export default function AccountsPaymentsPage() {
         </div>
       </div>
 
+      <OnlinePaymentDetails paymentId={onlineId} onClose={() => setOnlineId(null)} />
       <VerifyPaymentModal payment={active} onClose={() => setActive(null)} onVerified={reload} />
     </div>
   );

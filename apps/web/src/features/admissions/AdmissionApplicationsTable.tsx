@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import type { AdmissionStudentGroup, CollegeRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const statuses = ["CREATED", "DOCUMENTS_PENDING", "READY_FOR_SUBMISSION", "APPLIED", "UNDER_COLLEGE_REVIEW", "ADMISSION_LETTER_RECEIVED", "REJECTED", "ON_HOLD"];
 
@@ -31,7 +32,6 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
   const [colleges, setColleges] = useState<CollegeRecord[]>([]);
   const [search, setSearch] = useState(urlSearch);
   const sentSearch = useRef(urlSearch);
-  const latestRequest = useRef(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -77,9 +77,8 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
     return () => clearTimeout(timer);
   }, [search, updateList]);
 
-  const load = useCallback(async () => {
-    const request = ++latestRequest.current;
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const res = await admissionsApi.portalApplications({
         search: urlSearch || undefined,
@@ -88,18 +87,18 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
         page,
         pageSize,
       });
-      if (request !== latestRequest.current) return;
+      if (!run.isCurrent()) return;
       const result = unwrapList<AdmissionStudentGroup>(res);
       setRows(result.items);
       setTotal(Number(result.meta?.total ?? result.items.length));
     } catch (err) {
-      if (request === latestRequest.current) toast.error("Could not load applications", err instanceof Error ? err.message : "Please try again.");
+      if (run.kind !== "background" && run.isCurrent()) toast.error("Could not load applications", err instanceof Error ? err.message : "Please try again.");
     } finally {
-      if (request === latestRequest.current) setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [collegeId, page, pageSize, status, toast, urlSearch]);
 
-  useEffect(() => { void load(); }, [load]);
+  useLiveData(load);
 
   const openApplication = (studentId: string, applicationId: string) => {
     const detail = new URLSearchParams({ applicationId, from: listUrl({ q: search.trim() }) });

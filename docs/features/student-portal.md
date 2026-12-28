@@ -29,7 +29,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
-- When the counsellor has created a payment link, the dashboard shows the amount and a Pay online button, and registration proof upload is refused until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
+- When the counsellor has created a payment link, the dashboard shows the amount and a Pay online button that opens in the same tab and returns to the portal, and registration proof upload is refused until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
 - Before any proof is submitted, the tracker shows the Consultancy Fee as "Not submitted" and the payment list is empty.
 
 ## 6. Error cases

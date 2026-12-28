@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -13,6 +13,7 @@ import { unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
 import { ApplicationDrawer } from "@/features/admissions/ApplicationDrawer";
 import type { AdmissionApplication } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 function ApplicationsContent() {
   const toast = useToast();
@@ -23,8 +24,8 @@ function ApplicationsContent() {
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const res = await admissionsApi.applications({
         collegeId: params.get("collegeId") || undefined,
@@ -33,17 +34,16 @@ function ApplicationsContent() {
         page: 1,
         pageSize: 30,
       });
-      setRows(unwrapList<AdmissionApplication>(res).items);
+      if (run.isCurrent()) setRows(unwrapList<AdmissionApplication>(res).items);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load applications", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [params, search, statusFilter, toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const columns: Column<AdmissionApplication>[] = [
     {
@@ -111,7 +111,7 @@ function ApplicationsContent() {
       <ApplicationDrawer
         applicationId={selectedId}
         onClose={() => setSelectedId(null)}
-        onChanged={load}
+        onChanged={reload}
       />
     </AppShell>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Eye, Upload } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -8,14 +8,20 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData } from "@/lib/api-client";
 import type { StudentPortalData } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 type FilePortalData = StudentPortalData & { documentTypes?: Array<{ id: string; code?: string; label: string; isRequired?: boolean }> };
 export default function FileUploadPage() {
   const [portal, setPortal] = useState<FilePortalData | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const toast = useToast();
-  const load = async () => setPortal(unwrapData<FilePortalData>(await studentsApi.portalMe()));
-  useEffect(() => { void load().catch(() => toast.error("Could not load your documents")); }, []);
+  const load = useCallback(async (run: LiveRun) => {
+    try {
+      const data = unwrapData<FilePortalData>(await studentsApi.portalMe());
+      if (run.isCurrent()) setPortal(data);
+    } catch { if (run.kind !== "background" && run.isCurrent()) toast.error("Could not load your documents"); }
+  }, [toast]);
+  const reload = useLiveData(load);
   const docs = portal?.documents || [];
   const docTypes = portal?.documentTypes || [];
   const typeIdOf = (doc: (typeof docs)[number]) => doc.docType && typeof doc.docType === "object" ? doc.docType.id : undefined;
@@ -23,7 +29,7 @@ export default function FileUploadPage() {
   const upload = async (typeId: string, file?: File) => {
     if (!file) return;
     setBusy(typeId);
-    try { await studentsApi.uploadDocument(file, "UPLOAD", typeId); toast.success("Document uploaded"); await load(); }
+    try { await studentsApi.uploadDocument(file, "UPLOAD", typeId); toast.success("Document uploaded"); await reload(); }
     catch (error) { toast.error("Upload failed", error instanceof Error ? error.message : "Please try again."); }
     finally { setBusy(null); }
   };

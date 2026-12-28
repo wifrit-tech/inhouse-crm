@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import Link from "next/link";
 import { Edit2, Handshake, Plus, Power, Search, Users } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -13,6 +13,7 @@ import { agentsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { AgentModal } from "@/features/agents/AgentModal";
 import type { AgentRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function AgentsPage() {
   const toast = useToast();
@@ -23,12 +24,13 @@ export default function AgentsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AgentRecord | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (run: LiveRun) => {
     try {
       const [aRes, refRes] = await Promise.all([
         agentsApi.list({ search: search.trim() || undefined, page: 1, pageSize: 50 }),
-        agentsApi.referenceData().catch(() => null),
+        run.kind === "background" ? null : agentsApi.referenceData().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       setAgents(unwrapList<AgentRecord>(aRes).items);
       if (refRes) {
         const ref = unwrapData<{
@@ -39,19 +41,18 @@ export default function AgentsPage() {
         setColleges(ref?.colleges || []);
       }
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load agents", err instanceof Error ? err.message : "Error");
     }
   }, [search, toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const toggleStatus = async (agent: AgentRecord) => {
     try {
       await agentsApi.setStatus(agent.id, !agent.isActive);
       toast.success(agent.isActive ? "Agent deactivated" : "Agent activated");
-      load();
+      void reload();
     } catch (err) {
       toast.error("Status update failed", err instanceof Error ? err.message : "Error");
     }
@@ -155,7 +156,7 @@ export default function AgentsPage() {
       <AgentModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onSaved={load}
+        onSaved={reload}
         agent={editing}
         countries={countries}
         colleges={colleges}

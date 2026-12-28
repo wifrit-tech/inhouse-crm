@@ -88,6 +88,7 @@ const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
+const { studentRouter } = await import("./student/routes.js");
 
 test("registered permission middleware is marked as using the shared resolver", () => {
   for (const router of [
@@ -310,6 +311,7 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
     [
       "GET /api/organization/payments",
       "GET /api/organization/payments/counts",
+      "GET /api/organization/payments/:paymentId/online-details",
       "GET /api/organization/payments/:paymentId/proof",
       "PATCH /api/organization/payments/:paymentId/verify",
     ].sort(),
@@ -393,6 +395,11 @@ test("staff student routes include only the approved payment link actions", () =
       "POST /api/organization/students/countries",
     ].sort(),
   );
+});
+
+test("a student can check a payment link but not choose, create or cancel one", () => {
+  const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
+  assert.deepEqual(routes.filter((route) => route.includes("payment-link")), ["POST /api/student/me/payment-link/check"]);
 });
 
 test("notification handlers expose list and mark-as-read endpoints", () => {

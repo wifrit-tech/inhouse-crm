@@ -15,10 +15,13 @@ Students can upload and view only their own proofs. Users with `payments:read` o
 | GET | `/api/organization/payments` | Tenant `payments:read` or `payments:verify` | No | List registration payments |
 | GET | `/api/organization/payments/counts` | Tenant `payments:read` or `payments:verify` | No | Count registration payments by status |
 | GET | `/api/organization/payments/:paymentId/proof` | Tenant `payments:read` or `payments:verify` | No | Preview proof in the same organization |
+| GET | `/api/organization/payments/:paymentId/online-details` | Same, and only the `ACCOUNTS` and `CRM_ORGANIZATION_ADMIN` roles | No | Details of a Razorpay payment |
 | PATCH | `/api/organization/payments/:paymentId/verify` | Tenant session; `payments:verify` | Yes | Approve or reject a submitted payment |
 
 ## 4. Request / Response examples
 Upload multipart fields are `stage`, positive `amount`, `utr`, `paidOn` (not in the future) and one `file`. Approval requires `{ "decision": "VERIFIED", "utr": "bank-reference", "amountPaid": 25000 }`. If received and submitted amounts differ, include `reason`. Rejection requires `{ "decision": "REJECTED", "reason": "Proof is unreadable" }`.
+
+Online details return `studentName`, `registrationId`, `amount`, `status`, `paidAt`, `method`, `razorpayPaymentId`, `razorpayLinkId`, `bankReference`, `createdBy` and `razorpayReachable`. The method, exact time and bank reference are read from Razorpay each time View Details is opened and are not saved. Any of them can be null, for example a card payment without a bank reference. When Razorpay does not answer, `razorpayReachable` is false, the saved details are returned, and `paidAt` is the time the CRM confirmed the payment. Payer email, phone and card details are never returned.
 
 ## 5. Business rules & edge cases
 - Registration creates no payment. The first `POST /api/student/me/payments/proof` for a stage creates it, and needs a valid file and an amount of at least ₹0.01. Uploads by the same student are handled one at a time, so simultaneous first uploads share one payment.
@@ -56,7 +59,8 @@ Upload multipart fields are `stage`, positive `amount`, `utr`, `paidOn` (not in 
 - `apps/api/src/modules/payments/routes.ts`
 - `apps/api/src/modules/payments/service.ts`
 - `apps/api/src/modules/payments/access.integration.test.ts`
-- `apps/web/src/features/payments/VerifyPaymentModal.tsx`
+- `apps/api/src/modules/payments/online-details.ts`
+- `apps/web/src/features/payments/VerifyPaymentModal.tsx`, `ProofViewer.tsx`, `OnlinePaymentDetails.tsx`
 - `apps/web/src/lib/crm-workspace.ts`
 - `apps/web/src/app/student/portal/page.tsx`
 - `apps/web/src/app/dashboard/payments/page.tsx`
@@ -78,3 +82,4 @@ Use the test database only (`crm_permissions_test`) after it is set up. Verify a
 - 2026-12-26: Payments are created only when a student submits proof of at least ₹0.01; registration no longer adds an empty row. Removed the `NOT_SUBMITTED` filter and an unused approval function in the admissions service. No migration and no existing rows changed.
 - 2026-12-26: UTR and payment date are now required for proofs, and reused UTRs are refused at upload. Added online payments through [Razorpay payment links](razorpay-payments.md).
 - 2026-12-27: Payment proofs are stored in Cloudinary instead of on the API server, and a student's own proof now opens in the browser instead of downloading.
+- 2026-12-27: Added View Details for online payments, and a proof viewer that shows the whole file, with zoom for images and Open in new tab. No migration.

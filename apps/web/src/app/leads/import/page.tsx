@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { CheckCircle2, Download, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { cn, formatDateTime } from "@/lib/cn";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const STEPS = [
   "1. Upload CSV",
@@ -63,18 +64,14 @@ export default function LeadImportPage() {
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const [busy, setBusy] = useState(false);
 
-  const loadJobs = async () => {
+  const reloadJobs = useLiveData(useCallback(async (run: LiveRun) => {
     try {
       const res = await leadsApi.listImportJobs({ page: 1, limit: 15 });
-      setJobs(unwrapList<Record<string, unknown>>(res).items);
+      if (run.isCurrent()) setJobs(unwrapList<Record<string, unknown>>(res).items);
     } catch {
       // ignore
     }
-  };
-
-  useEffect(() => {
-    loadJobs();
-  }, []);
+  }, []));
 
   const handleAnalyze = async () => {
     if (!file) {
@@ -172,7 +169,7 @@ export default function LeadImportPage() {
       await leadsApi.confirmImport(jobId);
       setStep(3);
       toast.success("Import confirmed", "Rows are being imported in the background.");
-      loadJobs();
+      void reloadJobs();
     } catch (err) {
       toast.error("Confirm failed", err instanceof Error ? err.message : "Error");
     } finally {

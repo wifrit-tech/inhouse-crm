@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { CalendarClock, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -15,6 +15,7 @@ import { leadsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
 import type { FollowUpRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function FollowUpsPage() {
   const toast = useToast();
@@ -29,21 +30,20 @@ export default function FollowUpsPage() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const res = await leadsApi.listAllFollowUps({ page: 1, limit: 50 });
-      setItems(unwrapList<FollowUpRecord>(res).items);
+      if (run.isCurrent()) setItems(unwrapList<FollowUpRecord>(res).items);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load follow-ups", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const submitAction = async () => {
     if (!active) return;
@@ -77,7 +77,7 @@ export default function FollowUpsPage() {
       setNotes("");
       setNextDate("");
       setOutcomeReason("");
-      load();
+      void reload();
     } catch (err) {
       toast.error("Update failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -129,7 +129,7 @@ export default function FollowUpsPage() {
         title="Follow-ups"
         subtitle="Manage scheduled calls, WhatsApp check-ins, and reschedule pending follow-ups."
         actions={
-          <Button variant="secondary" icon={<CalendarClock className="h-4 w-4" />} onClick={load}>
+          <Button variant="secondary" icon={<CalendarClock className="h-4 w-4" />} onClick={reload}>
             Refresh
           </Button>
         }

@@ -2,7 +2,7 @@
 **Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Shared workspace
 
 ## 1. What it does
-Staff can open a notification bell to see their latest notifications and unread count, and mark an unread notification as read. The list and count refresh on page change and every 30 seconds while the browser tab is visible.
+Staff can open a notification bell to see their latest notifications and unread count, and mark an unread notification as read. The list and count refresh on page change and as described in [Live refresh](live-refresh.md).
 
 ## 2. Who can use it
 Any staff account can access only notifications addressed to their user ID in the organization from their session. Student sessions are refused by the API, so the student portal has no bell.
@@ -44,4 +44,5 @@ Run `npm test --workspace=apps/api` after the test database guard passes. Verify
 
 ## 11. Change history
 - 2026-12-22: Added tenant/user-scoped notification APIs and shared bell UI.
+- 2026-12-27: The bell now refreshes every 15 seconds through the shared hook.
 - 2026-12-26: Added the bell to the Accounts and Admission portals, 30-second refresh and student login alerts. Corrected this page: students have no notification access.

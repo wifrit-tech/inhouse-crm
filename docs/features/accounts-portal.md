@@ -1,5 +1,5 @@
 # Accounts portal
-**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Accounts Department
+**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Accounts Department
 
 ## 1. What it does
 Gives Accounts staff their own workspace at `/accounts-portal` with a Dashboard and a Payments & Verification Queue. Student Fee Profiles is shown in the menu as "Coming soon" and has no page.
@@ -11,9 +11,9 @@ Users with the `ACCOUNTS` role in an `INTERNAL` workspace. Other roles are redir
 No new endpoints. The portal uses `/api/organization/payments`, `/api/organization/payments/:paymentId/proof` and `/api/organization/payments/:paymentId/verify`. See [Payment verification](payment-verification.md).
 
 ## 4. Business rules
-- Both pages read one shared payment list (`PaymentsProvider`). Cards, tab counts and recent activity are calculated from it, and it reloads when a page opens and after each decision.
+- Both pages read one shared payment list (`PaymentsProvider`). Cards, tab counts and recent activity are calculated from it, and it reloads when a page opens, after each decision, and as described in [Live refresh](live-refresh.md).
 - The list is not paginated, so counts and totals cover every registration payment in the organization.
-- Online payments show "Paid online" instead of a review button and count towards Total Amount Collected.
+- Online payments show View Details instead of a review button and count towards Total Amount Collected.
 - The header has the shared notification bell.
 - Rows with no submitted proof (pending, with a zero amount or no proof) are excluded.
 - Total Amount Collected is the sum of verified received amounts. `REMAINING` stage payments are not returned by the API and are not included.
@@ -39,3 +39,4 @@ Student Fee Profiles (installments and due dates) needs new tables and a separat
 ## 9. Change history
 - 2026-12-26: Added the portal with Dashboard and Payments.
 - 2026-12-26: Added online payments and the notification bell.
+- 2026-12-27: Added View Details, the proof viewer and live refresh.

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -30,6 +30,7 @@ import { formatDate } from "@/lib/cn";
 import { LeadModal } from "@/features/leads/LeadModal";
 import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
 import type { LeadRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 function LeadsContent() {
   const toast = useToast();
@@ -59,8 +60,8 @@ function LeadsContent() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const [listRes, statsRes] = await Promise.all([
         leadsApi.list({
@@ -71,6 +72,7 @@ function LeadsContent() {
         }),
         leadsApi.stats().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       const parsed = unwrapList<LeadRecord>(listRes);
       setLeads(parsed.items);
       setTotalPages(Number(parsed.meta?.totalPages ?? 1));
@@ -79,15 +81,14 @@ function LeadsContent() {
         setStats((s.summary as Record<string, number>) || (s as Record<string, number>));
       }
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load leads", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [page, search, statusFilter, toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const openBulkAssign = async () => {
     try {
@@ -117,7 +118,7 @@ function LeadsContent() {
       }
       setBulkAssignOpen(false);
       setSelectedIds([]);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Bulk assign failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -135,7 +136,7 @@ function LeadsContent() {
       toast.success("Statuses updated", `${selectedIds.length} lead(s) updated.`);
       setBulkStatusOpen(false);
       setSelectedIds([]);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Bulk status failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -306,7 +307,7 @@ function LeadsContent() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         onSaved={() => {
-          load();
+          void reload();
           // A new object makes an open drawer load the edited lead again.
           setActiveLead((lead) => lead && { ...lead });
         }}
@@ -320,7 +321,7 @@ function LeadsContent() {
           setEditingLead(l);
           setModalOpen(true);
         }}
-        onChanged={load}
+        onChanged={reload}
       />
 
       <Modal

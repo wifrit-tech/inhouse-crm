@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, CheckCircle2, Clock, GraduationCap } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -10,24 +10,27 @@ import { Button } from "@/components/ui/Button";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import type { CollegeRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function AdmissionsOverviewPage() {
   const [overview, setOverview] = useState<Record<string, number>>({});
   const [colleges, setColleges] = useState<CollegeRecord[]>([]);
 
-  useEffect(() => {
-    admissionsApi
+  useLiveData(useCallback(async (run: LiveRun) => {
+    const overviewLoad = admissionsApi
       .overview()
       .then((res) => {
+        if (!run.isCurrent()) return;
         const o = unwrapData<Record<string, unknown>>(res) || {};
         setOverview({ total: Number(o.total || 0), ...(o.statusSummary as Record<string, number> | undefined) });
       })
       .catch(() => {});
-    admissionsApi
+    const collegesLoad = admissionsApi
       .colleges()
-      .then((res) => setColleges(unwrapList<CollegeRecord>(res).items))
+      .then((res) => { if (run.isCurrent()) setColleges(unwrapList<CollegeRecord>(res).items); })
       .catch(() => {});
-  }, []);
+    await Promise.all([overviewLoad, collegesLoad]);
+  }, []));
 
   return (
     <AppShell>

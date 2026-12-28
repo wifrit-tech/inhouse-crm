@@ -393,6 +393,7 @@ export const studentsApi = {
       body: fd,
     });
   },
+  checkOwnPaymentLink: () => apiRequest("/api/student/me/payment-link/check", { method: "POST" }),
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),
   getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
@@ -462,6 +463,7 @@ export const paymentsApi = {
       query: status ? { status } : undefined,
     }),
   counts: () => apiRequest("/api/organization/payments/counts"),
+  onlineDetails: (paymentId: string) => apiRequest(`/api/organization/payments/${paymentId}/online-details`),
   verify: (
     paymentId: string,
     body: {

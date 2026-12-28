@@ -1,15 +1,15 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, XCircle } from "lucide-react";
+import React, { useState } from "react";
+import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { paymentsApi } from "@/lib/api";
-import { apiBlob } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/cn";
 import type { PaymentRecord } from "@/lib/types";
+import { ProofViewer } from "./ProofViewer";
 
 interface VerifyPaymentModalProps {
   payment: PaymentRecord | null;
@@ -29,35 +29,11 @@ function VerifyPaymentDialog({
   onVerified,
 }: Omit<VerifyPaymentModalProps, "payment"> & { active: PaymentRecord }) {
   const toast = useToast();
-  const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [decision, setDecision] = useState<"VERIFIED" | "REJECTED">("VERIFIED");
   const [utr, setUtr] = useState(active.utr || "");
   const [amountPaid, setAmountPaid] = useState(String(active.amountPaid ?? active.amount ?? ""));
   const [remarks, setRemarks] = useState("");
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!active?.hasProof) {
-      setProofUrl(null);
-      return;
-    }
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    apiBlob(`/api/organization/payments/${active.id}/proof`)
-      .then(({ url }) => {
-        if (cancelled) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        objectUrl = url;
-        setProofUrl(url);
-      })
-      .catch(() => setProofUrl(null));
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [active]);
 
   const handleConfirm = async () => {
     if (!active) return;
@@ -113,26 +89,12 @@ function VerifyPaymentDialog({
         <div className="grid gap-5 md:grid-cols-2">
           {/* Left: Receipt Preview */}
           <div className="flex flex-col justify-between rounded-xl border border-borderline bg-slate-50 p-4">
-            {active.hasProof && proofUrl ? (
-              <iframe
-                src={proofUrl}
-                title="Payment proof preview"
-                className="h-72 w-full rounded-lg border border-borderline bg-white"
-              />
+            {active.hasProof ? (
+              <ProofViewer paymentId={active.id} />
             ) : (
               <div className="flex h-72 items-center justify-center rounded-lg border border-dashed border-borderline bg-white text-xs text-ink-muted">
                 No receipt file attached
               </div>
-            )}
-            {active.hasProof && (
-              <a
-                href={proofUrl || `/api/organization/payments/${active.id}/proof`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-brand hover:underline"
-              >
-                Open full receipt <ExternalLink className="h-3.5 w-3.5" />
-              </a>
             )}
           </div>
 

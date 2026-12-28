@@ -23,6 +23,7 @@ function toLocalInput(value?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 import type { AdmissionApplication, CollegeRecord, StudentDocument } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const APP_STATUSES = [
   "CREATED",
@@ -135,17 +136,23 @@ export function ApplicationDrawer({
 
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (id: string) => {
+  const load = useCallback(async (run: LiveRun) => {
+    if (!applicationId) return;
+    const background = run.kind === "background";
     try {
       const [aRes, asgRes, hRes, cRes] = await Promise.all([
-        admissionsApi.application(id),
+        admissionsApi.application(applicationId),
         // Assignment and replacement are not part of the Admission portal.
-        admissionPortalMode ? null : admissionsApi.assignees(id).catch(() => null),
-        admissionPortalMode ? null : admissionsApi.assignmentHistory(id).catch(() => null),
-        admissionPortalMode ? null : admissionsApi.colleges().catch(() => null),
+        admissionPortalMode || background ? null : admissionsApi.assignees(applicationId).catch(() => null),
+        admissionPortalMode ? null : admissionsApi.assignmentHistory(applicationId).catch(() => null),
+        admissionPortalMode || background ? null : admissionsApi.colleges().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       const data = unwrapData<AdmissionApplication>(aRes);
       setApp(data);
+      if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
+      // Someone may be typing in the fields below, so a background refresh leaves them alone.
+      if (background) return;
       setStatus(statusCodeOf(data.status) || "CREATED");
       setExamStatus(statusCodeOf(data.examStatus) || "PENDING");
       setExamResult(data.examResult || data.result || "");
@@ -165,19 +172,17 @@ export function ApplicationDrawer({
       setTicketRef(st?.ticketRef || st?.flightTicket?.ticketRef || st?.flightTicket?.reference || "");
       setTicketStatus(statusCodeOf(st?.ticketStatus || st?.flightTicket?.status) || "PENDING");
       if (asgRes) setAssignees(unwrapList<{ id: string; name: string }>(asgRes).items);
-      if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
       if (cRes) setColleges(unwrapList<CollegeRecord>(cRes).items);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load application", err instanceof Error ? err.message : "Error");
     }
-  }, [admissionPortalMode, toast]);
+  }, [applicationId, admissionPortalMode, toast]);
 
   useEffect(() => {
-    if (applicationId) {
-      setTab("documents");
-      load(applicationId);
-    }
-  }, [applicationId, load]);
+    if (applicationId) setTab("documents");
+  }, [applicationId]);
+  const reload = useLiveData(load, Boolean(applicationId));
 
   const updateStatus = async () => {
     if (!app) return;
@@ -204,7 +209,7 @@ export function ApplicationDrawer({
       });
       toast.success("Application status updated");
       setStatusRemarks("");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Status update failed", err instanceof Error ? err.message : "Error");
@@ -227,7 +232,7 @@ export function ApplicationDrawer({
         ...(reason ? { reason } : {}),
       });
       toast.success("Document decision saved");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Review failed", err instanceof Error ? err.message : "Error");
@@ -244,7 +249,7 @@ export function ApplicationDrawer({
       await admissionsApi.updateStatus(app.id, { status: "APPLIED" });
       toast.success("Application submitted to college");
       setStatus("APPLIED");
-      await load(app.id);
+      await reload();
       onChanged();
     } catch (err) {
       toast.error("Application could not be submitted", err instanceof Error ? err.message : "Error");
@@ -266,7 +271,7 @@ export function ApplicationDrawer({
         ...(examRemarks.trim() ? { remarks: examRemarks.trim() } : {}),
       });
       toast.success("Exam / interview details saved");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Exam update failed", err instanceof Error ? err.message : "Error");
@@ -293,7 +298,7 @@ export function ApplicationDrawer({
         status: ticketStatus,
       });
       toast.success("Flight ticket updated");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Ticket update failed", err instanceof Error ? err.message : "Error");
@@ -307,7 +312,7 @@ export function ApplicationDrawer({
     try {
       await admissionsApi.assign(app.id, assigneeId);
       toast.success("Application assigned");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Assign failed", err instanceof Error ? err.message : "Error");
@@ -319,7 +324,7 @@ export function ApplicationDrawer({
     try {
       await admissionsApi.unassign(app.id);
       toast.success("Application unassigned");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Unassign failed", err instanceof Error ? err.message : "Error");
@@ -376,7 +381,7 @@ export function ApplicationDrawer({
           try {
             await admissionsApi.updateInvitation(app.id, invStatus);
             toast.success("Invitation status updated");
-            load(app.id);
+            void reload();
             onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
@@ -396,7 +401,7 @@ export function ApplicationDrawer({
             try {
               await admissionsApi.uploadInvitationFile(app.id, f);
               toast.success("Invitation file uploaded");
-              load(app.id);
+              void reload();
               onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -434,7 +439,7 @@ export function ApplicationDrawer({
           try {
             await admissionsApi.updateVisa(app.id, visaStatus);
             toast.success("Visa status updated");
-            load(app.id);
+            void reload();
             onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
@@ -454,7 +459,7 @@ export function ApplicationDrawer({
             try {
               await admissionsApi.uploadVisaFile(app.id, f);
               toast.success("Visa file uploaded");
-              load(app.id);
+              void reload();
               onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -684,7 +689,7 @@ export function ApplicationDrawer({
                     try {
                       await admissionsApi.uploadLetter(app.id, f);
                       toast.success("Admission letter uploaded");
-                      load(app.id);
+                      void reload();
                       onChanged();
                     } catch (err) {
                       toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -753,7 +758,7 @@ export function ApplicationDrawer({
                         try {
                           await admissionsApi.uploadFlightTicketFile(app.student.id, f);
                           toast.success("Flight ticket uploaded");
-                          load(app.id);
+                          void reload();
                           onChanged();
                         } catch (err) {
                           toast.error("Upload failed", err instanceof Error ? err.message : "Error");

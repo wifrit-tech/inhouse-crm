@@ -15,8 +15,9 @@
 | Student portal | In progress | `/api/student/me/*` | [Student portal](student-portal.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
-| Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |
+| Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
+| Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
 | Lead management                 | In progress | `/api/crm/leads/*`, `/api/crm/follow-ups`     | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
 | External lead integrations      | In progress | `/api/webhooks/*`                            | [Integrations](integrations.md), [API module notes](../integrations.md)                               |

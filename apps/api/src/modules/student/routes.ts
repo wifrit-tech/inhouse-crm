@@ -1,9 +1,11 @@
 import { Router, type Request, type RequestHandler } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
+import { checkOwnPaymentLink } from "../payments/link-service.js";
 import * as service from "./service.js";
 import {
   getParsedStudentDocument,
@@ -318,6 +320,30 @@ studentRouter.post(
       upload,
     );
     sendResponse(res, 201, "Payment proof uploaded successfully.", payment);
+  }),
+);
+
+const paymentCheckLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: "TOO_MANY_REQUESTS", message: "Your payment was checked several times. Wait a minute and try again." },
+  keyGenerator: (req) => {
+    const auth = (req as AuthRequest).auth;
+    return auth ? `${auth.organizationId}:${auth.userId}` : ipKeyGenerator(req.ip ?? "unknown");
+  },
+});
+
+/** Reads nothing from the request: Razorpay's own record decides the result. */
+studentRouter.post(
+  "/me/payment-link/check",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Payment status checked.", await checkOwnPaymentLink(organizationId, userId));
   }),
 );
 

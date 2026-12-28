@@ -327,6 +327,20 @@ export interface PaymentRecord {
   submittedAt?: string;
 }
 
+export interface OnlinePaymentRecord {
+  studentName: string;
+  registrationId: string;
+  amount: number;
+  status: string;
+  paidAt: string | null;
+  method: string | null;
+  razorpayPaymentId: string | null;
+  razorpayLinkId: string | null;
+  bankReference: string | null;
+  createdBy: string;
+  razorpayReachable: boolean;
+}
+
 export interface CollegeRecord {
   id: string;
   name: string;

@@ -1,48 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
 import { notificationsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import type { NotificationItem } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
-const REFRESH_INTERVAL_MS = 30_000;
 const isUnread = (n: NotificationItem) => !n.isRead && !n.readAt;
 
-/** Shared by the staff, Accounts and Admission screens. Refreshes every 30 seconds while the tab is visible. */
+/** Shared by the staff, Accounts and Admission screens. Kept fresh by useLiveData. */
 export function NotificationBell() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (run: LiveRun) => {
     try {
       const { items, meta } = unwrapList<NotificationItem>(await notificationsApi.list());
+      if (!run.isCurrent()) return;
       setNotifications(items);
       setUnreadCount(Number(meta?.unreadCount ?? items.filter(isUnread).length));
     } catch {
       // Keep the last list. The next refresh tries again.
     }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh, pathname]);
-
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    const timer = setInterval(refreshIfVisible, REFRESH_INTERVAL_MS);
-    document.addEventListener("visibilitychange", refreshIfVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refreshIfVisible);
-    };
-  }, [refresh]);
+    // The path is listed so that opening another page also refreshes the bell.
+  }, [pathname]);
+  const refresh = useLiveData(load);
 
   const markRead = async (notification: NotificationItem) => {
     if (!isUnread(notification)) return;

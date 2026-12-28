@@ -5,6 +5,7 @@ import { withTenant } from "../../middleware/with-tenant.js";
 import { sendResponse } from "../../lib/response.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { sendStoredFile } from "../student/stored-file.js";
+import { getOnlinePaymentDetails } from "./online-details.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import {
   listAccountPayments,
@@ -62,6 +63,14 @@ paymentsRouter.get(
     );
     if (!row?.proofFileKey) return res.sendStatus(404);
     await sendStoredFile(res, row.proofFileKey);
+  }),
+);
+paymentsRouter.get(
+  "/:paymentId/online-details",
+  withTenant(paymentReadPermissions),
+  asyncRoute(async (req, res) => {
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Online payment details retrieved.", await getOnlinePaymentDetails(organizationId, userId, String(req.params.paymentId)));
   }),
 );
 paymentsRouter.patch(

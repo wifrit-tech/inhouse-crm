@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { AlertTriangle, FileSpreadsheet, Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
@@ -15,6 +15,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, isValidIndiaPhone } from "@/lib/cn";
 import type { StudentDetail } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 interface RefData {
   agents: Array<{ id: string; name: string }>;
@@ -76,29 +77,29 @@ export function AgentStudents() {
 
   const maxDob = new Date(Date.now() - 86400000).toISOString().split("T")[0];
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const [sRes, bRes, rRes, refRes] = await Promise.all([
         agentsApi.listStudents({ page: 1, pageSize: 50 }),
         agentsApi.importBatches({ page: 1, pageSize: 20 }).catch(() => null),
         agentsApi.duplicateReviews({ page: 1, pageSize: 20 }).catch(() => null),
-        agentsApi.referenceData().catch(() => null),
+        run.kind === "background" ? null : agentsApi.referenceData().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       setStudents(unwrapList<StudentDetail>(sRes).items);
       if (bRes) setBatches(unwrapList<Record<string, unknown>>(bRes).items);
       if (rRes) setReviews(unwrapList<Record<string, unknown>>(rRes).items);
       if (refRes) setRef(unwrapData<RefData>(refRes) || ref);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load agent students", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,7 +133,7 @@ export function AgentStudents() {
       });
       toast.success("Agent student added", "Ask the student to submit proof of payment.");
       setAddOpen(false);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Failed to add student", err instanceof Error ? err.message : "Error");
     } finally {
@@ -155,7 +156,7 @@ export function AgentStudents() {
       toast.success("CSV processed successfully");
       setImportOpen(false);
       setCsvFile(null);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Import failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -178,7 +179,7 @@ export function AgentStudents() {
       setReassignFor(null);
       setReassignAssignee("");
       setReassignReason("");
-      load();
+      void reload();
     } catch (err) {
       toast.error("Reassign failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -201,7 +202,7 @@ export function AgentStudents() {
       setStatusFor(null);
       setStatusIdSel("");
       setStatusRemarks("");
-      load();
+      void reload();
     } catch (err) {
       toast.error("Status update failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -222,11 +223,11 @@ export function AgentStudents() {
         toast.info("Duplicate row rejected");
       }
       setActiveReview(null);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Resolution failed", err instanceof Error ? err.message : "Error");
       // Someone else may have resolved this row already, so refresh the list.
-      load();
+      void reload();
     } finally {
       setBusy(false);
     }

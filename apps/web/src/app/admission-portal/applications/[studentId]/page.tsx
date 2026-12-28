@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plane, UserRound } from "lucide-react";
 import Link from "next/link";
@@ -12,6 +12,7 @@ import { admissionsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
 import type { AdmissionPortalDetail } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 /** Back target from the list; only addresses inside the Admission portal are accepted. */
 const backTarget = (from: string | null) =>
@@ -26,17 +27,18 @@ export default function AdmissionPortalStudentPage() {
   const backHref = backTarget(searchParams.get("from"));
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (run: LiveRun) => {
     try {
-      setDetail(unwrapData<AdmissionPortalDetail>(await admissionsApi.portalStudent(studentId)));
+      const data = unwrapData<AdmissionPortalDetail>(await admissionsApi.portalStudent(studentId));
+      if (run.isCurrent()) setDetail(data);
     } catch {
       // Keep what is on screen; a failed first load shows the unavailable message.
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [studentId]);
 
-  useEffect(() => { void load(); }, [load]);
+  const reload = useLiveData(load);
 
   const back = <Link href={backHref}><Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>Back</Button></Link>;
   // Links without an application still open when there is only one to choose from.
@@ -81,7 +83,7 @@ export default function AdmissionPortalStudentPage() {
         admissionPortalMode
         sharedDocuments={detail.student.documents}
         onClose={() => undefined}
-        onChanged={load}
+        onChanged={reload}
       />
     </div>
   </>;

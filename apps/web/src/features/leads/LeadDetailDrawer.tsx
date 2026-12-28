@@ -16,6 +16,7 @@ import { formatDateTime } from "@/lib/cn";
 import { isOrgAdmin } from "@/lib/nav-access";
 import { StudentLoginDialog } from "./StudentLoginDialog";
 import type { ActivityRecord, FollowUpRecord, LeadRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 interface LeadDetailDrawerProps {
   lead: LeadRecord | null;
@@ -73,12 +74,14 @@ export function LeadDetailDrawer({
   const [fuActionDate, setFuActionDate] = useState("");
   const [savingFuAction, setSavingFuAction] = useState(false);
 
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (run: LiveRun) => {
+    if (!lead) return;
     try {
       const [lRes, aRes] = await Promise.all([
-        leadsApi.get(id),
-        leadsApi.activities(id, { page: 1, limit: 30 }),
+        leadsApi.get(lead.id),
+        leadsApi.activities(lead.id, { page: 1, limit: 30 }),
       ]);
+      if (!run.isCurrent()) return;
       const lData = unwrapData<LeadRecord>(lRes);
       setDetail(lData);
       const act = unwrapList<ActivityRecord>(aRes);
@@ -86,18 +89,19 @@ export function LeadDetailDrawer({
       const fups = (lData as unknown as { followUps?: FollowUpRecord[] })?.followUps;
       setFollowUps(Array.isArray(fups) ? fups : []);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load lead details", err instanceof Error ? err.message : "Error");
     }
-  }, [toast]);
+  }, [lead, toast]);
 
   useEffect(() => {
     if (lead) {
       setDetail(lead);
       setTab("overview");
       setLoginOpen(false);
-      loadDetail(lead.id);
     }
-  }, [lead, loadDetail]);
+  }, [lead]);
+  const reloadDetail = useLiveData(loadDetail, Boolean(lead));
 
   const handleAddFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,7 +119,7 @@ export function LeadDetailDrawer({
       setFuDate("");
       setFuNotes("");
       toast.success("Follow-up scheduled");
-      await loadDetail(lead.id);
+      await reloadDetail();
       onChanged();
     } catch (err) {
       toast.error("Could not schedule follow-up", err instanceof Error ? err.message : "Error");
@@ -130,7 +134,7 @@ export function LeadDetailDrawer({
     try {
       await leadsApi.registerStudent(lead.id);
       toast.success("Student registered", "Now set a temporary password and send the login details.");
-      await loadDetail(lead.id);
+      await reloadDetail();
       setLoginOpen(true);
       onChanged();
     } catch (err) {
@@ -170,7 +174,7 @@ export function LeadDetailDrawer({
       setFuActionNotes("");
       setFuActionDate("");
       setFuOutcomeReason("");
-      await loadDetail(lead.id);
+      await reloadDetail();
       onChanged();
     } catch (err) {
       toast.error("Could not update follow-up", err instanceof Error ? err.message : "Error");
@@ -420,7 +424,7 @@ export function LeadDetailDrawer({
           student={student}
           canSet={isLeadCounsellor}
           onClose={() => setLoginOpen(false)}
-          onChanged={() => loadDetail(current.id)}
+          onChanged={reloadDetail}
         />
       )}
     </>
