@@ -10,6 +10,7 @@ import {
   admissionOverview,
   admissionProfile,
   assignApplication,
+  findAdmissionApplicationBySlug,
   getAdmissionApplication,
   hasAdmissionCollegeAccess,
   admissionLettersForApplication,
@@ -150,6 +151,7 @@ admissionRouter.get(
       flightTicketLastUpdated: flightTicketUpdate ? { at: flightTicketUpdate.createdAt, by: flightTicketUpdate.actor } : null,
       applications: applications.map((application) => ({
         id: application.id,
+        slug: application.slug,
         preference: application.preference,
         college: application.college,
         status: application.status,
@@ -246,6 +248,25 @@ admissionRouter.get(
       total: data.total,
       totalPages: Math.ceil(data.total / parsed.data.pageSize),
     });
+  }),
+);
+
+// The web address shows this readable name. Access is checked here and again when the application is opened.
+admissionRouter.get(
+  "/applications/by-slug/:slug",
+  withTenant("applications:read"),
+  asyncRoute(async (req, res) => {
+    const a = await admissionEmployee(req);
+    const application = await findAdmissionApplicationBySlug({
+      organizationId: a.organizationId,
+      userId: a.userId,
+      isAdmin: a.isAdmin,
+      canAssign: a.canAssign,
+      slug: String(req.params.slug),
+    });
+    if (!application)
+      throw new ApiError(404, "NOT_FOUND", "This application is not available. Open it again from the list.");
+    sendResponse(res, 200, "Application found.", application);
   }),
 );
 

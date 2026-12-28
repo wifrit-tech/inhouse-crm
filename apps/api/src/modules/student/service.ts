@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
-import { studentAdmissionUpdates } from "../admissions/service.js";
+import { assignApplicationSlugs } from "../admissions/application-slug.js";
+import { officerIdsForStudent, studentAdmissionUpdates } from "../admissions/service.js";
 import {
   hasOpenPaymentLink,
   lockStudentPayments,
@@ -34,7 +35,7 @@ const studentForUser = async (tx: Tx, organizationId: string, userId: string) =>
 export const studentAdmissionFileWhere = (organizationId: string, studentId: string, applicationId: string) => ({ id: applicationId, organizationId, studentId, withdrawnAt: null });
 export const studentFlightFileWhere = (organizationId: string, userId: string) => ({ organizationId, userId });
 
-const requireStudent = async (
+export const requireStudent = async (
   tx: Tx,
   organizationId: string,
   userId: string,
@@ -62,6 +63,9 @@ const collegeOptions = (tx: Tx, organizationId: string) =>
     },
   });
 
+/** An application that reached any of these has been sent to the college, whatever happened later. */
+const SUBMITTED_STATUSES = ["APPLIED", "UNDER_COLLEGE_REVIEW", "ADMISSION_LETTER_RECEIVED"];
+
 const preferencesForStudent = (
   tx: Tx,
   organizationId: string,
@@ -84,6 +88,7 @@ const preferencesForStudent = (
         },
       },
       status: { select: { code: true, label: true } },
+      _count: { select: { histories: { where: { eventType: { in: ["APPLICATION_STATUS", "ADMISSION_LETTER_RECEIVED"] }, newValue: { in: SUBMITTED_STATUSES } } } } },
       histories: { where: { eventType: "APPLICATION_STATUS" }, orderBy: { createdAt: "desc" }, take: 1, select: { studentMessage: true } },
       examStatus: { select: { code: true, label: true } },
       examType: { select: { label: true } },
@@ -176,7 +181,8 @@ const mapPayment = (
   utr: payment.utr,
   attemptNo: payment.attemptNo,
   status: payment.status,
-  remarks: payment.remarks,
+  // On a verified payment the remarks are Accounts' own note, for example about a different amount.
+  remarks: payment.status === "REJECTED" ? payment.remarks : null,
   verifiedAt: payment.verifiedAt,
   createdAt: payment.createdAt,
   hasProof: Boolean(payment.proofFileKey),
@@ -324,8 +330,9 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       status: profile.status?.label ?? null,
     };
     const studentPreferences = preferences.map(
-      ({ letterFileKey, invitationFileKey, visaFileKey, ...preference }) => ({
+      ({ letterFileKey, invitationFileKey, visaFileKey, _count, ...preference }) => ({
         ...preference,
+        isSubmitted: _count.histories > 0 || SUBMITTED_STATUSES.includes(preference.status?.code ?? ""),
         statusReason: preference.histories[0]?.studentMessage ?? null,
         letterFileUrl: letterFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/letter/file` : null,
         hasLetter: Boolean(letterFileKey),
@@ -572,6 +579,7 @@ export const reconcileStudentCollegeApplications = async (
         preference,
       })),
     });
+  await assignApplicationSlugs(tx, organizationId, studentId);
   return true;
 };
 
@@ -811,21 +819,7 @@ export const addStudentDocument = (
         where: { id: student.id, organizationId },
         data: { photoFileKey: null },
       });
-    const assignedApplications = await tx.collegeApplication.findMany({
-      where: {
-        organizationId,
-        studentId: student.id,
-        withdrawnAt: null,
-        assignedToId: { not: null },
-      },
-      select: { assignedToId: true, collegeId: true },
-    });
-    const employeeAccess = await tx.employeeCollegeAccess.findMany({
-      where: { organizationId, collegeId: { in: assignedApplications.map(({ collegeId }) => collegeId) } },
-      select: { employeeId: true, collegeId: true },
-    });
-    const accessKeys = new Set(employeeAccess.map(({ employeeId, collegeId }) => `${employeeId}:${collegeId}`));
-    const recipients = [...new Set(assignedApplications.filter((item) => item.assignedToId && accessKeys.has(`${item.assignedToId}:${item.collegeId}`)).map(({ assignedToId }) => assignedToId as string))];
+    const recipients = await officerIdsForStudent(tx, organizationId, student.id);
     if (recipients.length) await tx.notification.createMany({ data: recipients.map((recipientId) => ({ organizationId, userId: recipientId, type: "admission.student_document_uploaded", payload: { studentId: student.id, documentId: document.id, message: "A student document was uploaded or re-uploaded." } })) });
     return mapDocument(document, organization?.workspaceType === "INTERNAL");
   }).catch(async (error: unknown) => {

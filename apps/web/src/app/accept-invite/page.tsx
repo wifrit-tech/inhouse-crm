@@ -13,12 +13,15 @@ import { Card } from "@/components/ui/Card";
 import { useAuth } from "@/components/AuthProvider";
 import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, passwordPolicyError } from "@crm/shared/password";
 
+const BAD_LINK = "This invitation link no longer works. It may have expired after 7 days, been used already, or been replaced by a newer invitation.";
+
 function AcceptInviteForm() {
-  const token = useSearchParams().get("token")?.trim() ?? "";
+  // The emailed link is checked by the API, which keeps it in a cookie and opens this page without it.
+  const link = useSearchParams().get("link");
   const router = useRouter();
   const toast = useToast();
   const { refresh } = useAuth();
-  const [linkError, setLinkError] = useState(token ? "" : "This page needs the link from your invitation email. Open that link again.");
+  const [linkError, setLinkError] = useState(link === "invalid" ? BAD_LINK : link === "unavailable" ? "We could not check your link just now. Wait a minute, then open the link in your email again." : "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -36,13 +39,13 @@ function AcceptInviteForm() {
     }
     setLoading(true);
     try {
-      await authApi.acceptInvite({ token, password, confirmPassword });
+      await authApi.acceptInvite({ password, confirmPassword });
       await refresh();
       toast.success("Invitation accepted", "Your account is now active.");
       router.push("/");
     } catch (err) {
       if (isBadLinkError(err))
-        setLinkError("This invitation link no longer works. It may have expired after 7 days, been used already, or been replaced by a newer invitation.");
+        setLinkError(BAD_LINK);
       else toast.error("Could not accept invite", err instanceof Error ? err.message : "Please try again.");
     } finally {
       setLoading(false);

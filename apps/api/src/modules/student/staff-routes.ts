@@ -21,6 +21,8 @@ import {
   paymentLinkSelect,
   toPublicPaymentLink,
 } from "../payments/link-service.js";
+import { batchAdmin } from "../batches/routes.js";
+import { setStudentBatch, studentBatchSchema } from "../batches/service.js";
 import {
   internalCollegeCreateSchema,
   createCollege,
@@ -425,6 +427,23 @@ studentStaffRouter.get(
       paymentLink: link ? toPublicPaymentLink(link) : null,
       registrationPaid: payments.length > 0,
     });
+  }),
+);
+studentStaffRouter.put(
+  "/:studentId/batch",
+  withTenant("batches:manage"),
+  asyncRoute(async (req, res) => {
+    const a = await batchAdmin(req);
+    const parsed = studentBatchSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "Choose a batch, or choose to remove the student from the batch.");
+    const result = await setStudentBatch({
+      organizationId: a.organizationId,
+      actorUserId: a.userId,
+      studentId: String(req.params.studentId),
+      batchId: parsed.data.batchId,
+    });
+    sendResponse(res, 200, parsed.data.batchId ? "Batch saved." : "Student removed from the batch.", result);
   }),
 );
 studentStaffRouter.patch(

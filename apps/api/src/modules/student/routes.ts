@@ -16,6 +16,7 @@ import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
 import { sendStoredFile } from "./stored-file.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { registrationLetterPdf } from "./registration-letter.js";
+import { listStudentUpdates, markStudentUpdatesSeen, updatesSeenSchema } from "./updates.js";
 
 export const studentRouter = Router();
 
@@ -125,6 +126,29 @@ studentRouter.get(
         : "This page is for students. Sign in with a student account.",
       data,
     );
+  }),
+);
+
+studentRouter.get(
+  "/me/updates",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Updates retrieved.", await listStudentUpdates(organizationId, userId));
+  }),
+);
+
+studentRouter.post(
+  "/me/updates/seen",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = updatesSeenSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "The updates could not be marked as seen. Refresh the page and try again.");
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Updates marked as seen.", await markStudentUpdatesSeen(organizationId, userId, new Date(parsed.data.through)));
   }),
 );
 

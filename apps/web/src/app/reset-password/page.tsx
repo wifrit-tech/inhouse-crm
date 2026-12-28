@@ -11,11 +11,14 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card } from "@/components/ui/Card";
 
+const BAD_LINK = "This reset link has expired or was already used. Links work once, for 30 minutes. Request a new one.";
+
 function ResetPasswordForm() {
-  const token = useSearchParams().get("token")?.trim() ?? "";
+  // The emailed link is checked by the API, which keeps it in a cookie and opens this page without it.
+  const link = useSearchParams().get("link");
   const router = useRouter();
   const toast = useToast();
-  const [linkError, setLinkError] = useState(token ? "" : "This page needs the link from your password reset email. Open that link again, or request a new one.");
+  const [linkError, setLinkError] = useState(link === "invalid" ? BAD_LINK : link === "unavailable" ? "We could not check your link just now. Wait a minute, then open the link in your email again." : "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -33,12 +36,12 @@ function ResetPasswordForm() {
     }
     setLoading(true);
     try {
-      await authApi.resetPassword({ token, password, confirmPassword });
+      await authApi.resetPassword({ password, confirmPassword });
       toast.success("Password reset", "Please sign in with your new password.");
       router.push("/login");
     } catch (err) {
       if (isBadLinkError(err))
-        setLinkError("This reset link has expired or was already used. Links work once, for 30 minutes. Request a new one.");
+        setLinkError(BAD_LINK);
       else toast.error("Reset failed", err instanceof Error ? err.message : "Please try again.");
     } finally {
       setLoading(false);

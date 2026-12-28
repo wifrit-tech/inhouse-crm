@@ -41,8 +41,12 @@ function activityDetail(a: ActivityRecord): string {
   const meta = a.metadata;
   if (!meta || typeof meta !== "object") return "";
   const parts = Object.entries(meta)
+    // Internal IDs mean nothing to the reader. Employees are shown by name below.
+    .filter(([k]) => !/Ids?$/.test(k) && k !== "fromEmployeeName" && k !== "toEmployeeName")
     .filter(([, v]) => v !== undefined && v !== null && v !== "")
     .map(([k, v]) => `${k.replaceAll("_", " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
+  if (meta.fromEmployeeName || meta.toEmployeeName)
+    parts.unshift(`${meta.fromEmployeeName || "Unassigned"} → ${meta.toEmployeeName || "Unassigned"}`);
   return parts.join(" • ");
 }
 

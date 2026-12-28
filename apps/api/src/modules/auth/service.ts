@@ -513,6 +513,15 @@ export async function invite(
   return { userId: user.id };
 }
 
+/** Checks an emailed link without using it up, so opening the link twice still works. */
+export async function isEmailLinkUsable(raw: string, type: "INVITATION" | "PASSWORD_RESET") {
+  const token = await prisma.authToken.findUnique({ where: { tokenHash: tokenHash(raw) } });
+  if (!token || token.type !== type || token.usedAt || token.expiresAt <= new Date()) return false;
+  if (type === "PASSWORD_RESET") return (await findUserByIdForAuth(token.userId))?.status === "ACTIVE";
+  const user = await findUserWithOrganizationForAuth(token.userId);
+  return user?.status === "INVITED" && user.organization.status === "ACTIVE";
+}
+
 export async function acceptInvite(
   raw: string,
   password: string,

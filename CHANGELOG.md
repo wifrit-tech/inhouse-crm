@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-28
+- Email and phone now show in every application detail view. When a student has an email only on their login account, that one is shown. Applications without a status show "Created" instead of a dash.
+- After a payment is verified, a college with one Admission officer assigns that officer. With several, all of them are notified and can see and update the application until an Admin assigns one; then only that officer and Admins can. The Officer column shows their names. Existing assignments are unchanged. This replaces choosing the officer with the fewest applications.
+- The student tracker, Current Status and progress now follow seven steps: Fees, Application, Exam / Interview, Invitation, Visa, Batch, Flight Ticket. Application is complete once it was sent to the college.
+- Organization Admins can create batches and assign, change or remove a student's batch in the application drawer. New `GET` and `POST /api/organization/batches` and `PUT /api/organization/students/:studentId/batch`. See [Batches](docs/features/batches.md).
+- Students have an Updates page with filters and an unread count. New `GET /api/student/me/updates` and `POST /api/student/me/updates/seen`. Payment remarks from Accounts are now sent to the student only when a payment is rejected.
+- Lead activity shows employee names instead of IDs, for old entries too.
+- Application addresses use a readable name, such as `/admissions/applications/test-student-tokyo-high`, and college filters use the college name. Old links redirect. Access is still checked on every request.
+- Invitation and password reset links now open a clean address. The API checks the link and keeps it in a 30-minute HttpOnly cookie. Emails already sent still work, and links still work once.
+- Migration `20261228100000_application_slug_and_updates_seen` adds `CollegeApplication.slug`, filled for existing applications, and `Student.updatesSeenAt`. Both are optional columns. Apply it before deploying the code.
+
 ## 2026-12-27
 - Lists, drawers, dashboards and the notification bell now refresh on their own: after your action, when you return to the tab, and every 15 seconds while the tab is visible. Hidden tabs send nothing, requests do not overlap, and open forms, filters and scroll are kept. Form Update, Org Hub, Security, Integrations and Platform Admin are unchanged. No API or database change.
 - Accounts and the Organization Admin can open View Details on an online payment to see the student, amount, time, method, bank reference, Razorpay IDs, status and who created the link. New `GET /api/organization/payments/:paymentId/online-details`. Payment proofs now show whole, with zoom for images and Open in new tab. No migration.

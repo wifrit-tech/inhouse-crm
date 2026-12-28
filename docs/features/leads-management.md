@@ -1,5 +1,5 @@
 # Lead Management
-**Status:** In progress | **Last updated:** 2026-12-03 | **Owner area:** leads
+**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** leads
 
 ### CSV import format (2026-12-12)
 CSV accepts current template and legacy field headers in any order, normalizes names case-insensitively, and rejects unknown or duplicate field mappings. Phone, Lead Source, and Branch headers and values are required; State is optional and resolves through the existing State relation when supplied, or from an unambiguous Branch. Source, state, and branch cells accept current tenant IDs or names. Active reference rules, branch/state consistency, tenant scoping, and caller branch access continue to apply. Invalid supplied values fail only their row with a field-level error. Error CSV preserves row values and neutralizes formula cells. The 5 MB / 5000-row limits, duplicate modes, and partial success remain unchanged. The lead's separate category field remains the existing `LeadSourceKind` enum and is set to `OTHER` when importing a dynamic source record.
@@ -120,6 +120,7 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2026-12-28: The activity timeline shows employee names. `fromEmployeeName` and `toEmployeeName` are looked up when read, so older entries have them too. Other internal IDs are hidden in the drawer.
 - 2026-12-26: Restored sending student login details after registration, with a resend option backed by an encrypted temporary password. Tests: `apps/api/src/modules/auth/student-login.integration.test.ts`.
 - 2026-12-26: Corrected this document: Internal registration and password setting depend on the COUNSELLOR role and lead assignment, not on `students:write`. No code change.
 - 2026-12-17: Added lead-detail call result recording with transactional call deduplication and required next-call scheduling; left the Follow-ups page and non-call scheduling unchanged.

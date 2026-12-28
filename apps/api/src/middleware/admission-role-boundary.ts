@@ -8,6 +8,7 @@ export const isAdmissionRoleSecurityApiAllowed = (method: string, path: string) 
   if (method === "POST" && ["/api/auth/login", "/api/auth/mfa/verify", "/api/auth/refresh", "/api/auth/logout", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/change-password"].includes(path)) return true;
   if (method === "POST" && ["/api/auth/mfa/setup", "/api/auth/mfa/confirm", "/api/auth/mfa/disable"].includes(path)) return true;
   if (method === "GET" && ["/api/auth/me", "/api/auth/mfa", "/api/auth/sessions"].includes(path)) return true;
+  if (method === "GET" && ["/api/auth/accept-invite/open", "/api/auth/reset-password/open"].includes(path)) return true;
   return method === "DELETE" && (path === "/api/auth/sessions" || /^\/api\/auth\/sessions\/[^/]+$/.test(path));
 };
 
@@ -40,6 +41,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   ].includes(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/colleges\/[^/]+\/applications$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/[^/]+$/.test(path)) return true;
+  if (method === "GET" && /^\/api\/organization\/admissions\/applications\/by-slug\/[^/]+$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/portal\/students\/[^/]+$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(status|exam|invitation|visa)$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/documents\/[^/]+\/review$/.test(path)) return true;

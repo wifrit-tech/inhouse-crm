@@ -1,11 +1,11 @@
 # Live refresh
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Web app
+**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Web app
 
 ## 1. What it does
 Open screens show changes made by other people without a page refresh. One shared hook, `useLiveData`, loads a screen's data again after the user's own action, when they return to the tab, and every 15 seconds while the tab is visible.
 
 ## 2. Where it is used
-Student portal (Dashboard, File Upload, Downloads), Accounts portal, Payments, Leads and the lead drawer, Follow-ups, Lead import jobs, Students and the student drawer, Admissions, Admission portal, Agents, Agent Students, the main dashboard and the notification bell.
+Student portal (Dashboard, Updates and its sidebar count, File Upload, Downloads), Accounts portal, Payments, Leads and the lead drawer, Follow-ups, Lead import jobs, Students and the student drawer, Admissions, Admission portal, Agents, Agent Students, the main dashboard and the notification bell.
 
 Not used on Form Update, Org Hub, Security, Integrations and Platform Admin. They are forms or settings that rarely change.
 

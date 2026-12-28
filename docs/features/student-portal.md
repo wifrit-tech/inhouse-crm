@@ -1,8 +1,8 @@
 # Student Portal
-**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Student portal
 
 ## 1. What it does
-Provides a student-only dashboard, registration form, document upload and preview, downloads, payment receipt upload, and a Coming soon help desk.
+Provides a student-only dashboard, an Updates page, registration form, document upload and preview, downloads, payment receipt upload, and a Coming soon help desk.
 
 ## 2. Who can use it
 Authenticated students use `/student-portal/*`. Student data and file endpoints resolve the student from the authenticated user and organization. Staff endpoints remain protected by the existing tenant middleware.
@@ -11,6 +11,8 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 | Method | Path | Auth | CSRF | Purpose |
 |---|---|---|---|---|
 | GET | `/api/student/me` | Student session | No | Load the student's own profile, statuses, documents, payments, preferences, and issued files |
+| GET | `/api/student/me/updates` | Student session | No | List the newest 100 own updates and the unread count |
+| POST | `/api/student/me/updates/seen` | Student session | Yes | Mark updates up to `through` (ISO time) as seen |
 | PUT | `/api/student/me/profile` | Student session | Yes | Save registration details, including mobile and college preferences |
 | PUT | `/api/student/me/preferences` | Student session | Yes | Save college preferences |
 | POST | `/api/student/me/documents` | Student session | Yes | Upload an own document |
@@ -25,12 +27,15 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 
 ## 5. Business rules & edge cases
 - Profile and file access stay scoped to authenticated organization and student.
-- The dashboard tracker and progress percentage derive from the same invitation, visa, verified payment, flight ticket, and batch data.
+- The tracker, Current Status and progress share seven steps in `portal-model.ts`: Fees (verified registration payment), Application (sent to the college, even if later on hold), Exam / Interview (completed, passed or not required), Invitation and Visa (received or file issued), Batch (in a batch), Flight Ticket (booked or file issued). With two colleges they follow the one furthest along that was not rejected.
+- Updates combine application history, payments, receipts, documents, batch and flight changes, newest first. Only text written for students is read. A new notification type stays hidden until it is added to `STUDENT_NOTIFICATIONS` in `updates.ts`.
+- The unread count uses `Student.updatesSeenAt`, which only moves forward. Opening the page marks updates as seen; new ones stay highlighted until the student leaves.
+- `payments[].remarks` is returned only for rejected payments, because other remarks are Accounts' own notes.
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
 - When the counsellor has created a payment link, the dashboard shows the amount and a Pay online button that opens in the same tab and returns to the portal, and registration proof upload is refused until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
-- Before any proof is submitted, the tracker shows the Consultancy Fee as "Not submitted" and the payment list is empty.
+- Before any proof is submitted, the tracker shows Fees as "Not submitted" and the payment list is empty.
 
 ## 6. Error cases
 Existing student API validation, ownership, storage, and authorization errors apply. Staff API access from a student session returns 403.
@@ -38,11 +43,11 @@ Existing student API validation, ownership, storage, and authorization errors ap
 ## 7. Files involved
 - `apps/web/src/app/student-portal/`
 - `apps/api/src/modules/student/routes.ts`
-- `apps/api/src/modules/student/service.ts`
+- `apps/api/src/modules/student/service.ts`, `updates.ts`
 - `apps/api/src/modules/employees/permissions.integration.test.ts`
 
 ## 8. Data / DB tables
-Uses existing Student, StudentDocument, Payment, CollegeApplication, BatchStudent, Batch, and LookupValue records. The portal pages needed no migration; `PaymentLink` was added for online payments.
+Uses existing Student, StudentDocument, Payment, CollegeApplication, BatchStudent, Batch, and LookupValue records. The portal pages needed no migration; `PaymentLink` was added for online payments and `Student.updatesSeenAt` for Updates.
 
 ## 9. Security notes
 No client-supplied student or organization identifier is used for student profile/file access. The existing `withTenant` middleware blocks student sessions from staff API paths. Email remains read-only in the portal and is not accepted by profile update validation.
@@ -56,3 +61,4 @@ No client-supplied student or organization identifier is used for student profil
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.
 - 2026-12-26: Show "Not submitted" for the fee until proof is submitted, and hide empty payment rows left by older registrations.
 - 2026-12-26: Added the Pay online button; UTR and payment date are required for receipts.
+- 2026-12-28: Added Updates and the seven-step tracker.

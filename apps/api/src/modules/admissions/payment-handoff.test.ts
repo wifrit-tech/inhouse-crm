@@ -48,7 +48,7 @@ test("concurrent handoffs create a missing saved agent preference only once", as
         applications.push({ id: "app-a", collegeId: "college-a", preference: 1, assignedToId: null });
         return { count: 1 };
       },
-      findMany: async () => [...applications],
+      findMany: async ({ where }: { where: { slug?: unknown } }) => "slug" in where ? [] : [...applications],
       count: async () => 0,
       updateMany: async () => ({ count: 0 }),
     },
@@ -62,22 +62,47 @@ test("concurrent handoffs create a missing saved agent preference only once", as
   assert.equal(results.reduce((count, item) => count + item.created, 0), 1);
 });
 
-test("handoff assigns an unassigned application to the accessible employee with the fewest open applications", async () => {
+const officerTx = (officers: string[]) => {
   const application = { id: "app-a", collegeId: "college-a", preference: 1, assignedToId: null as string | null };
+  const notices: Array<{ userId: string; type: string }> = [];
   const tx = {
-    student: { findFirst: async () => ({ id: "student-a", agentCollegeIdSnapshot: null, applications: [application] }) },
-    employeeCollegeAccess: { findMany: async () => [{ employeeId: "employee-a" }, { employeeId: "employee-b" }] },
+    student: { findFirst: async () => ({ id: "student-a", agentCollegeIdSnapshot: null, applications: [{ ...application }] }) },
+    employeeCollegeAccess: { findMany: async () => officers.map((employeeId) => ({ employeeId })) },
     collegeApplication: {
-      count: async ({ where }: { where: { assignedToId: string } }) => where.assignedToId === "employee-a" ? 4 : 1,
-      updateMany: async ({ data }: { data: { assignedToId: string } }) => { application.assignedToId = data.assignedToId; return { count: 1 }; },
+      updateMany: async ({ data }: { data: { assignedToId: string } }) => {
+        if (application.assignedToId) return { count: 0 };
+        application.assignedToId = data.assignedToId;
+        return { count: 1 };
+      },
     },
     collegeApplicationAssignmentHistory: { create: async () => undefined },
     auditLog: { create: async () => undefined },
-    notification: { create: async () => undefined },
+    notification: {
+      findFirst: async ({ where }: { where: { type: string } }) => notices.find(({ type }) => type === where.type) ?? null,
+      create: async ({ data }: { data: { userId: string; type: string } }) => { notices.push(data); },
+      createMany: async ({ data }: { data: Array<{ userId: string; type: string }> }) => { notices.push(...data); },
+    },
   } as never;
-  const result = await handoffVerifiedStudent(tx, { organizationId: "org-a", studentId: "student-a", actorUserId: "accounts-a" });
-  assert.equal(result.assigned, 1);
-  assert.equal(application.assignedToId, "employee-b");
+  return { tx, application, notices, run: () => handoffVerifiedStudent(tx, { organizationId: "org-a", studentId: "student-a", actorUserId: "accounts-a" }) };
+};
+
+test("a college with one eligible officer assigns that officer, once", async () => {
+  const { application, notices, run } = officerTx(["employee-a"]);
+  assert.equal((await run()).assigned, 1);
+  assert.equal(application.assignedToId, "employee-a");
+  assert.equal((await run()).assigned, 0);
+  assert.deepEqual(notices.map(({ userId, type }) => [userId, type]), [["employee-a", "admission.application_assigned"]]);
+});
+
+test("a college with several eligible officers stays unassigned and tells each of them once", async () => {
+  const { application, notices, run } = officerTx(["employee-a", "employee-b"]);
+  assert.deepEqual(await run(), { created: 0, assigned: 0, shared: 1, unassigned: 0 });
+  await run();
+  assert.equal(application.assignedToId, null);
+  assert.deepEqual(notices.map(({ userId, type }) => [userId, type]), [
+    ["employee-a", "admission.application_available"],
+    ["employee-b", "admission.application_available"],
+  ]);
 });
 
 test("a college with no accessible Admission employee remains unassigned", async () => {

@@ -14,6 +14,8 @@ import { admissionsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime, statusCodeOf } from "@/lib/cn";
+import { BatchPanel } from "./BatchPanel";
+import { OfficerNames } from "./OfficerNames";
 
 function toLocalInput(value?: string | null): string {
   if (!value) return "";
@@ -490,6 +492,22 @@ export function ApplicationDrawer({
                 <StatusBadge status={app.status || "CREATED"} />
               </div>
             )}
+            <dl className="grid gap-x-6 gap-y-3 rounded-xl border border-borderline p-4 sm:grid-cols-2">
+              {!admissionPortalMode && [
+                ["Phone", app.student?.phone, app.student?.phone && `tel:${app.student.phone}`],
+                ["Email", app.student?.email, app.student?.email && `mailto:${app.student.email}`],
+                ["Registration ID", app.student?.registrationId, ""],
+              ].map(([label, value, href]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-xs text-ink-muted">{label}</dt>
+                  <dd className="mt-1 break-words text-sm text-ink">{href ? <a href={href} className="hover:text-brand hover:underline">{value}</a> : value || "Not provided"}</dd>
+                </div>
+              ))}
+              <div className="min-w-0">
+                <dt className="text-xs text-ink-muted">Officer</dt>
+                <dd className="mt-1 text-sm text-ink"><OfficerNames application={app} /></dd>
+              </div>
+            </dl>
             {/* Quick Status Bar */}
             <div className="flex flex-col gap-3 rounded-xl border border-borderline bg-slate-50/70 p-4 sm:flex-row sm:items-end">
               <div className="flex-1">
@@ -537,6 +555,7 @@ export function ApplicationDrawer({
                 { id: "exam", label: "Exam / Interview" },
                 { id: "travel", label: "Visa & Invitation" },
                 { id: "letter", label: "Admission Letter" },
+                ...(isAdmin ? [{ id: "batch", label: "Batch" }] : []),
                 { id: "flight", label: "Flight Ticket" },
                 { id: "history", label: "Assignment & History" },
               ]}
@@ -727,6 +746,17 @@ export function ApplicationDrawer({
               </div>
             )}
 
+            {tab === "batch" && isAdmin && app.student?.id && (
+              <BatchPanel
+                studentId={app.student.id}
+                batch={app.student.batch}
+                onChanged={() => {
+                  void reload();
+                  onChanged();
+                }}
+              />
+            )}
+
             {tab === "flight" && (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -800,7 +830,7 @@ export function ApplicationDrawer({
                   </div>
                 ) : (
                   <p className="rounded-xl border border-borderline bg-slate-50/70 p-4 text-xs text-ink-secondary">
-                    Assigned officer: <span className="font-medium text-ink">{app.assignedTo?.name || "Unassigned"}</span>
+                    Assigned officer: <span className="font-medium text-ink"><OfficerNames application={app} /></span>
                   </p>
                 )}
                 <div className="divide-y divide-borderline rounded-xl border border-borderline">
@@ -839,7 +869,7 @@ export function ApplicationDrawer({
         onClose={onClose}
         title={studentName}
         subtitle={app?.college?.name || ""}
-        headerExtra={<StatusBadge status={app?.status} />}
+        headerExtra={app && <StatusBadge status={app.status || "CREATED"} />}
         width="xl"
       >
         {content}

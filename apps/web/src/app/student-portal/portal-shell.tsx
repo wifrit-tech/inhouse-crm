@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { Download, FileText, GraduationCap, Headphones, LayoutDashboard, LogOut, Upload } from "lucide-react";
+import { Bell, Download, FileText, GraduationCap, Headphones, LayoutDashboard, LogOut, Upload } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { cn } from "@/lib/cn";
+import { StudentUpdatesProvider, UnreadUpdatesCount } from "./updates-context";
 
 const items = [
   { label: "Dashboard", href: "/student-portal", icon: LayoutDashboard },
+  { label: "Updates", href: "/student-portal/updates", icon: Bell },
   { label: "Form Update", href: "/student-portal/form-update", icon: FileText },
   { label: "File Upload", href: "/student-portal/file-upload", icon: Upload },
   { label: "Downloads", href: "/student-portal/downloads", icon: Download },
@@ -31,6 +33,7 @@ export function StudentPortalShell({ children }: { children: React.ReactNode }) 
   if (loading || !session || !isStudent) return <div className="min-h-screen bg-canvas" />;
 
   return (
+    <StudentUpdatesProvider>
     <div className="min-h-screen bg-canvas lg:flex">
       <aside className="flex w-full shrink-0 flex-col border-b border-borderline bg-white lg:sticky lg:top-0 lg:h-screen lg:w-[248px] lg:border-b-0 lg:border-r">
         <div className="flex h-[76px] items-center gap-3 border-b border-borderline px-5">
@@ -41,7 +44,7 @@ export function StudentPortalShell({ children }: { children: React.ReactNode }) 
           {items.map(({ label, href, icon: Icon }) => {
             const active = pathname === href;
             return <Link key={href} href={href} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
-              <Icon className="h-4 w-4" /><span>{label}</span>
+              <Icon className="h-4 w-4" /><span>{label}</span>{href === "/student-portal/updates" && <UnreadUpdatesCount />}
             </Link>;
           })}
         </nav>
@@ -55,5 +58,6 @@ export function StudentPortalShell({ children }: { children: React.ReactNode }) 
         <div className="mx-auto w-full max-w-[1480px] p-5 sm:p-8">{children}</div>
       </main>
     </div>
+    </StudentUpdatesProvider>
   );
 }

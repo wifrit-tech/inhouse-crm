@@ -87,6 +87,7 @@ const { rolesRouter } = await import("./roles/routes.js");
 const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
+const { batchRouter } = await import("./batches/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -105,6 +106,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     lookupRouter,
     notificationRouter,
     branchRouter,
+    batchRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -221,8 +223,10 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
     [
       "DELETE /api/auth/sessions",
       "DELETE /api/auth/sessions/:familyId",
+      "GET /api/auth/accept-invite/open",
       "GET /api/auth/me",
       "GET /api/auth/mfa",
+      "GET /api/auth/reset-password/open",
       "GET /api/auth/sessions",
       "POST /api/auth/accept-invite",
       "POST /api/auth/change-password",
@@ -260,6 +264,7 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       "DELETE /api/organization/admissions/applications/:applicationId/assignment",
       "GET /api/organization/admissions/applications",
       "GET /api/organization/admissions/applications/:applicationId",
+      "GET /api/organization/admissions/applications/by-slug/:slug",
       "GET /api/organization/admissions/applications/:applicationId/assignees",
       "GET /api/organization/admissions/applications/:applicationId/assignment-history",
       "GET /api/organization/admissions/applications/:applicationId/documents/:documentId/file",
@@ -393,8 +398,21 @@ test("staff student routes include only the approved payment link actions", () =
       "POST /api/organization/students/:studentId/restore-registration",
       "POST /api/organization/students/colleges",
       "POST /api/organization/students/countries",
+      "PUT /api/organization/students/:studentId/batch",
     ].sort(),
   );
+});
+
+test("batches are listed and created on their own router", () => {
+  assert.deepEqual(
+    routeRegistry(batchRouter as unknown as RouterLike, "/api/organization/batches"),
+    ["GET /api/organization/batches", "POST /api/organization/batches"],
+  );
+});
+
+test("students can read their updates and mark them as seen, and nothing else about them", () => {
+  const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
+  assert.deepEqual(routes.filter((route) => route.includes("updates")), ["GET /api/student/me/updates", "POST /api/student/me/updates/seen"]);
 });
 
 test("a student can check a payment link but not choose, create or cancel one", () => {

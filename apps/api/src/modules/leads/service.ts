@@ -1263,6 +1263,31 @@ export const listLeadNotes = (
     return { items, total, page: input.page, limit: input.limit };
   });
 
+const activityEmployeeIds = (metadata: Prisma.JsonValue | undefined) => {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return [];
+  return [metadata.fromEmployeeId, metadata.toEmployeeId].filter((id): id is string => typeof id === "string" && Boolean(id));
+};
+
+/** Activities store employee IDs. Names are looked up on every read, so older entries and renamed employees are right too. */
+export const withActivityEmployeeNames = async <T extends { metadata: Prisma.JsonValue }>(
+  tx: Pick<Prisma.TransactionClient, "user">,
+  organizationId: string,
+  activities: T[],
+) => {
+  const ids = [...new Set(activities.flatMap(({ metadata }) => activityEmployeeIds(metadata)))];
+  const employees = ids.length
+    ? await tx.user.findMany({ where: { organizationId, id: { in: ids } }, select: { id: true, name: true } })
+    : [];
+  const names = new Map(employees.map(({ id, name }) => [id, name]));
+  const nameOf = (id: Prisma.JsonValue | undefined) => typeof id === "string" && id ? names.get(id) ?? "Former employee" : null;
+  return activities.map((activity) => {
+    const { metadata } = activity;
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || !("toEmployeeId" in metadata || "fromEmployeeId" in metadata))
+      return activity;
+    return { ...activity, metadata: { ...metadata, fromEmployeeName: nameOf(metadata.fromEmployeeId), toEmployeeName: nameOf(metadata.toEmployeeId) } };
+  });
+};
+
 export const listLeadActivities = (
   actor: RequestActor,
   leadId: string,
@@ -1288,7 +1313,7 @@ export const listLeadActivities = (
       }),
       tx.leadActivity.count({ where }),
     ]);
-    return { items, total, page: input.page, limit: input.limit };
+    return { items: await withActivityEmployeeNames(tx, actor.organizationId, items), total, page: input.page, limit: input.limit };
   });
 
 export const scheduleLeadFollowUpInTransaction = async (

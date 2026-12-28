@@ -819,9 +819,9 @@ const definition = {
       },
       TokenPasswordRequest: {
         type: "object",
-        required: ["token", "password"],
+        required: ["password"],
         properties: {
-          token: { type: "string", minLength: 32 },
+          token: { type: "string", minLength: 32, description: "Optional after opening the emailed link, which stores it in a cookie." },
           password: {
             type: "string",
             minLength: PASSWORD_MIN_LENGTH,
@@ -1801,6 +1801,20 @@ const definition = {
           "200": response("Tenant cookies cleared.", ref("OkResponse")),
           "403": standardErrors["403"],
         },
+      }),
+    },
+    "/api/auth/accept-invite/open": {
+      get: operation("Open an emailed invitation link", {
+        description:
+          "Checks the invitation without using it, stores it in a 30-minute HttpOnly cookie, and redirects to the clean Accept Invite page. Bad links redirect with link=invalid.",
+        responses: { "303": { description: "Redirect to the Accept Invite page." } },
+      }),
+    },
+    "/api/auth/reset-password/open": {
+      get: operation("Open an emailed password reset link", {
+        description:
+          "Checks the reset link without using it, stores it in a 30-minute HttpOnly cookie, and redirects to the clean Reset Password page. Bad links redirect with link=invalid.",
+        responses: { "303": { description: "Redirect to the Reset Password page." } },
       }),
     },
     "/api/auth/accept-invite": {

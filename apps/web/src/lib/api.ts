@@ -19,12 +19,10 @@ export const authApi = {
       body: { email },
     }),
   resetPassword: (body: {
-    token: string;
     password: string;
     confirmPassword: string;
   }) => apiRequest("/api/auth/reset-password", { method: "POST", body }),
   acceptInvite: (body: {
-    token: string;
     password: string;
     confirmPassword: string;
   }) => apiRequest("/api/auth/accept-invite", { method: "POST", body }),
@@ -180,6 +178,9 @@ export const admissionsApi = {
     apiRequest("/api/organization/admissions/applications", { query }),
   application: (id: string) =>
     apiRequest(`/api/organization/admissions/applications/${id}`),
+  /** Finds the application behind a page address. Only people who may open it get an answer. */
+  applicationBySlug: (slug: string) =>
+    apiRequest(`/api/organization/admissions/applications/by-slug/${encodeURIComponent(slug)}`),
   assignees: (id: string) =>
     apiRequest(`/api/organization/admissions/applications/${id}/assignees`),
   assignmentHistory: (id: string) =>
@@ -283,6 +284,15 @@ export const admissionsApi = {
     ),
 };
 
+export const batchesApi = {
+  list: () => apiRequest("/api/organization/batches"),
+  create: (body: { name: string; destination: string; departureDate: string; capacity: number }) =>
+    apiRequest("/api/organization/batches", { method: "POST", body }),
+  /** Null removes the student from their batch. */
+  setForStudent: (studentId: string, batchId: string | null) =>
+    apiRequest(`/api/organization/students/${studentId}/batch`, { method: "PUT", body: { batchId } }),
+};
+
 export const agentsApi = {
   list: (query?: Record<string, string | number | boolean | undefined>) =>
     apiRequest("/api/organization/admissions/agents", { query }),
@@ -361,6 +371,10 @@ export const agentsApi = {
 
 export const studentsApi = {
   portalMe: () => apiRequest("/api/student/me"),
+  updates: () => apiRequest("/api/student/me/updates"),
+  /** `through` is the newest update on screen, so one that arrives meanwhile stays unread. */
+  markUpdatesSeen: (through: string) =>
+    apiRequest("/api/student/me/updates/seen", { method: "POST", body: { through } }),
   updatePreferences: (collegeIds: string[]) =>
     apiRequest("/api/student/me/preferences", {
       method: "PUT",

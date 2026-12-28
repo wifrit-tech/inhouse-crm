@@ -114,6 +114,8 @@ export interface ActivityRecord {
 
 export interface AdmissionApplication {
   id: string;
+  /** Readable name used in page addresses. */
+  slug?: string | null;
   studentId?: string;
   collegeId?: string;
   assignedToId?: string | null;
@@ -140,6 +142,8 @@ export interface AdmissionApplication {
   college?: { id: string; name: string; city?: string; country?: string };
   assignedTo?: { id: string; name: string; email?: string } | null;
   assignee?: { id: string; name: string; email?: string } | null;
+  /** While nobody is assigned, these officers can all open and update it. */
+  eligibleOfficers?: Array<{ id: string; name: string }>;
   student?: StudentDetail;
   examTypes?: LookupItem[];
   examModes?: LookupItem[];
@@ -151,7 +155,7 @@ export interface AdmissionApplication {
 
 export interface AdmissionStudentGroup {
   student: Pick<StudentDetail, "id" | "fullName" | "registrationId" | "phone" | "documents">;
-  applications: Array<Pick<AdmissionApplication, "id" | "preference" | "updatedAt" | "status" | "examStatus" | "college">>;
+  applications: Array<Pick<AdmissionApplication, "id" | "slug" | "preference" | "updatedAt" | "status" | "examStatus" | "college" | "assignedTo" | "eligibleOfficers">>;
 }
 
 export interface AdmissionPortalDetail {
@@ -235,7 +239,7 @@ export interface StudentDetail {
     status?: CodeLabel | string | null;
     fileUrl?: string | null;
   } | null;
-  batch?: { name?: string | null; status?: CodeLabel | string | null } | null;
+  batch?: { id?: string; name?: string | null; destination?: string; departureDate?: string; status?: CodeLabel | string | null } | null;
   documents?: StudentDocument[];
   payments?: PaymentRecord[];
   colleges?: CollegeRecord[];
@@ -259,6 +263,9 @@ export interface StudentPortalPreference {
   collegeId?: string;
   college?: { id: string; name: string; city?: string; country?: string } | null;
   status?: CodeLabel | string | null;
+  /** True once the application was sent to the college, even if it was put on hold later. */
+  isSubmitted?: boolean;
+  examStatus?: CodeLabel | string | null;
   invitationStatus?: CodeLabel | string | null;
   visaStatus?: CodeLabel | string | null;
   letterFileUrl?: string | null;
@@ -267,6 +274,27 @@ export interface StudentPortalPreference {
   hasInvitationFile?: boolean;
   visaFileUrl?: string | null;
   hasVisaFile?: boolean;
+}
+
+export type StudentUpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVITATION" | "VISA" | "BATCH" | "FLIGHT" | "GENERAL";
+
+export interface StudentUpdateItem {
+  id: string;
+  type: StudentUpdateType;
+  title: string;
+  description: string;
+  status: string | null;
+  createdAt: string;
+  unread: boolean;
+}
+
+export interface BatchRecord {
+  id: string;
+  name: string;
+  destination: string;
+  departureDate: string;
+  capacity: number;
+  studentCount: number;
 }
 
 export interface StudentPortalData {

@@ -1,5 +1,5 @@
 # Authentication and account security
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Authentication
+**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Authentication
 
 ## What it does
 Provides organization sign-in, MFA challenges, MFA settings, password recovery, and session management.
@@ -15,9 +15,11 @@ MFA settings are hidden in the account security pages when the user lacks `secur
 
 Every new password follows one rule in `packages/shared/src/password.ts`: at least 6 characters with uppercase, lowercase, a number and a special character, and at most 72 bytes. The API and all web forms import it, so change it only there. Sign-in does not check the rule, so older passwords keep working.
 
-The Reset Password page reads the token from the emailed link and never shows it. Without a token it asks for the emailed link; when the API reports an expired, used or invalid token it says so and points to Forgot password. Reset links work once, for 30 minutes. `POST /api/auth/forgot-password` never returns the token and answers the same for known and unknown emails.
+Emailed links keep their old form, `/reset-password?token=...` and `/accept-invite?token=...`. The web app forwards them to `GET /api/auth/reset-password/open` or `GET /api/auth/accept-invite/open`. Those routes check the token without using it, store it in an HttpOnly cookie for 30 minutes (path `/api/auth`), and redirect to the same page without the token. A bad link redirects with `?link=invalid` and a server problem with `?link=unavailable`. They always redirect and never return an error body, because the shared error reply repeats the request address. The first request still carries the token, so web servers and proxies in front of the app should not log query strings for these two pages.
 
-The Accept Invite page works the same way: it reads the token from the emailed link, never shows it, and explains when the link is missing or no longer works. Invitation links work once, for 7 days, and a new invitation replaces the old link.
+The Reset Password page never receives the token; the API reads it from the cookie. A `token` in the request body still works for other API clients. When the API reports an expired, used or invalid token it says so and points to Forgot password. Reset links work once, for 30 minutes. `POST /api/auth/forgot-password` never returns the token and answers the same for known and unknown emails.
+
+The Accept Invite page works the same way: it never receives the token, and explains when the link is missing or no longer works. Invitation links work once, for 7 days, and a new invitation replaces the old link.
 
 Users stay signed in when the 15-minute access session expires: the web client refreshes once, shares the result with waiting requests, and retries each request once. Tabs take turns, because each refresh token works only once and reuse ends the session. The user is signed out only when the API confirms the session is invalid, not on network errors, 429, or 500. Refresh has its own limit of 300 requests per 15 minutes per address; sign-in limits are unchanged. Details are in the [Authentication API notes](../auth.md).
 
@@ -41,6 +43,7 @@ Grant `security:mfa` to a test role and confirm MFA settings are visible and mut
 Session refresh: sign in, delete only the `crm_access` cookie, and reload `/leads`. The page should load with one successful `/api/auth/refresh` call. Repeat with two tabs open. Then delete `crm_refresh` as well and reload; the login page should open.
 
 ## Change history
+- 2026-12-28: Moved invitation and reset tokens from the address to a short-lived HttpOnly cookie. Tests: `email-links.integration.test.ts`.
 - 2026-12-27: Lowered the minimum password length from 12 to 6 in one shared rule and removed the token field from the Reset Password and Accept Invite pages.
 - 2026-12-26: Forgot password now ends a student's temporary password. `POST /api/auth/set-password` applies the full password rules and has its own limit of 60 requests per 15 minutes per user, separate from sign-in.
 - 2026-12-26: Fixed sign-outs after access expiry by sharing one refresh between requests and tabs, keeping the session on temporary failures, and giving refresh its own rate limit.

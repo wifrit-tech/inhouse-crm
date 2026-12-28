@@ -5,7 +5,7 @@ import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, detectStudentDocumentType } from "../student/upload.js";
 import { removeStoredFile, sendStoredFile, storeStudentFile } from "../student/stored-file.js";
-import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket } from "./service.js";
+import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, officerApplicationAccess, officerIdsForStudent, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket } from "./service.js";
 import { account, admissionEmployee, asyncRoute, organizationAdmin, examSchema, statusSchema, ticketSchema, travelStatusSchema } from "./route-support.js";
 
 export const registerAdmissionApplicationMutationRoutes = (router: Router) => {router.patch(
@@ -331,15 +331,7 @@ router.post(
                 some: {
                   organizationId: a.organizationId,
                   withdrawnAt: null,
-                  assignedToId: a.userId,
-                  college: {
-                    employeeAccess: {
-                      some: {
-                        organizationId: a.organizationId,
-                        employeeId: a.userId,
-                      },
-                    },
-                  },
+                  ...officerApplicationAccess(a.organizationId, a.userId),
                 },
               },
             }),
@@ -367,15 +359,7 @@ router.post(
                   applications: {
                     some: {
                       withdrawnAt: null,
-                      assignedToId: a.userId,
-                      college: {
-                        employeeAccess: {
-                          some: {
-                            organizationId: a.organizationId,
-                            employeeId: a.userId,
-                          },
-                        },
-                      },
+                      ...officerApplicationAccess(a.organizationId, a.userId),
                     },
                   },
                 }),
@@ -384,20 +368,6 @@ router.post(
             id: true,
             userId: true,
             lead: { select: { assignedToId: true } },
-            applications: {
-              where: { withdrawnAt: null, assignedToId: { not: null } },
-              select: {
-                assignedToId: true,
-                college: {
-                  select: {
-                    employeeAccess: {
-                      where: { organizationId: a.organizationId },
-                      select: { employeeId: true },
-                    },
-                  },
-                },
-              },
-            },
           },
         });
         if (!current)
@@ -415,11 +385,7 @@ router.post(
             recordId: student.id,
           },
         });
-        const staffIds = current.applications.flatMap((app) =>
-          app.college.employeeAccess
-            .filter((access) => access.employeeId === app.assignedToId)
-            .map((access) => access.employeeId),
-        );
+        const staffIds = await officerIdsForStudent(tx, a.organizationId, student.id);
         const recipients = [
           ...new Set(
             [current.userId, current.lead?.assignedToId, ...staffIds].filter(
@@ -469,15 +435,7 @@ router.get(
                 some: {
                   organizationId: a.organizationId,
                   withdrawnAt: null,
-                  assignedToId: a.userId,
-                  college: {
-                    employeeAccess: {
-                      some: {
-                        organizationId: a.organizationId,
-                        employeeId: a.userId,
-                      },
-                    },
-                  },
+                  ...officerApplicationAccess(a.organizationId, a.userId),
                 },
               },
             }),

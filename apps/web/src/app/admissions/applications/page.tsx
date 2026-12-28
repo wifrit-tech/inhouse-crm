@@ -1,7 +1,7 @@
 "use client";
 
-import React, { Suspense, useCallback, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -9,11 +9,19 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { StatusBadge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
-import { unwrapList } from "@/lib/api-client";
+import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
 import { ApplicationDrawer } from "@/features/admissions/ApplicationDrawer";
-import type { AdmissionApplication } from "@/lib/types";
+import { collegeIdForSlug, collegeSlugs } from "@/features/admissions/college-slugs";
+import { OfficerNames } from "@/features/admissions/OfficerNames";
+import type { AdmissionApplication, CollegeRecord } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
+
+const LIST_PATH = "/admissions/applications";
+
+/** Changes the address without reloading the list, so its filters and scroll position stay. */
+const showAddress = (slug?: string) =>
+  window.history.pushState(null, "", `${LIST_PATH}${slug ? `/${encodeURIComponent(slug)}` : ""}${window.location.search}`);
 
 function ApplicationsContent() {
   const toast = useToast();
@@ -22,13 +30,58 @@ function ApplicationsContent() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The address names the open application, so it can be shared, reloaded and closed with the Back button.
+  const pathname = usePathname();
+  const slug = pathname.startsWith(`${LIST_PATH}/`) ? decodeURIComponent(pathname.slice(LIST_PATH.length + 1)) : "";
+  const [selected, setSelected] = useState<{ slug: string; id: string } | null>(null);
+  const selectedId = selected && selected.slug === slug ? selected.id : null;
+
+  const collegeSlug = params.get("college") || "";
+  const oldCollegeId = params.get("collegeId") || "";
+  const [colleges, setColleges] = useState<CollegeRecord[] | null>(null);
+  const slugs = useMemo(() => collegeSlugs(colleges || []), [colleges]);
+  const collegeId = oldCollegeId || collegeIdForSlug(slugs, collegeSlug) || "";
+  const needsColleges = Boolean(collegeSlug || oldCollegeId);
+
+  useEffect(() => {
+    if (needsColleges)
+      admissionsApi.colleges().then((res) => setColleges(unwrapList<CollegeRecord>(res).items)).catch(() => setColleges([]));
+  }, [needsColleges]);
+
+  // Older links and bookmarks named the college by its ID.
+  useEffect(() => {
+    if (!oldCollegeId || !colleges) return;
+    const readable = slugs.get(oldCollegeId);
+    window.history.replaceState(null, "", `${window.location.pathname}${readable ? `?college=${readable}` : ""}`);
+  }, [colleges, oldCollegeId, slugs]);
+
+  useEffect(() => {
+    if (!slug || selected?.slug === slug) return;
+    let current = true;
+    admissionsApi.applicationBySlug(slug)
+      .then((res) => { if (current) setSelected({ slug, id: unwrapData<{ id: string }>(res).id }); })
+      .catch((err) => {
+        if (!current) return;
+        toast.error("Could not open the application", err instanceof Error ? err.message : "Please try again.");
+        window.history.replaceState(null, "", `${LIST_PATH}${window.location.search}`);
+      });
+    return () => { current = false; };
+  }, [selected, slug, toast]);
+
+  const openApplication = (row: AdmissionApplication) => {
+    setSelected({ slug: row.slug || "", id: row.id });
+    if (row.slug) showAddress(row.slug);
+  };
+  const closeApplication = useCallback(() => {
+    setSelected(null);
+    if (window.location.pathname !== LIST_PATH) showAddress();
+  }, []);
 
   const load = useCallback(async (run: LiveRun) => {
     if (run.kind === "load") setLoading(true);
     try {
       const res = await admissionsApi.applications({
-        collegeId: params.get("collegeId") || undefined,
+        collegeId: collegeId || undefined,
         search: search.trim() || undefined,
         status: statusFilter || undefined,
         page: 1,
@@ -41,9 +94,9 @@ function ApplicationsContent() {
     } finally {
       if (run.isCurrent()) setLoading(false);
     }
-  }, [params, search, statusFilter, toast]);
+  }, [collegeId, search, statusFilter, toast]);
 
-  const reload = useLiveData(load);
+  const reload = useLiveData(load, !collegeSlug || Boolean(colleges));
 
   const columns: Column<AdmissionApplication>[] = [
     {
@@ -59,9 +112,9 @@ function ApplicationsContent() {
       ),
     },
     { key: "college", header: "College", render: (r) => r.college?.name || "—" },
-    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status || "CREATED"} /> },
     { key: "exam", header: "Exam", render: (r) => <StatusBadge status={r.examStatus || "PENDING"} /> },
-    { key: "assignee", header: "Officer", render: (r) => r.assignedTo?.name || r.assignee?.name || <span className="text-ink-muted">Unassigned</span> },
+    { key: "assignee", header: "Officer", render: (r) => <OfficerNames application={r} /> },
     { key: "created", header: "Updated", render: (r) => formatDate(r.updatedAt || r.createdAt) },
   ];
 
@@ -105,12 +158,12 @@ function ApplicationsContent() {
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}
-        onRowClick={(row) => setSelectedId(row.id)}
+        onRowClick={openApplication}
       />
 
       <ApplicationDrawer
         applicationId={selectedId}
-        onClose={() => setSelectedId(null)}
+        onClose={closeApplication}
         onChanged={reload}
       />
     </AppShell>

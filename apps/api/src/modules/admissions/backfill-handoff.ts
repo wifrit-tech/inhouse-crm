@@ -1,5 +1,6 @@
 import "../../lib/load-env.js";
 import { prisma, tenantTransaction } from "../../lib/prisma.js";
+import { assignApplicationSlugs } from "./application-slug.js";
 
 const organizationId = process.argv
   .find((arg) => arg.startsWith("--organization="))
@@ -77,6 +78,7 @@ try {
         skipDuplicates: true,
       });
       created += result.count;
+      await assignApplicationSlugs(tx, organizationId, application.studentId);
     }
     console.log(JSON.stringify({ created }, null, 2));
   });

@@ -1637,6 +1637,7 @@ model Student {
   agentAssignmentCancelledById String?
   agentAssignmentCancelReason String?
   agentAdmissionRemarks String?
+  updatesSeenAt         DateTime?
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
   organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1876,6 +1877,7 @@ model CollegeApplication {
   visaStatusId       String?
   visaFileKey        String?
   remarks            String?
+  slug               String?
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
   organization       Organization                          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1895,6 +1897,7 @@ model CollegeApplication {
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
   @@unique([organizationId, studentId, preference], map: "CollegeApplication_organizationId_studentId_preference_key", where: raw("\"withdrawnAt\" IS NULL"))
+  @@unique([organizationId, slug])
   @@index([organizationId, assignedToId, statusId])
 }
 

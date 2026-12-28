@@ -1,8 +1,47 @@
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
+import { assignApplicationSlugs } from "./application-slug.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
+
+/**
+ * What an Admission officer may open and change: applications of colleges they can access, while the
+ * application is assigned to them or to nobody. Assigning an officer hides it from the others.
+ */
+export const officerApplicationAccess = (organizationId: string, userId: string) => ({
+  OR: [{ assignedToId: userId }, { assignedToId: null }],
+  college: { employeeAccess: { some: { organizationId, employeeId: userId } } },
+});
+
+/** The officers who can take an application of this college. */
+const collegeOfficers = (organizationId: string) => ({
+  where: { organizationId, employee: { organizationId, status: "ACTIVE" as const, role: "ADMISSION" as const } },
+  orderBy: { employee: { name: "asc" as const } },
+  select: { employee: { select: { id: true, name: true } } },
+});
+
+/** Moves the college's officers onto the application, and only while nobody is assigned. */
+const withEligibleOfficers = <C extends { employeeAccess: { employee: { id: string; name: string } }[] }, A extends { assignedToId: string | null; college: C }>(
+  application: A,
+) => {
+  const { employeeAccess, ...college } = application.college;
+  return {
+    ...application,
+    college: college as Omit<C, "employeeAccess">,
+    eligibleOfficers: application.assignedToId ? [] : employeeAccess.map(({ employee }) => employee),
+  };
+};
+
+/** Who should hear about a student's application work: the assigned officer, or every eligible officer until one is assigned. */
+export const officerIdsForStudent = async (tx: Tx, organizationId: string, studentId: string) => {
+  const applications = await tx.collegeApplication.findMany({
+    where: { organizationId, studentId, withdrawnAt: null, student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE } },
+    select: { assignedToId: true, college: { select: { employeeAccess: collegeOfficers(organizationId) } } },
+  });
+  return [...new Set(applications.flatMap(({ assignedToId, college }) =>
+    college.employeeAccess.map(({ employee }) => employee.id).filter((id) => !assignedToId || id === assignedToId)))];
+};
 
 const REGISTRATION_ELIGIBLE = {
   payments: { some: { stage: "REGISTRATION" as const, status: "VERIFIED" as const } },
@@ -66,6 +105,15 @@ export const latestDocumentVersions = <T extends { docTypeId?: string | null; ki
   return [...latest.values(), ...untyped];
 };
 
+/** Kept under AND, so that the search filter's own OR can never replace it. */
+const visibleApplications = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean }) => {
+  if (input.isAdmin) return {};
+  const own = officerApplicationAccess(input.organizationId, input.userId);
+  return {
+    AND: [input.canAssign ? { OR: [{ assignedToId: null }, { assignedToId: input.userId, college: own.college }] } : own],
+  };
+};
+
 export const buildAdmissionApplicationWhere = (input: {
   organizationId: string;
   userId: string;
@@ -81,15 +129,7 @@ export const buildAdmissionApplicationWhere = (input: {
   organizationId: input.organizationId,
   withdrawnAt: null,
   student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE },
-  ...(input.isAdmin ? {} : input.canAssign ? {
-    OR: [
-      { assignedToId: null },
-      { assignedToId: input.userId, college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } },
-    ],
-  } : {
-    assignedToId: input.userId,
-    college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } },
-  }),
+  ...visibleApplications(input),
   ...(input.collegeId ? { collegeId: input.collegeId } : {}),
   ...(input.preference ? { preference: input.preference } : {}),
   ...(input.statusCode ? { status: { code: input.statusCode } } : {}),
@@ -116,27 +156,18 @@ export const buildAdmissionApplicationUpdateWhere = (input: Parameters<typeof bu
   organizationId: input.organizationId,
   withdrawnAt: null,
   student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE },
-  ...(!input.isAdmin && !input.canAssign && !input.canUpdateAssignedCollege
-    ? { assignedToId: input.userId }
-    : {}),
-  ...(!input.isAdmin
-    ? { college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } }
-    : {}),
+  ...(input.isAdmin
+    ? {}
+    : input.canAssign || input.canUpdateAssignedCollege
+      ? { college: officerApplicationAccess(input.organizationId, input.userId).college }
+      : officerApplicationAccess(input.organizationId, input.userId)),
 });
 
 export const buildAdmissionOverviewWhere = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean }) => ({
   organizationId: input.organizationId,
   withdrawnAt: null,
   student: { cancelledAt: null, ...REGISTRATION_ELIGIBLE },
-  ...(input.isAdmin ? {} : input.canAssign ? {
-    OR: [
-      { assignedToId: null },
-      { assignedToId: input.userId, college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } },
-    ],
-  } : {
-    assignedToId: input.userId,
-    college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } },
-  }),
+  ...visibleApplications(input),
 });
 
 export const studentSafeUpdate = (row: {
@@ -178,10 +209,11 @@ export const getAdmissionApplication = async (input: {
   canAssign?: boolean;
   canUpdateAssignedCollege?: boolean;
   applicationId: string;
-}) => tenantPrisma.collegeApplication.findFirst({
+}) => {
+  const application = await tenantPrisma.collegeApplication.findFirst({
   where: { ...buildAdmissionApplicationWhere(input), id: input.applicationId },
   select: {
-    id: true, studentId: true, collegeId: true, preference: true, assignedToId: true,
+    id: true, slug: true, studentId: true, collegeId: true, preference: true, assignedToId: true,
     status: { select: { code: true, label: true } }, letterReceivedAt: true, letterFileKey: true,
     examAt: true, examResult: true, remarks: true,
     examType: { select: { id: true, code: true, label: true } },
@@ -189,10 +221,11 @@ export const getAdmissionApplication = async (input: {
     examStatus: { select: { id: true, code: true, label: true } },
     invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
     visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
-    college: { select: { id: true, name: true, city: true, country: true } },
+    college: { select: { id: true, name: true, city: true, country: true, employeeAccess: collegeOfficers(input.organizationId) } },
     assignedTo: { select: { id: true, name: true, email: true } },
     student: {
       select: {
+        batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, name: true, destination: true, departureDate: true } } } },
         id: true, fullName: true, firstName: true, middleName: true, lastName: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true, ticketFileKey: true,
         ticketStatus: { select: { code: true, label: true } },
@@ -220,6 +253,22 @@ export const getAdmissionApplication = async (input: {
       select: { id: true, createdAt: true, previousAssignee: { select: { name: true } }, newAssignee: { select: { name: true } }, changedBy: { select: { name: true } } },
     },
   },
+  });
+  if (!application) return null;
+  const { batchLinks, user, ...student } = application.student;
+  return {
+    ...withEligibleOfficers(application),
+    // Students registered from a lead usually have an email only on their login account.
+    student: { ...student, user, email: student.email || user?.email || null, batch: batchLinks[0]?.batch ?? null },
+  };
+};
+
+/** Turns a page address into the application it names, for people who may open that application. */
+export const findAdmissionApplicationBySlug = (input: {
+  organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; slug: string;
+}) => tenantPrisma.collegeApplication.findFirst({
+  where: { ...buildAdmissionApplicationWhere(input), slug: input.slug },
+  select: { id: true, slug: true, studentId: true },
 });
 
 type AdmissionPortalApplicationInput = {
@@ -265,11 +314,14 @@ const admissionPortalStudentGroups = async (input: Omit<AdmissionPortalApplicati
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     select: {
       id: true,
+      slug: true,
       preference: true,
       updatedAt: true,
+      assignedToId: true,
+      assignedTo: { select: { id: true, name: true } },
       status: { select: { code: true, label: true } },
       examStatus: { select: { code: true, label: true } },
-      college: { select: { id: true, name: true } },
+      college: { select: { id: true, name: true, employeeAccess: collegeOfficers(input.organizationId) } },
       student: {
         select: {
           id: true,
@@ -283,9 +335,9 @@ const admissionPortalStudentGroups = async (input: Omit<AdmissionPortalApplicati
   });
   const grouped = new Map<string, {
     student: typeof rows[number]["student"];
-    applications: Array<Omit<typeof rows[number], "student">>;
+    applications: Array<Omit<ReturnType<typeof withEligibleOfficers<typeof rows[number]["college"], typeof rows[number]>>, "student">>;
   }>();
-  for (const { student, ...application } of rows) {
+  for (const { student, ...application } of rows.map((row) => withEligibleOfficers(row))) {
     const group = grouped.get(student.id) ?? { student, applications: [] };
     group.applications.push(application);
     grouped.set(student.id, group);
@@ -355,16 +407,17 @@ export const listAdmissionApplications = async (input: {
       skip: (input.page - 1) * input.pageSize,
       take: input.pageSize,
       select: {
-        id: true, preference: true, updatedAt: true,
+        id: true, slug: true, preference: true, updatedAt: true, assignedToId: true,
+        assignedTo: { select: { id: true, name: true } },
         status: { select: { code: true, label: true } },
         examStatus: { select: { code: true, label: true } },
-        college: { select: { id: true, name: true } },
+        college: { select: { id: true, name: true, employeeAccess: collegeOfficers(input.organizationId) } },
         student: { select: { id: true, fullName: true, registrationId: true, phone: true } },
       },
     }),
     tenantPrisma.collegeApplication.count({ where }),
   ]);
-  return { rows, total };
+  return { rows: rows.map((row) => withEligibleOfficers(row)), total };
 };
 
 export const admissionOverview = async (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean }) => {
@@ -586,14 +639,14 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
 
 export const updateStudentTicket = (input: { organizationId: string; userId: string; studentId: string; isManager: boolean; canUpdateAssignedCollege?: boolean; data: { airline: string; flightNumber: string; fromAirport: string; toAirport: string; departureAt: Date; ticketRef: string; statusCode: string } }) =>
   tenantTransaction(input.organizationId, async (tx) => {
-    const student = await tx.student.findFirst({ where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null, ...REGISTRATION_ELIGIBLE, ...(input.isManager ? {} : { applications: { some: { organizationId: input.organizationId, withdrawnAt: null, ...(input.canUpdateAssignedCollege ? {} : { assignedToId: input.userId }), college: { employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } } } } }) }, select: { id: true, userId: true, lead: { select: { assignedToId: true } } } });
+    const student = await tx.student.findFirst({ where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null, ...REGISTRATION_ELIGIBLE, ...(input.isManager ? {} : { applications: { some: { organizationId: input.organizationId, withdrawnAt: null, ...(input.canUpdateAssignedCollege ? { college: officerApplicationAccess(input.organizationId, input.userId).college } : officerApplicationAccess(input.organizationId, input.userId)) } } }) }, select: { id: true, userId: true, lead: { select: { assignedToId: true } } } });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
     const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "TICKET_STATUS", code: input.data.statusCode, isActive: true }, select: { id: true, code: true } });
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid flight status.");
     await tx.student.update({ where: { id: student.id, organizationId: input.organizationId }, data: { airline: input.data.airline, flightNumber: input.data.flightNumber, fromAirport: input.data.fromAirport, toAirport: input.data.toAirport, departureAt: input.data.departureAt, ticketRef: input.data.ticketRef, ticketStatusId: status.id } });
     await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.flight_ticket_updated", recordType: "Student", recordId: student.id, metadata: { status: status.code } } });
     const recipients = [student.userId, student.lead?.assignedToId].filter((id): id is string => Boolean(id));
-    if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: "admission.flight_ticket_updated", payload: { studentId: student.id, message: "Your flight ticket details were updated." } })) });
+    if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: "admission.flight_ticket_updated", payload: { studentId: student.id, status: status.code, message: "Your flight ticket details were updated." } })) });
     return { id: student.id, status: status.code };
   });
 
@@ -658,6 +711,7 @@ export const withdrawAndReplaceApplication = async (input: {
   await tx.collegeApplication.update({ where: { id: old.id, organizationId: input.organizationId }, data: { withdrawnAt: new Date(), statusId: withdrawn.id } });
   await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: old.id, changedById: input.actorUserId, eventType: "APPLICATION_WITHDRAWN", previousValue: old.status?.code ?? null, newValue: "WITHDRAWN", studentMessage: `Your application to ${old.college.name} was withdrawn.` } });
   const replacement = await tx.collegeApplication.create({ data: { organizationId: input.organizationId, studentId: old.studentId, collegeId: college.id, preference: old.preference }, select: { id: true, preference: true, collegeId: true } });
+  await assignApplicationSlugs(tx, input.organizationId, old.studentId);
   await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: replacement.id, changedById: input.actorUserId, eventType: "APPLICATION_CREATED", newValue: "CREATED", studentMessage: `A new application for ${college.name} was created as your ${old.preference === 1 ? "first" : "second"} preference.` } });
   await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.actorUserId, action: "admission.application_withdrawn_replaced", recordType: "CollegeApplication", recordId: old.id, metadata: { replacementId: replacement.id, newCollegeId: college.id } } });
   return replacement;

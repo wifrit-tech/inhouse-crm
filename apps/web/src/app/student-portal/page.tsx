@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Circle, FileText, Upload, UserRound } from "lucide-react";
+import { Check, Circle, FileText, Upload, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -55,11 +55,11 @@ export default function StudentDashboardPage() {
     <OnlinePaymentStatus confirmed={Boolean(portal?.registrationConfirmed)} onResult={reload} />
     <Card className="p-5 sm:p-6">
       <h2 className="text-lg font-semibold text-ink">Application Process Tracker</h2>
-      <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+      <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-7 lg:gap-x-0">
         {stages.map((item, index) => <div key={item.label} className="relative flex flex-col items-center text-center">
-          <span className={`z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 ${item.status === "Completed" ? "border-brand bg-brand text-white" : item.status === "In progress" ? "border-brand bg-white text-brand" : "border-slate-300 bg-white text-slate-300"}`}>{item.status === "Completed" ? <Check className="h-4 w-4" /> : <Circle className="h-3 w-3 fill-current" />}</span>
-          {index < stages.length - 1 && <span className={`absolute left-1/2 top-4 hidden h-0.5 w-full md:block ${item.status === "Completed" ? "bg-brand" : "border-t-2 border-dashed border-slate-300"}`} />}
-          <span className="mt-2 text-sm font-medium text-ink">{item.label}</span><span className="mt-1 text-xs text-ink-muted">{item.detail}</span>
+          <span className={`z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 ${item.status === "Completed" ? "border-brand bg-brand text-white" : ["Rejected", "Failed"].includes(item.status) ? "border-rose-500 bg-white text-rose-600" : item.status === "In progress" ? "border-brand bg-white text-brand" : "border-slate-300 bg-white text-slate-300"}`}>{item.status === "Completed" ? <Check className="h-4 w-4" /> : ["Rejected", "Failed"].includes(item.status) ? <X className="h-4 w-4" /> : <Circle className="h-3 w-3 fill-current" />}</span>
+          {index < stages.length - 1 && <span className={`absolute left-1/2 top-4 hidden h-0.5 w-full lg:block ${item.status === "Completed" ? "bg-brand" : "border-t-2 border-dashed border-slate-300"}`} />}
+          <span className="mt-2 text-sm font-medium text-ink">{item.label}</span><span className="mt-1 px-1 text-xs text-ink-muted">{item.detail}</span>
         </div>)}
       </div>
     </Card>
@@ -72,7 +72,7 @@ export default function StudentDashboardPage() {
       <div className="space-y-5">
         <Card className="p-5 sm:p-6"><div className="flex items-center justify-between"><h2 className="text-lg font-semibold text-ink">Student Current Status</h2><span className="font-semibold text-ink">{progress}%</span></div>
           <div className="mt-3 h-2 rounded-full bg-slate-200"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${progress}%` }} /></div>
-          <div className="mt-4 space-y-3">{stages.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 text-sm"><span className="text-ink">{item.label}</span><span className={`rounded-full px-2.5 py-1 text-xs ${item.status === "Completed" ? "bg-emerald-50 text-emerald-700" : item.status === "In progress" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>{item.status}</span></div>)}</div>
+          <div className="mt-4 space-y-3">{stages.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 text-sm"><span className="text-ink">{item.label}</span><span className={`rounded-full px-2.5 py-1 text-xs ${item.status === "Completed" ? "bg-emerald-50 text-emerald-700" : ["Rejected", "Failed"].includes(item.status) ? "bg-rose-50 text-rose-700" : item.status === "In progress" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>{item.status}</span></div>)}</div>
         </Card>
         <Card className="p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-ink">Payment Proofs</h2><Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPaymentOpen(true)}>Upload Receipt</Button></div>
           {paymentLink?.shortUrl && <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-borderline bg-brand-soft/40 p-4">
