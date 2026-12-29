@@ -53,6 +53,17 @@
 - The three payment read routes accept `payments:read` or `payments:verify`, because the built-in Accounts role has `payments:verify ALL` but `payments:read NONE`. Role grants are unchanged.
 - Student Fee Profiles is not built: no installment or due-date data exists, and the payments API returns only the `REGISTRATION` stage.
 
+## Consultancy fees
+- INTERNAL only, in `apps/api/src/modules/consultancy`. See `docs/features/consultancy.md`. A new route must be added to the table in `module-access.integration.test.ts`. Use `consultancyUser()` in every route and `findConsultancyStudent` for every student: they keep counsellors to their own students and Admission staff out.
+- The registration fee is part of the total consultancy fee. `readFeeTotals` in `fees.ts` reads it from `Payment`; never copy it into the consultancy tables. `receivable-list.ts` has the same rule in SQL (`PAID`, `DUES`, also used by `cancelled-list.ts`), so change both together. New lists should use `readStudentPage` and, in the web app, `useConsultancyList`. Any code that changes a student's fee or payments must take `lockStudentPayments`.
+- `ConsultancyEntry` rows are never deleted, and `crm_app` can update only `reversedAt`. The partial unique index `ConsultancyEntry_active_utr_unique` is what stops the same UTR being saved twice; setting `reversedAt` frees it. Prisma's schema cannot show this index.
+- Consultancy and registration payments are in two tables, so code that saves a UTR must take `lockUtr` from `consultancy/utr.ts` and check the other table. Lock order: student (`lockStudentPayments`), UTR, ledger, receipt counter.
+- `reverseEntry` in `consultancy/reversal.ts` is the only code that takes back a payment or concession: it adds a `REVERSAL` entry, sets `reversedAt` and lowers the account total. `statement.ts` calculates Dr, Cr and Balance. Test cleanup must delete `REVERSAL` entries first.
+- Fees of a cancelled student are frozen: no payment, link, fee change or reversal. Cancelled Students therefore calculates its amounts live and stores none; keep every new fee action refused for cancelled students.
+- Consultancy payment files have their own 200 KB limit (`MAX_FILE_BYTES` in `consultancy/upload.ts`), separate from `MAX_PAYMENT_PROOF_BYTES`.
+- Ledgers and bank accounts are added by the Admin and never written in code or a migration. Razorpay stays in environment settings only.
+- `20261229210000_consultancy` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on the five tables) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code. `crm_dev` also has one made-up ledger, "Razorpay Test (Sample)", which must never reach the live database.
+
 ## Online payments (Razorpay)
 - `syncPaymentLink` in `apps/api/src/modules/payments/link-service.ts` is the only code that settles a link; the webhook, Check status, the returning student (`checkOwnPaymentLink`), cancel and `link-worker.ts` all call it, and it always reads the result from Razorpay. `completeRegistration` in `payments/service.ts` holds the steps shared by Accounts approval and online payment.
 - Links, proof uploads and registration cancellation share one per-student lock (`lockStudentPayments`). Any new code that changes a registration payment must take it.
@@ -161,7 +172,7 @@
 - Staff Students access is INTERNAL-only: organization admins view the full tenant; counsellors are scoped to students whose lead is assigned to them. Cancellation uses the same scope; restoration is admin-only.
 - Staff Students list supports backend name/phone/registration ID search and pagination, returns registration `Student.createdAt`, linked Lead course, and status; the UI formats registration date/time in IST. Detail and document preview recheck the current assignment, so reassignment transfers access. Student portal routing remains separate.
 - `Student.cancelledAt`, `cancelledById`, and `cancelReason` use a composite same-organization User FK and all-or-none database check. Migration `20261217180000_student_registration_cancellation` was applied to local `crm_dev` on 2026-12-17; no database reset was used.
-- A verified REGISTRATION payment blocks cancellation. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.
+- Only the Organization Admin can cancel a student who has paid (verified registration payment or unreversed consultancy payment), and only with `confirmPaid`. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.
 - Do not log provider keys, tokens, lead contact data, or request bodies. Prefer status codes and hashed IDs.
 
 ## Admissions edit controls (2026-12-24)

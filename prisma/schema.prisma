@@ -327,6 +327,11 @@ model Organization {
   documentMovements                     DocumentMovement[]
   batches                               Batch[]
   batchStudents                         BatchStudent[]
+  consultancyAccounts                   ConsultancyAccount[]
+  consultancyLedgers                    ConsultancyLedger[]
+  consultancyEntries                    ConsultancyEntry[]
+  consultancyRemarks                    ConsultancyRemark[]
+  consultancyReceiptCounter             ConsultancyReceiptCounter?
 
   @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
 }
@@ -527,6 +532,8 @@ model User {
   receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
   cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
   managedBatches                            Batch[]                               @relation("BatchManager")
+  consultancyEntries                        ConsultancyEntry[]                    @relation("ConsultancyEntryCreator")
+  consultancyRemarks                        ConsultancyRemark[]                   @relation("ConsultancyRemarkCreator")
 
   @@unique([id, organizationId])
   @@unique([organizationId, employeeNumber])
@@ -1758,6 +1765,8 @@ model Student {
   applications          CollegeApplication[]
   movements             DocumentMovement[]
   batchLinks            BatchStudent[]
+  consultancyAccount    ConsultancyAccount?
+  consultancyRemarks    ConsultancyRemark[]
   agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewStudent")
   agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportCreatedStudent")
 
@@ -1771,6 +1780,7 @@ model Student {
   @@index([organizationId, statusId])
   @@index([organizationId, agentId, agentAssignmentCancelledAt])
   @@index([organizationId, agentAdmissionAssigneeId, agentAssignmentCancelledAt])
+  @@index([organizationId, createdAt])
 }
 
 model StudentDocument {
@@ -2131,4 +2141,114 @@ model BatchStudent {
   @@unique([organizationId, batchId, studentId])
   @@index([organizationId, studentId, statusId])
   @@index([organizationId, batchId, cancelledAt])
+}
+
+enum ConsultancyEntryType {
+  FEE
+  PAYMENT
+  CONCESSION
+  REVERSAL
+}
+
+enum ConsultancyPaymentMode {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CHEQUE
+  CARD
+}
+
+/// One row per student, created when the total fee is first added.
+model ConsultancyAccount {
+  studentId       String             @id
+  organizationId  String
+  /// Includes the registration fee.
+  totalFee        Decimal            @db.Decimal(12, 2)
+  /// Payments that were not reversed. Registration money is not in here; it is read from Payment.
+  paidTotal       Decimal            @default(0) @db.Decimal(12, 2)
+  concessionTotal Decimal            @default(0) @db.Decimal(12, 2)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student         Student            @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entries         ConsultancyEntry[]
+
+  @@unique([studentId, organizationId])
+  @@index([organizationId])
+}
+
+/// A bank or cash account that receives money. The migration also keeps name and bank account unique together.
+model ConsultancyLedger {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String             @db.VarChar(120)
+  bankAccount    String?            @db.VarChar(120)
+  company        String?            @db.VarChar(120)
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  entries        ConsultancyEntry[]
+
+  @@unique([id, organizationId])
+}
+
+/// Statement lines. crm_app can add them and set reversedAt, and nothing else. The migration keeps the UTR of
+/// payments that were not reversed unique in the organization.
+model ConsultancyEntry {
+  id              String                  @id @default(cuid())
+  organizationId  String
+  studentId       String
+  type            ConsultancyEntryType
+  entryDate       DateTime                @db.Date
+  particulars     String                  @db.VarChar(120)
+  /// Negative only when the total fee is lowered.
+  amount          Decimal                 @db.Decimal(12, 2)
+  narration       String?                 @db.VarChar(500)
+  receiptNumber   Int?
+  mode            ConsultancyPaymentMode?
+  ledgerId        String?
+  utr             String?                 @db.VarChar(100)
+  fileKeys        String[]                @default([])
+  reversesEntryId String?
+  /// Set on the original line when it is reversed. This frees its UTR.
+  reversedAt      DateTime?
+  /// The form's one-time ID, so a repeated submission is not saved twice.
+  requestId       String                  @db.VarChar(64)
+  createdById     String
+  createdAt       DateTime                @default(now())
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  account         ConsultancyAccount      @relation(fields: [studentId, organizationId], references: [studentId, organizationId], onDelete: Restrict)
+  ledger          ConsultancyLedger?      @relation(fields: [ledgerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy       User                    @relation("ConsultancyEntryCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  reverses        ConsultancyEntry?       @relation("ConsultancyEntryReversal", fields: [reversesEntryId, studentId, organizationId], references: [id, studentId, organizationId], onDelete: Restrict)
+  reversal        ConsultancyEntry?       @relation("ConsultancyEntryReversal")
+
+  @@unique([id, studentId, organizationId])
+  @@unique([reversesEntryId, studentId, organizationId])
+  @@unique([organizationId, receiptNumber])
+  @@unique([organizationId, requestId, type])
+  @@index([organizationId, studentId, entryDate])
+  @@index([organizationId, ledgerId])
+}
+
+model ConsultancyRemark {
+  id             String       @id @default(cuid())
+  organizationId String
+  studentId      String
+  remark         String       @db.VarChar(1000)
+  createdById    String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy      User         @relation("ConsultancyRemarkCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, studentId, createdAt])
+}
+
+model ConsultancyReceiptCounter {
+  organizationId    String       @id
+  nextReceiptNumber Int          @default(1)
+  updatedAt         DateTime     @default(now())
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 }

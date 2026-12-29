@@ -60,7 +60,7 @@ const PRINT_STYLE = `
 `;
 
 /** Prints only the table, through a hidden frame. Values are set as text, so nothing in a name can run as code. */
-export function printTable(title: string, table: string[][]) {
+export function printTable(title: string, table: string[][], css = PRINT_STYLE) {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   frame.setAttribute("aria-hidden", "true");
@@ -73,7 +73,7 @@ export function printTable(title: string, table: string[][]) {
   }
   page.title = title;
   const style = page.createElement("style");
-  style.textContent = PRINT_STYLE;
+  style.textContent = css;
   page.head.appendChild(style);
   const heading = page.createElement("h1");
   heading.textContent = title;

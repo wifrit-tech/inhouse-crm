@@ -88,6 +88,7 @@ const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
 const { batchRouter } = await import("./batches/routes.js");
+const { consultancyRouter } = await import("./consultancy/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -107,6 +108,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     notificationRouter,
     branchRouter,
     batchRouter,
+    consultancyRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -442,6 +444,37 @@ test("the Batch module exposes only its approved routes", () => {
       "POST /api/organization/batches/:batchId/students",
       "POST /api/organization/batches/:batchId/students/remove",
       "PUT /api/organization/batches/:batchId",
+    ].sort(),
+  );
+});
+
+test("the Consultancy module exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(consultancyRouter as unknown as RouterLike, "/api/organization/consultancy"),
+    [
+      "GET /api/organization/consultancy/cancelled",
+      "GET /api/organization/consultancy/cancelled/summary",
+      "GET /api/organization/consultancy/export/cancelled",
+      "GET /api/organization/consultancy/export/receivables",
+      "GET /api/organization/consultancy/export/students",
+      "GET /api/organization/consultancy/ledgers",
+      "GET /api/organization/consultancy/receivables",
+      "GET /api/organization/consultancy/receivables/summary",
+      "GET /api/organization/consultancy/reference-data",
+      "GET /api/organization/consultancy/students",
+      "GET /api/organization/consultancy/students/:studentId/fee",
+      "GET /api/organization/consultancy/students/:studentId/payment-form",
+      "GET /api/organization/consultancy/students/:studentId/payments/:entryId/files/:index",
+      "GET /api/organization/consultancy/students/:studentId/photo",
+      "GET /api/organization/consultancy/students/:studentId/remarks",
+      "GET /api/organization/consultancy/students/:studentId/statement",
+      "GET /api/organization/consultancy/students/summary",
+      "PATCH /api/organization/consultancy/ledgers/:ledgerId",
+      "POST /api/organization/consultancy/ledgers",
+      "POST /api/organization/consultancy/students/:studentId/entries/:entryId/reversal",
+      "POST /api/organization/consultancy/students/:studentId/payments",
+      "POST /api/organization/consultancy/students/:studentId/remarks",
+      "PUT /api/organization/consultancy/students/:studentId/fee",
     ].sort(),
   );
 });

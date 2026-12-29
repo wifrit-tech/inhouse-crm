@@ -1,5 +1,5 @@
 # Payment verification
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Accounts and Student portal
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Accounts and Student portal
 
 ## 1. What it does
 Students upload registration payment amount and proof through the existing private storage flow. Users with `payments:verify` review submitted proofs. Students see the status and rejection remarks and can submit a replacement after rejection.
@@ -31,6 +31,7 @@ Online details return `studentName`, `registrationId`, `amount`, `status`, `paid
 - Only an active same-organization user with effective `payments:verify` can decide; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
 - Registration confirmation is returned only after a VERIFIED registration payment.
 - A UTR that is already verified, or pending for another student or stage, is refused in any letter case. Two students submitting the same UTR at the same instant can both be pending; the unique index still stops the second approval.
+- Approval is refused with `UTR_ALREADY_USED` when the UTR is already on a [consultancy payment](consultancy.md) that was not reversed.
 - A registration proof is refused while the student has an open [payment link](razorpay-payments.md), or once registration is paid.
 - Online payments appear in the list as verified with `paidOnline: true` and need no review.
 - If no Admission employee can take an application, organization administrators are notified.
@@ -83,3 +84,4 @@ Use the test database only (`crm_permissions_test`) after it is set up. Verify a
 - 2026-12-26: UTR and payment date are now required for proofs, and reused UTRs are refused at upload. Added online payments through [Razorpay payment links](razorpay-payments.md).
 - 2026-12-27: Payment proofs are stored in Cloudinary instead of on the API server, and a student's own proof now opens in the browser instead of downloading.
 - 2026-12-27: Added View Details for online payments, and a proof viewer that shows the whole file, with zoom for images and Open in new tab. No migration.
+- 2026-12-29: A UTR used for a consultancy payment can no longer be approved for a registration payment. No migration.

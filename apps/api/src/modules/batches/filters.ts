@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 
 /** Several IDs arrive as one comma-separated value. */
-const idList = z
+export const idList = z
   .string()
   .trim()
   .transform((value) => [
@@ -67,9 +67,9 @@ export type BatchFilters = Omit<BatchListQuery, "page" | "pageSize">;
 export const istDay = (column: Prisma.Sql) =>
   Prisma.sql`(${column} + interval '330 minutes')::date`;
 
-const contains = (column: Prisma.Sql, search: string) =>
+export const contains = (column: Prisma.Sql, search: string) =>
   Prisma.sql`strpos(lower(coalesce(${column}, '')), ${search.toLowerCase()}) > 0`;
-const oneOf = (column: Prisma.Sql, values: readonly string[] | undefined) =>
+export const oneOf = (column: Prisma.Sql, values: readonly string[] | undefined) =>
   values?.length
     ? [Prisma.sql`${column} IN (${Prisma.join([...values])})`]
     : [];

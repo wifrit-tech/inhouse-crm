@@ -29,18 +29,70 @@ const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
  */
 const STAFF_PAGES: Record<string, PageRule> = {
   "/leads": { permissions: ["leads:read"] },
-  "/clash-leads": { allPermissions: ["leads:read", "leads:clash-view"], internalOnly: true },
+  "/clash-leads": {
+    allPermissions: ["leads:read", "leads:clash-view"],
+    internalOnly: true,
+  },
   "/leads/import": { permissions: ["leads:import"] },
-  "/leads/report": { allPermissions: ["leads:read", "reports:read"], internalOnly: true },
+  "/leads/report": {
+    allPermissions: ["leads:read", "reports:read"],
+    internalOnly: true,
+  },
   "/follow-ups": { permissions: ["leads:read"] },
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },
-  "/students": { roles: [ORG_ADMIN, "COUNSELLOR"], permissions: ["students:read"], internalOnly: true },
+  "/students": {
+    roles: [ORG_ADMIN, "COUNSELLOR"],
+    permissions: ["students:read"],
+    internalOnly: true,
+  },
   "/student-portal": { roles: [] },
-  "/batches": { allPermissions: ["batches:read"], internalOnly: true, wholeOrganization: true },
-  "/batches/apply": { allPermissions: ["batches:read", "batches:apply"], internalOnly: true, wholeOrganization: true },
-  "/payments": { permissions: ["payments:read", "payments:verify"], internalOnly: true },
-  "/organization": { permissions: ["branches:read", "colleges:read", "users:manage", "lookups:read"] },
+  "/batches": {
+    allPermissions: ["batches:read"],
+    internalOnly: true,
+    wholeOrganization: true,
+  },
+  "/batches/apply": {
+    allPermissions: ["batches:read", "batches:apply"],
+    internalOnly: true,
+    wholeOrganization: true,
+  },
+  "/consultancy/students": {
+    allPermissions: ["consultancy:students"],
+    internalOnly: true,
+  },
+  "/consultancy/receivables": {
+    allPermissions: ["consultancy:receivables"],
+    internalOnly: true,
+  },
+  "/consultancy/receivables/collect": {
+    allPermissions: ["consultancy:receivables", "consultancy:collect"],
+    internalOnly: true,
+  },
+  "/consultancy/receivables/statement": {
+    allPermissions: ["consultancy:receivables", "consultancy:statement"],
+    internalOnly: true,
+  },
+  "/consultancy/cancelled": {
+    allPermissions: ["consultancy:cancelled"],
+    internalOnly: true,
+  },
+  "/consultancy/cancelled/statement": {
+    allPermissions: ["consultancy:cancelled", "consultancy:statement"],
+    internalOnly: true,
+  },
+  "/payments": {
+    permissions: ["payments:read", "payments:verify"],
+    internalOnly: true,
+  },
+  "/organization": {
+    permissions: [
+      "branches:read",
+      "colleges:read",
+      "users:manage",
+      "lookups:read",
+    ],
+  },
   "/integrations": { roles: [ORG_ADMIN] },
   "/settings/security": { permissions: ["security:mfa", "security:sessions"] },
   "/platform": { roles: [ORG_ADMIN] },
@@ -55,17 +107,27 @@ export function isOrgAdmin(session: SessionInfo | null): boolean {
 }
 
 /** The API lets Admission accounts manage their own MFA and sessions without a permission. */
-export function canUseSecurity({ session, can }: Access, permission: "security:mfa" | "security:sessions"): boolean {
+export function canUseSecurity(
+  { session, can }: Access,
+  permission: "security:mfa" | "security:sessions",
+): boolean {
   return session?.user.role.toUpperCase() === "ADMISSION" || can(permission);
 }
 
-export function hasAnyPermission({ can }: Pick<Access, "can">, permissions: readonly string[]): boolean {
+export function hasAnyPermission(
+  { can }: Pick<Access, "can">,
+  permissions: readonly string[],
+): boolean {
   return permissions.some(can);
 }
 
 /** Clash Leads exists only in INTERNAL workspaces, whatever the user's role. */
 export function canViewClashes({ session, can }: Access): boolean {
-  return session?.workspaceType === "INTERNAL" && can("leads:read") && can("leads:clash-view");
+  return (
+    session?.workspaceType === "INTERNAL" &&
+    can("leads:read") &&
+    can("leads:clash-view")
+  );
 }
 
 export const BATCH_PERMISSION_LABELS: Record<string, string> = {
@@ -80,14 +142,56 @@ export const BATCH_PERMISSION_LABELS: Record<string, string> = {
 };
 
 /** Batches have no owner, so a permission counts only for the whole organization. Admins always have access. */
-export function canUseBatches({ session }: Pick<Access, "session">, ...permissions: string[]): boolean {
+export function canUseBatches(
+  { session }: Pick<Access, "session">,
+  ...permissions: string[]
+): boolean {
   if (session?.workspaceType !== "INTERNAL") return false;
-  return isOrgAdmin(session) || ["batches:read", ...permissions].every((permission) => session.permissions[permission] === "ALL");
+  return (
+    isOrgAdmin(session) ||
+    ["batches:read", ...permissions].every(
+      (permission) => session.permissions[permission] === "ALL",
+    )
+  );
+}
+
+const CONSULTANCY_PERMISSION_LABELS: Record<string, string> = {
+  "consultancy:students": "Student List",
+  "consultancy:receivables": "Fees Receivable",
+  "consultancy:cancelled": "Cancelled Students",
+  "consultancy:edit-fee": "Edit Fee",
+  "consultancy:remarks": "Remarks",
+  "consultancy:collect": "Collect Fee",
+  "consultancy:concession": "Give Concession",
+  "consultancy:statement": "View Statement and Receipt",
+  "consultancy:reverse": "Reverse Entry",
+  "consultancy:export": "Export",
+  "consultancy:manage-ledgers": "Manage Ledgers",
+};
+
+/** Admission staff never have access. The API limits counsellors to their own students. */
+export function canUseConsultancy(
+  { session }: Pick<Access, "session">,
+  ...permissions: string[]
+): boolean {
+  if (
+    session?.workspaceType !== "INTERNAL" ||
+    session.user.role.toUpperCase() === "ADMISSION"
+  )
+    return false;
+  return (
+    isOrgAdmin(session) ||
+    permissions.every(
+      (permission) => (session.permissions[permission] ?? "NONE") !== "NONE",
+    )
+  );
 }
 
 /** The name shown on the roles screens. Other permissions are shown by their code. */
 export function permissionLabel(permission: string): string {
   if (permission === "leads:clash-view") return "Clash Leads: View";
+  const consultancyLabel = CONSULTANCY_PERMISSION_LABELS[permission];
+  if (consultancyLabel) return `Consultancy: ${consultancyLabel}`;
   const batchLabel = BATCH_PERMISSION_LABELS[permission];
   return batchLabel ? `Batch: ${batchLabel}` : permission;
 }
@@ -105,9 +209,21 @@ export function canOpenPath(access: Access, path: string): boolean {
   if (role === "STUDENT") return STUDENT_PAGES.includes(page);
   if (role === "ADMISSION" && page === "/settings/security") return true;
 
-  const { permissions, allPermissions, roles, internalOnly, wholeOrganization } = STAFF_PAGES[page]!;
+  const {
+    permissions,
+    allPermissions,
+    roles,
+    internalOnly,
+    wholeOrganization,
+  } = STAFF_PAGES[page]!;
   if (internalOnly && session.workspaceType !== "INTERNAL") return false;
   if (roles && !roles.includes(role)) return false;
-  if (allPermissions && !(wholeOrganization ? canUseBatches(access, ...allPermissions) : allPermissions.every(access.can))) return false;
+  if (
+    allPermissions &&
+    !(wholeOrganization
+      ? canUseBatches(access, ...allPermissions)
+      : allPermissions.every(access.can))
+  )
+    return false;
   return !permissions || hasAnyPermission(access, permissions);
 }

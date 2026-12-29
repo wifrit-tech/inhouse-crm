@@ -69,6 +69,11 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "Notification",
   "LeadAssignmentCursor",
   "FieldBinding",
+  "ConsultancyAccount",
+  "ConsultancyLedger",
+  "ConsultancyEntry",
+  "ConsultancyRemark",
+  "ConsultancyReceiptCounter",
 ] as const;
 export const CRM_ROLES = [
   "CRM_ORGANIZATION_ADMIN",
@@ -113,6 +118,20 @@ export const BATCH_ACTION_PERMISSIONS = [
   "batches:remove-students",
   "batches:apply",
   "batches:export",
+] as const;
+/** Consultancy fees. Three pages, then the actions on them. INTERNAL workspaces only. */
+export const CONSULTANCY_PERMISSIONS = [
+  "consultancy:students",
+  "consultancy:receivables",
+  "consultancy:cancelled",
+  "consultancy:edit-fee",
+  "consultancy:remarks",
+  "consultancy:collect",
+  "consultancy:concession",
+  "consultancy:statement",
+  "consultancy:reverse",
+  "consultancy:export",
+  "consultancy:manage-ledgers",
 ] as const;
 export const CRM_PERMISSIONS = [
   "leads:read",
@@ -159,6 +178,7 @@ export const CRM_PERMISSIONS = [
   "batches:read",
   "batches:manage",
   ...BATCH_ACTION_PERMISSIONS,
+  ...CONSULTANCY_PERMISSIONS,
 ] as const;
 
 export type CrmPermission = (typeof CRM_PERMISSIONS)[number];

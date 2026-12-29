@@ -474,10 +474,11 @@ export const studentsApi = {
     apiRequest(`/api/organization/students/${studentId}/payment-links/${linkId}/${action}`, {
       method: "POST",
     }),
-  cancelRegistration: (studentId: string, reason: string) =>
+  /** `confirmPaid` is needed for a student who has paid. */
+  cancelRegistration: (studentId: string, reason: string, confirmPaid: boolean) =>
     apiRequest(`/api/organization/students/${studentId}/cancel-registration`, {
       method: "POST",
-      body: { reason },
+      body: { reason, confirmPaid },
     }),
   restoreRegistration: (studentId: string) =>
     apiRequest(`/api/organization/students/${studentId}/restore-registration`, {

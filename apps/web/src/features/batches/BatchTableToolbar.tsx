@@ -37,8 +37,11 @@ function Menu({ label, icon, disabled, children }: { label: string; icon: React.
   );
 }
 
-export function BatchTableToolbar<T>({ list, columns, hidden, onHidden, conditions, total, canExport, children }: {
-  list: "batches" | StudentListName;
+export function BatchTableToolbar<T>({ list, exportFile, columns, hidden, onHidden, conditions, total, canExport, children }: {
+  /** The Batch list to export. */
+  list?: "batches" | StudentListName;
+  /** Used instead of `list` by other modules that share this toolbar. */
+  exportFile?: { name: string; path: (query: BatchQuery) => string };
   columns: BatchColumn<T>[];
   hidden: string[];
   onHidden: (hidden: string[]) => void;
@@ -55,7 +58,9 @@ export function BatchTableToolbar<T>({ list, columns, hidden, onHidden, conditio
     setExporting(true);
     try {
       const shown = optional.filter(({ key }) => !hidden.includes(key)).flatMap(({ key, exportKeys }) => exportKeys ?? [key]);
-      await saveBlob(batchesApi.exportPath(list, { ...conditions, format, columns: shown.join(",") }), `batch-${list}.${format}`);
+      const query = { ...conditions, format, columns: shown.join(",") };
+      if (exportFile) await saveBlob(exportFile.path(query), `${exportFile.name}.${format}`);
+      else if (list) await saveBlob(batchesApi.exportPath(list, query), `batch-${list}.${format}`);
     } catch (error) {
       toast.error("Export failed", errorText(error));
     } finally {

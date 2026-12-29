@@ -1,5 +1,5 @@
 # Accounts portal
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Accounts Department
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Accounts Department
 
 ## 1. What it does
 Gives Accounts staff their own workspace at `/accounts-portal` with a Dashboard and a Payments & Verification Queue. Student Fee Profiles is shown in the menu as "Coming soon" and has no page.
@@ -41,3 +41,4 @@ Student Fee Profiles (installments and due dates) needs new tables and a separat
 - 2026-12-26: Added online payments and the notification bell.
 - 2026-12-27: Added View Details, the proof viewer and live refresh.
 - 2026-12-28: The sidebar links to the shared `/batches` pages when an Admin has granted batch permissions.
+- 2026-12-29: The sidebar links to the [Consultancy](consultancy.md) pages when an Admin has granted consultancy permissions.

@@ -2,6 +2,7 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { handoffVerifiedStudent } from "../admissions/payment-handoff.js";
+import { isUtrInConsultancy, lockUtr } from "../consultancy/utr.js";
 
 type Decision = "VERIFIED" | "REJECTED";
 export const canUserDecidePayment = (role: string | undefined, scope: string) =>
@@ -311,6 +312,13 @@ export const verifyPayment = (input: {
       );
     const normalizedUtr = input.utr?.trim();
     if (input.decision === "VERIFIED" && normalizedUtr) {
+      await lockUtr(tx, input.organizationId, normalizedUtr);
+      if (await isUtrInConsultancy(tx, input.organizationId, normalizedUtr))
+        throw new ApiError(
+          409,
+          "UTR_ALREADY_USED",
+          "This UTR has already been used for a consultancy payment.",
+        );
       const duplicate = await tx.payment.findFirst({
         where: {
           organizationId: input.organizationId,

@@ -27,6 +27,7 @@ import {
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
 import { batchLinks } from "@/features/batches/nav";
+import { consultancyLinks } from "@/features/consultancy/nav";
 import { canOpenPath } from "@/lib/nav-access";
 import { Badge } from "@/components/ui/Badge";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -140,8 +141,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       title: "Batch",
       items: batchLinks({ session }, "/batches").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
     };
+    const consultancyGroup: NavGroup = {
+      title: "Accounts – Consultancy",
+      items: consultancyLinks({ session }).map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
+    };
     const organization = navGroups.length - 1;
-    return [...navGroups.slice(0, organization), batchGroup, ...navGroups.slice(organization)]
+    return [...navGroups.slice(0, organization), consultancyGroup, batchGroup, ...navGroups.slice(organization)]
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),

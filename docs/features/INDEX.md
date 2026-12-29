@@ -18,6 +18,7 @@
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
 | Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
+| Consultancy fees (Student Consultancy List, Fees Receivable, Cons Fee, Manage Ledgers, Statement, Cancelled Students) | Built, not live yet | `/api/organization/consultancy/*` | [Consultancy fees](consultancy.md) |
 | Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
 | Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads, Lead Report and reminders), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |

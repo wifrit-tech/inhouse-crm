@@ -187,7 +187,10 @@ studentStaffRouter.post(
   asyncRoute(async (req, res) => {
     const a = await allowed(req, "students:write");
     const body = z
-      .object({ reason: z.string().trim().min(1).max(1000) })
+      .object({
+        reason: z.string().trim().min(1).max(1000),
+        confirmPaid: z.boolean().optional(),
+      })
       .strict()
       .safeParse(req.body);
     if (!body.success)
@@ -202,6 +205,7 @@ studentStaffRouter.post(
         a,
         String(req.params.studentId),
         body.data.reason,
+        body.data.confirmPaid,
       ),
     );
     sendResponse(res, 200, "Student registration cancelled.", result);
