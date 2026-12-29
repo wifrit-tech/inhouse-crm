@@ -24,7 +24,7 @@ Create body: `{"category":"DOC_TYPE","code":"PASSPORT","label":"Passport","sortO
 - Codes are unique within an organization and category.
 - Inactive values are omitted by default; `includeInactive=true` includes them.
 - Create, update, and deactivation and their audit entries commit in one tenant transaction.
-- Existing database schema is used without migrations or seeded values.
+- Existing database schema is used without migrations or seeded values, except that `branch_type` gets "Counsellor" from migration `20261227120000_branch_opening_date_type`. It fills the Branch Type list and needs no field binding.
 
 ## 6. Error cases
 `400` invalid fields or category; `401` missing or expired session; `403` workspace or permission restriction; `404` value outside the organization or absent; `409` duplicate category/code.

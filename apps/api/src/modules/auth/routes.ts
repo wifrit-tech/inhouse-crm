@@ -1,4 +1,4 @@
-﻿import { Router, type Request } from "express";
+﻿import { Router, type Request, type Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import QRCode from "qrcode";
 import {
@@ -8,17 +8,22 @@ import {
   loginSchema,
   mfaCodeSchema,
   mfaDisableSchema,
+  PASSWORD_HINT,
   passwordSchema,
   tokenPasswordSchema,
 } from "@crm/shared";
 import {
+  clearLinkCookie,
   clearSessionCookies,
+  INVITE_LINK_COOKIE,
   MFA_COOKIE,
   REFRESH_COOKIE,
+  RESET_LINK_COOKIE,
+  setLinkCookie,
   setMfaCookie,
   setSessionCookies,
 } from "../../lib/cookies.js";
-import { challengeToken } from "../../lib/tokens.js";
+import { challengeToken, env } from "../../lib/tokens.js";
 import { prisma, tenantPrisma } from "../../lib/prisma.js";
 import {
   requireAuth,
@@ -199,8 +204,43 @@ authRouter.post("/logout", async (req, res) => {
     .status(200)
     .json({ ok: true, message: "Organization logout successful." });
 });
+// Opening an emailed link must not use up the stricter sign-in limit above.
+const linkLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+/**
+ * Emailed links arrive here first. The token moves into a short-lived HttpOnly cookie and the browser goes on to
+ * a clean address. The token is only checked, never used up, and is never logged or put in the next address.
+ */
+const openEmailLink = (page: string, type: "INVITATION" | "PASSWORD_RESET", cookie: string) =>
+  async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
+    let result = "";
+    try {
+      const usable = token.length >= 32 && token.length <= 512 && (await service.isEmailLinkUsable(token, type));
+      if (!usable) result = "?link=invalid";
+    } catch {
+      // Always redirect: the shared error reply repeats the request address, which still holds the token here.
+      result = "?link=unavailable";
+    }
+    if (result) clearLinkCookie(res, cookie);
+    else setLinkCookie(res, cookie, token);
+    res.redirect(303, `${env.FRONTEND_URL}${page}${result}`);
+  };
+/** The token comes from the link cookie. A token in the request still works for existing API clients. */
+const withLinkToken = (req: Request, cookie: string) => ({
+  ...req.body,
+  token: req.body?.token || req.cookies?.[cookie],
+});
+authRouter.get("/accept-invite/open", linkLimiter, openEmailLink("/accept-invite", "INVITATION", INVITE_LINK_COOKIE));
+authRouter.get("/reset-password/open", linkLimiter, openEmailLink("/reset-password", "PASSWORD_RESET", RESET_LINK_COOKIE));
 authRouter.post("/accept-invite", limiter, async (req, res) => {
-  const input = parse(tokenPasswordSchema, req.body);
+  const input = parse(tokenPasswordSchema, withLinkToken(req, INVITE_LINK_COOKIE));
   if (!input) {
     res
       .status(400)
@@ -217,6 +257,7 @@ authRouter.post("/accept-invite", limiter, async (req, res) => {
       input.password,
       meta(req),
     );
+    clearLinkCookie(res, INVITE_LINK_COOKIE);
     setSessionCookies(res, session.accessToken, session.refreshToken);
     sendResponse(res, 200, "Invitation accepted successfully.", {
       tokenType:
@@ -260,7 +301,7 @@ authRouter.post("/forgot-password", limiter, async (req, res) => {
     });
 });
 authRouter.post("/reset-password", limiter, async (req, res) => {
-  const input = parse(tokenPasswordSchema, req.body);
+  const input = parse(tokenPasswordSchema, withLinkToken(req, RESET_LINK_COOKIE));
   if (!input) {
     res
       .status(400)
@@ -273,6 +314,7 @@ authRouter.post("/reset-password", limiter, async (req, res) => {
   }
   try {
     await service.resetPassword(input.token, input.password);
+    clearLinkCookie(res, RESET_LINK_COOKIE);
     clearSessionCookies(res);
     res.status(200).json({ ok: true, message: "Password reset successfully." });
   } catch {
@@ -313,7 +355,7 @@ authRouter.post(
     if (!channel && !passwordSchema.safeParse(password).success) {
       res.status(400).json({
         error: "VALIDATION_ERROR",
-        message: "Use 12 to 72 characters with an uppercase letter, a lowercase letter, a number and a special character.",
+        message: `Choose a stronger password. ${PASSWORD_HINT}`,
       });
       return;
     }

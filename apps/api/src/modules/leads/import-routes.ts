@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import Busboy from "busboy";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -64,6 +65,8 @@ const actor = (req: Request) => {
     userAgent: req.get("user-agent")?.slice(0, 500),
   } as const;
 };
+
+const fileHash = (file: Buffer) => createHash("sha256").update(file).digest("hex");
 
 export const registrationAccess: RequestHandler = (req, _res, next) => {
   if ((req as AuthRequest).workspaceType !== "INTERNAL") {
@@ -306,6 +309,7 @@ crmLeadImportRouter.post(
     const result = await queueLeadImport({
       actor: currentActor,
       sourceFileName: safeFileName,
+      fileHash: fileHash(upload.file),
       parsedRows: parsed.rows,
       headers: parsed.headers,
       warnings: parsed.warnings,
@@ -362,6 +366,7 @@ crmLeadImportRouter.post(
     const result = await createDynamicLeadImportDraft({
       actor: actor(req),
       sourceFileName: safeFileName,
+      fileHash: fileHash(upload.file),
       headers: parsed.headers,
       rows: parsed.rows,
       warnings: parsed.warnings,

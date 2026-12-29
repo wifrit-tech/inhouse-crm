@@ -25,6 +25,7 @@ function isCancelled(r: StudentDetail | null | undefined): boolean {
   return s === "CANCELLED" || s === "CANCELED";
 }
 import type { StudentDetail, StudentDocument } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function StudentsStaffPage() {
   const toast = useToast();
@@ -53,42 +54,42 @@ export default function StudentsStaffPage() {
   const [busyAction, setBusyAction] = useState(false);
   const [reviewingId, setReviewingId] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const res = await studentsApi.listStaff({ search: search.trim() || undefined, page: 1, pageSize: 40 });
-      setRows(unwrapList<StudentDetail>(res).items);
+      if (run.isCurrent()) setRows(unwrapList<StudentDetail>(res).items);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load students", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [search, toast]);
 
+  const reload = useLiveData(load);
+
   useEffect(() => {
-    load();
     studentsApi
       .countries()
       .then((r) => setCountries(unwrapList<{ id: string; name: string }>(r).items))
       .catch(() => setCountries([]));
-  }, [load]);
+  }, []);
 
-  const openStudent = async (row: StudentDetail) => {
-    setActive(row);
+  const activeId = active?.id;
+  const loadActive = useCallback(async (run: LiveRun) => {
+    if (!activeId) return;
     try {
-      const res = await studentsApi.getStaff(row.id);
-      const detail = unwrapData<StudentDetail>(res);
-      // Detail payload has no status/cancelledAt — preserve list-row status.
-      setActive({
-        ...row,
-        ...detail,
-        status: detail.status ?? row.status,
-        registrationCancelled: isCancelled(detail) || isCancelled(row),
-      });
+      const detail = unwrapData<StudentDetail>(await studentsApi.getStaff(activeId));
+      if (run.isCurrent()) setActive((row) => row && { ...row, ...detail, status: detail.status ?? row.status });
     } catch {
       // keep summary row
     }
-  };
+  }, [activeId]);
+  const reloadActive = useLiveData(loadActive, Boolean(activeId));
+  // Only the list says whether a registration is cancelled.
+  const activeRow = rows.find((row) => row.id === activeId) ?? active;
+  const activeCancelled = isCancelled(activeRow);
 
   const handleCancel = async () => {
     if (!active || !cancelReason.trim()) {
@@ -101,8 +102,8 @@ export default function StudentsStaffPage() {
       toast.success("Registration cancelled");
       setCancelOpen(false);
       setCancelReason("");
-      load();
-      openStudent(active);
+      void reload();
+      void reloadActive();
     } catch (err) {
       toast.error("Cancel failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -116,8 +117,8 @@ export default function StudentsStaffPage() {
     try {
       await studentsApi.restoreRegistration(active.id);
       toast.success("Registration restored");
-      load();
-      openStudent(active);
+      void reload();
+      void reloadActive();
     } catch (err) {
       toast.error("Restore failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -136,7 +137,7 @@ export default function StudentsStaffPage() {
     try {
       await studentsApi.reviewDocument(active.id, doc.id, { decision, reason: reason || undefined });
       toast.success(`Document ${decision.toLowerCase()}`);
-      openStudent(active);
+      void reloadActive();
     } catch (err) {
       toast.error("Review failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -247,7 +248,7 @@ export default function StudentsStaffPage() {
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}
-        onRowClick={openStudent}
+        onRowClick={setActive}
       />
 
       <Drawer
@@ -255,13 +256,13 @@ export default function StudentsStaffPage() {
         onClose={() => setActive(null)}
         title={active?.fullName || active?.name || [active?.firstName, active?.lastName].filter(Boolean).join(" ") || "Student"}
         subtitle={active?.phone || ""}
-        headerExtra={<StatusBadge status={isCancelled(active) ? "CANCELLED" : active?.status} />}
+        headerExtra={<StatusBadge status={activeCancelled ? "CANCELLED" : activeRow?.status} />}
         width="lg"
       >
         {active && (
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
-              {isCancelled(active)
+              {activeCancelled
                 ? isAdmin && (
                     <Button size="sm" variant="soft" loading={busyAction} icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={handleRestore}>
                       Restore Registration
@@ -283,7 +284,7 @@ export default function StudentsStaffPage() {
                     try {
                       await studentsApi.uploadAdmissionLetter(active.id, f);
                       toast.success("Admission letter uploaded");
-                      openStudent(active);
+                      void reloadActive();
                     } catch (err) {
                       toast.error("Upload failed", err instanceof Error ? err.message : "Error");
                     }
@@ -295,8 +296,8 @@ export default function StudentsStaffPage() {
             <PaymentLinkPanel
               key={active.id}
               student={active}
-              canManage={canReviewDocs && !isCancelled(active)}
-              onChanged={() => openStudent(active)}
+              canManage={canReviewDocs && !activeCancelled}
+              onChanged={reloadActive}
             />
 
             <div className="space-y-3">

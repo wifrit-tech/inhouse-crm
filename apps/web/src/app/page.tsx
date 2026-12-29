@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -19,6 +19,7 @@ import { admissionsApi, leadsApi, paymentsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { LeadDashboardScreen } from "@/features/leads/LeadDashboardScreen";
 import { canOpenPath, hasAnyPermission, isLeadManager } from "@/lib/nav-access";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function DashboardPage() {
   const auth = useAuth();
@@ -31,33 +32,36 @@ export default function DashboardPage() {
   const [admOverview, setAdmOverview] = useState<Record<string, number>>({});
   const [payCounts, setPayCounts] = useState<Record<string, number>>({});
 
-  useEffect(() => {
-    if (!session || opensLeadDashboard) return;
+  useLiveData(useCallback(async (run: LiveRun) => {
+    const loads: Array<Promise<unknown>> = [];
     if (showLeadStats) {
-      leadsApi
+      loads.push(leadsApi
         .stats()
         .then((res) => {
+          if (!run.isCurrent()) return;
           const s = unwrapData<Record<string, unknown>>(res) || {};
           setLeadStats((s.summary as Record<string, number>) || (s as Record<string, number>));
         })
-        .catch(() => {});
+        .catch(() => {}));
     }
     if (showApplications) {
-      admissionsApi
+      loads.push(admissionsApi
         .overview()
         .then((res) => {
+          if (!run.isCurrent()) return;
           const o = unwrapData<Record<string, unknown>>(res) || {};
           setAdmOverview({ total: Number(o.total || 0), ...(o.statusSummary as Record<string, number> | undefined) });
         })
-        .catch(() => {});
+        .catch(() => {}));
     }
     if (showPayments) {
-      paymentsApi
+      loads.push(paymentsApi
         .counts()
-        .then((res) => setPayCounts((unwrapData<Record<string, number>>(res)) || {}))
-        .catch(() => {});
+        .then((res) => { if (run.isCurrent()) setPayCounts(unwrapData<Record<string, number>>(res) || {}); })
+        .catch(() => {}));
     }
-  }, [session, showApplications, showLeadStats, showPayments, opensLeadDashboard]);
+    await Promise.all(loads);
+  }, [showApplications, showLeadStats, showPayments]), Boolean(session) && !opensLeadDashboard);
 
   const modules = [
     {

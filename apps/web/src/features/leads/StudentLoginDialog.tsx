@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi } from "@/lib/api";
-import { formatDateTime, passwordPolicyError } from "@/lib/cn";
+import { formatDateTime } from "@/lib/cn";
+import { PASSWORD_HINT, passwordPolicyError } from "@crm/shared/password";
 import type { LeadRecord, LeadStudent, StudentLoginChannel } from "@/lib/types";
 
 interface StudentLoginDialogProps {
@@ -123,7 +124,7 @@ export function StudentLoginDialog({ lead, student, canSet, onClose, onChanged }
               <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
                 <Input
                   label="Temporary Password"
-                  hint="At least 12 characters with uppercase, lowercase, a number and a special character."
+                  hint={PASSWORD_HINT}
                   autoComplete="off"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

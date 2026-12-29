@@ -13,7 +13,8 @@
         "seed:admission-lookups:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/admissions/seed-existing-lookups.js",
         "seed:lead-manager-role:local": "npm run build && node --env-file=../../apps/api/.env dist/lib/access/seed-existing-lead-manager-role.js",
         "seed:lead-sources:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/leads/seed-existing-sources.js",
-        "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js"
+        "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js",
+        "migrate:local-files": "npm run build && node dist/modules/student/migrate-local-files.js"
     },
     "dependencies": {
         "@crm/shared": "*",
@@ -31,11 +32,13 @@
         "jsonwebtoken": "^9.0.3",
         "multer": "^2.5.0",
         "nodemailer": "^10.2.0",
+        "pdfkit": "^0.21.0",
         "pg": "^8.23.0",
         "qrcode": "^1.5.4",
         "razorpay": "^2.9.9",
         "swagger-jsdoc": "^6.3.0",
         "swagger-ui-express": "^5.0.1",
+        "write-excel-file": "^4.1.23",
         "zod": "^4.6.0"
     },
     "devDependencies": {
@@ -47,6 +50,7 @@
         "@types/jsonwebtoken": "^9.0.10",
         "@types/multer": "^2.3.0",
         "@types/nodemailer": "^8.0.2",
+        "@types/pdfkit": "^0.17.7",
         "@types/pg": "^8.15.0",
         "@types/qrcode": "^1.5.6",
         "@types/swagger-jsdoc": "^6.0.4",

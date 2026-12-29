@@ -138,6 +138,23 @@ export const checkPaymentLink = async (
   return syncPaymentLink(actor.organizationId, linkId, { actorUserId: actor.userId, gateway });
 };
 
+/** For a student returning from Razorpay. It is always their own latest link, so the request names none. */
+export const checkOwnPaymentLink = async (
+  organizationId: string,
+  userId: string,
+  gateway: PaymentLinkGateway = razorpayGateway,
+) => {
+  const link = await tenantTransaction(organizationId, (tx) =>
+    tx.paymentLink.findFirst({
+      where: { organizationId, razorpayLinkId: { not: null }, student: { userId } },
+      orderBy: { createdAt: "desc" },
+      select: paymentLinkSelect,
+    }));
+  if (!link) throw new ApiError(404, "NOT_FOUND", "Payment link not found.");
+  // A closed link already has its result, so Razorpay is not asked again.
+  return link.status === "ACTIVE" ? syncPaymentLink(organizationId, link.id, { actorUserId: userId, gateway }) : toPublicPaymentLink(link);
+};
+
 export const cancelPaymentLink = async (
   actor: CounsellorActor,
   studentId: string,
@@ -172,8 +189,8 @@ export const findLinkByRazorpayId = async (razorpayLinkId: string, listOrganizat
 };
 
 /**
- * The only way a link changes after creation. The webhook, Check status and the background check all
- * call it. Razorpay's own record decides the result, and repeating a call changes nothing.
+ * The only way a link changes after creation. The webhook, Check status, a returning student and the
+ * background check all call it. Razorpay's own record decides the result, and repeating a call changes nothing.
  */
 export const syncPaymentLink = async (
   organizationId: string,

@@ -1,23 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { CheckCircle2, Clock3, FileText, GraduationCap } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 import { AdmissionApplicationsTable } from "@/features/admissions/AdmissionApplicationsTable";
 
 type Overview = { totalApplications: number; underReview: number; letterReceived: number; pendingDocs: number };
 
 export default function AdmissionPortalDashboardPage() {
   const [overview, setOverview] = useState<Overview>({ totalApplications: 0, underReview: 0, letterReceived: 0, pendingDocs: 0 });
-  useEffect(() => {
+  useLiveData(useCallback((run: LiveRun) =>
     admissionsApi.portalOverview().then((res) => {
+      if (!run.isCurrent()) return;
       const value = unwrapData<Partial<Overview>>(res) || {};
       setOverview({ totalApplications: Number(value.totalApplications || 0), underReview: Number(value.underReview || 0), letterReceived: Number(value.letterReceived || 0), pendingDocs: Number(value.pendingDocs || 0) });
-    }).catch(() => undefined);
-  }, []);
+    }).catch(() => undefined), []));
 
   return <>
     <PageHeader title="Admission Dashboard" subtitle="Review your assigned student applications and college decisions." />

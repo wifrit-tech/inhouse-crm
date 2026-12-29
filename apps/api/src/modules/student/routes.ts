@@ -1,9 +1,11 @@
 import { Router, type Request, type RequestHandler } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
+import { checkOwnPaymentLink } from "../payments/link-service.js";
 import * as service from "./service.js";
 import {
   getParsedStudentDocument,
@@ -11,9 +13,10 @@ import {
   parseStudentDocumentUpload,
 } from "./upload.js";
 import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
-import { sendStudentPreview } from "./upload.js";
+import { sendStoredFile } from "./stored-file.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { registrationLetterPdf } from "./registration-letter.js";
+import { listStudentUpdates, markStudentUpdatesSeen, updatesSeenSchema } from "./updates.js";
 
 export const studentRouter = Router();
 
@@ -127,6 +130,29 @@ studentRouter.get(
 );
 
 studentRouter.get(
+  "/me/updates",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Updates retrieved.", await listStudentUpdates(organizationId, userId));
+  }),
+);
+
+studentRouter.post(
+  "/me/updates/seen",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = updatesSeenSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "The updates could not be marked as seen. Refresh the page and try again.");
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Updates marked as seen.", await markStudentUpdatesSeen(organizationId, userId, new Date(parsed.data.through)));
+  }),
+);
+
+studentRouter.get(
   "/me/registration-letter",
   withTenant(),
   asyncRoute(async (req, res) => {
@@ -201,7 +227,7 @@ studentRouter.get(
           ? app?.visaFileKey
           : app?.letterFileKey;
     if (!key) throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentPreview(res, key, req.query.download === "1");
+    await sendStoredFile(res, key, req.query.download === "1");
   }),
 );
 
@@ -217,7 +243,7 @@ studentRouter.get(
     });
     if (!student?.ticketFileKey)
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStudentPreview(res, student.ticketFileKey, req.query.download === "1");
+    await sendStoredFile(res, student.ticketFileKey, req.query.download === "1");
   }),
 );
 
@@ -321,6 +347,30 @@ studentRouter.post(
   }),
 );
 
+const paymentCheckLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: "TOO_MANY_REQUESTS", message: "Your payment was checked several times. Wait a minute and try again." },
+  keyGenerator: (req) => {
+    const auth = (req as AuthRequest).auth;
+    return auth ? `${auth.organizationId}:${auth.userId}` : ipKeyGenerator(req.ip ?? "unknown");
+  },
+});
+
+/** Reads nothing from the request: Razorpay's own record decides the result. */
+studentRouter.post(
+  "/me/payment-link/check",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const { organizationId, userId } = actor(req);
+    sendResponse(res, 200, "Payment status checked.", await checkOwnPaymentLink(organizationId, userId));
+  }),
+);
+
 studentRouter.get(
   "/me/documents/:id/file",
   withTenant(),
@@ -342,7 +392,7 @@ studentRouter.get(
 studentRouter.get(
   "/me/payments/:id/proof",
   withTenant(),
-  asyncRoute(async (req, res, next) => {
+  asyncRoute(async (req, res) => {
     requireInternalWorkspace(req);
     const { organizationId, userId } = actor(req);
     const file = await service.getStudentFile(
@@ -351,11 +401,8 @@ studentRouter.get(
       "payment",
       String(req.params.id),
     );
-    if (!("path" in file) || typeof file.path !== "string")
+    if (!("proofFileKey" in file))
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    res.type("application/octet-stream");
-    res.download(file.path, "payment-proof", (error) => {
-      if (error) next(error);
-    });
+    await sendStoredFile(res, file.proofFileKey);
   }),
 );

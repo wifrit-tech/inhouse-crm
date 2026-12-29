@@ -32,6 +32,10 @@ export class ApiError extends Error implements ApiErrorShape {
   }
 }
 
+/** True when an emailed invitation or reset link is expired, already used or incomplete. */
+export const isBadLinkError = (error: unknown) =>
+  error instanceof ApiError && ["INVALID_LINK", "VALIDATION_ERROR"].includes(error.code ?? "");
+
 export interface ApiEnvelope<T = unknown> {
   success?: boolean;
   statusCode?: number;

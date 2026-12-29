@@ -7,6 +7,7 @@ import { CreditCard, LayoutDashboard, LogOut, UserCheck, Wallet } from "lucide-r
 import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Badge } from "@/components/ui/Badge";
+import { batchLinks } from "@/features/batches/nav";
 import { cn } from "@/lib/cn";
 
 const items = [
@@ -20,6 +21,8 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
   const { session, loading, logout } = useAuth();
   const allowed =
     session?.workspaceType === "INTERNAL" && session.user.role.toUpperCase() === "ACCOUNTS";
+  // These open the shared Batch pages, and only when an Organization Admin has allowed them.
+  const batchItems = batchLinks({ session }, "/batches");
   const title = items.find(({ href }) => href === pathname)?.label ?? "Dashboard";
 
   useEffect(() => {
@@ -64,6 +67,13 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
               </Link>
             );
           })}
+          {batchItems.length > 0 && <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Batch</p>}
+          {batchItems.map(({ label, href, icon: Icon }) => (
+            <Link key={href} href={href} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50">
+              <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+              <span>{label}</span>
+            </Link>
+          ))}
           <div
             aria-disabled="true"
             className="flex w-full cursor-not-allowed items-start gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-400"

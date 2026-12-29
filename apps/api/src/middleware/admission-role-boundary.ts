@@ -8,6 +8,7 @@ export const isAdmissionRoleSecurityApiAllowed = (method: string, path: string) 
   if (method === "POST" && ["/api/auth/login", "/api/auth/mfa/verify", "/api/auth/refresh", "/api/auth/logout", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/change-password"].includes(path)) return true;
   if (method === "POST" && ["/api/auth/mfa/setup", "/api/auth/mfa/confirm", "/api/auth/mfa/disable"].includes(path)) return true;
   if (method === "GET" && ["/api/auth/me", "/api/auth/mfa", "/api/auth/sessions"].includes(path)) return true;
+  if (method === "GET" && ["/api/auth/accept-invite/open", "/api/auth/reset-password/open"].includes(path)) return true;
   return method === "DELETE" && (path === "/api/auth/sessions" || /^\/api\/auth\/sessions\/[^/]+$/.test(path));
 };
 
@@ -25,6 +26,21 @@ const isAdmissionAgentStudentApiAllowed = (method: string, path: string) => {
   return method === "PATCH" && /^\/api\/organization\/admissions\/agent-students\/[^/]+$/.test(path);
 };
 
+/**
+ * The Batch module. Passing here gives no access: each route then needs the batch permissions an Organization Admin
+ * granted to that employee. Permission history and the drawer's own batch route stay closed.
+ */
+const isAdmissionBatchApiAllowed = (method: string, path: string) => {
+  const base = "/api/organization/batches";
+  if (method === "GET") return [base, `${base}/summary`, `${base}/reference-data`].includes(path)
+    || /^\/api\/organization\/batches\/students\/(apply|assigned|final)$/.test(path)
+    || /^\/api\/organization\/batches\/students\/[^/]+\/files\/(invitation|visa|ticket)$/.test(path)
+    || /^\/api\/organization\/batches\/export\/(batches|apply|assigned|final)$/.test(path)
+    || /^\/api\/organization\/batches\/[^/]+\/(history|eligible-students)$/.test(path);
+  if (method === "POST") return path === base || /^\/api\/organization\/batches\/[^/]+\/students(\/remove)?$/.test(path);
+  return ["PUT", "DELETE"].includes(method) && /^\/api\/organization\/batches\/[^/]+$/.test(path);
+};
+
 export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionRoleSecurityApiAllowed(method, path)) return true;
   if (method === "GET" && path === "/api/csrf") return true;
@@ -40,6 +56,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   ].includes(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/colleges\/[^/]+\/applications$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/[^/]+$/.test(path)) return true;
+  if (method === "GET" && /^\/api\/organization\/admissions\/applications\/by-slug\/[^/]+$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/portal\/students\/[^/]+$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(status|exam|invitation|visa)$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/documents\/[^/]+\/review$/.test(path)) return true;
@@ -48,6 +65,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (method === "POST" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(letter|invitation\/file|visa\/file)$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket$/.test(path)) return true;
   if (isAdmissionAgentStudentApiAllowed(method, path)) return true;
+  if (isAdmissionBatchApiAllowed(method, path)) return true;
   return ["GET", "POST"].includes(method) && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket\/file$/.test(path);
 };
 

@@ -9,7 +9,7 @@ import type { PaymentLinkGateway, RemotePaymentLink } from "./razorpay-client.js
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
-const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRouter }, { paymentsRouter }, links, { sweepPaymentLinks }, { createIntegrationWebhookRouter }, { notifyCounsellorOfStudentLogin }, { savePreferences, addPaymentProof, getStudentPortal }] = await Promise.all([
+const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRouter }, { paymentsRouter }, links, { sweepPaymentLinks }, { createIntegrationWebhookRouter }, { notifyCounsellorOfStudentLogin }, { savePreferences, addPaymentProof, getStudentPortal }, { studentRouter }, { razorpayGateway, razorpayPayments, remotePaymentSchema }] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../lib/prisma.js"),
   import("../../lib/errors.js"),
@@ -20,6 +20,8 @@ const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRo
   import("../integrations/routes.js"),
   import("../notifications/service.js"),
   import("../student/service.js"),
+  import("../student/routes.js"),
+  import("./razorpay-client.js"),
 ]);
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 const orgA = randomUUID();
@@ -27,14 +29,19 @@ const orgB = randomUUID();
 const user = (organizationId: string, role: string, permissions: string[] = []) => ({ id: randomUUID(), organizationId, role, permissions });
 const write = ["students:read", "students:write"];
 const users = {
-  admin: user(orgA, "CRM_ORGANIZATION_ADMIN"),
+  admin: user(orgA, "CRM_ORGANIZATION_ADMIN", ["payments:read"]),
   counsellor: user(orgA, "COUNSELLOR", write),
   otherCounsellor: user(orgA, "COUNSELLOR", write),
   readOnly: user(orgA, "COUNSELLOR", ["students:read"]),
   accounts: user(orgA, "ACCOUNTS", ["payments:verify"]),
+  // Payment permissions given to these roles must not open online payment details.
+  payingCounsellor: user(orgA, "COUNSELLOR", ["payments:read", "payments:verify"]),
+  payingAdmission: user(orgA, "ADMISSION", ["payments:read"]),
+  payingBatch: user(orgA, "BATCH", ["payments:read"]),
+  foreignAccounts: user(orgB, "ACCOUNTS", ["payments:verify"]),
   admission: user(orgA, "ADMISSION", write),
   foreign: user(orgB, "COUNSELLOR", write),
-  foreignAdmin: user(orgB, "CRM_ORGANIZATION_ADMIN"),
+  foreignAdmin: user(orgB, "CRM_ORGANIZATION_ADMIN", ["payments:read"]),
 };
 type Who = keyof typeof users;
 const tokens = new Map<Who, string>();
@@ -80,6 +87,7 @@ app.use((req, _res, next) => {
 app.use("/api/webhooks", createIntegrationWebhookRouter({ razorpayWebhookSecret: webhookSecret, razorpay: { findLink: (id) => links.findLinkByRazorpayId(id, async () => [orgB, orgA]), syncLink: (organizationId, linkId) => links.syncPaymentLink(organizationId, linkId, { gateway }), logCode: () => undefined } }));
 app.use(express.json());
 app.use(cookieParser());
+app.use("/api/student", studentRouter);
 app.use("/api/organization/students", studentStaffRouter);
 app.use("/api/organization/payments", paymentsRouter);
 app.use(errorHandler);
@@ -97,6 +105,12 @@ const webhook = (linkId: string) => {
   return fetch(`${baseUrl}/webhooks/razorpay`, { method: "POST", headers: { "X-Razorpay-Signature": createHmac("sha256", webhookSecret).update(body).digest("hex") }, body });
 };
 
+const studentCookie = async (userId: string) => {
+  const familyId = randomUUID();
+  await inOrg(orgA, (tx) => tx.refreshToken.create({ data: { id: randomUUID(), userId, familyId, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) } }));
+  return `crm_access=${encodeURIComponent(accessToken({ userId, organizationId: orgA, role: "STUDENT" as never, sessionId: familyId }))}`;
+};
+
 let studentCount = 0;
 const addStudent = (options: { collegeId?: string; counsellorId?: string } = {}) => inOrg(orgA, async (tx) => {
   const id = randomUUID(), userId = randomUUID(), leadId = randomUUID();
@@ -106,7 +120,7 @@ const addStudent = (options: { collegeId?: string; counsellorId?: string } = {})
   await tx.lead.create({ data: { id: leadId, organizationId: orgA, ownerId: counsellorId, assignedToId: counsellorId, name: "Student", phone, ...place } });
   await tx.student.create({ data: { id, organizationId: orgA, userId, leadId, ...place, fullName: `Student ${phone}`, phone, registrationNo: id, registrationId: id } });
   if (options.collegeId) await tx.collegeApplication.create({ data: { organizationId: orgA, studentId: id, collegeId: options.collegeId, preference: 1 } });
-  return { id, userId };
+  return { id, userId, fullName: `Student ${phone}` };
 });
 const recordsFor = (studentId: string) => inOrg(orgA, async (tx) => ({
   payments: await tx.payment.findMany({ where: { studentId }, orderBy: { attemptNo: "asc" } }),
@@ -251,6 +265,104 @@ test("online registration payments", async (t) => {
     const listed = list.data.payments.find(({ studentId }) => studentId === student.id);
     assert.equal(listed?.paidOnline, true);
     assert.equal("paymentLink" in listed!, false);
+  });
+
+  await t.test("a returning student checks only their own latest link, whatever the address says", async (st) => {
+    st.mock.method(razorpayGateway, "fetch", gateway.fetch);
+    const [student, other, withoutLink] = [await addStudent(), await addStudent(), await addStudent()];
+    const link = await links.createPaymentLink(actor, student.id, 100, gateway);
+    const otherLink = await links.createPaymentLink(actor, other.id, 200, gateway);
+    const check = async (userId: string, query = "", body: unknown = {}) => {
+      const response = await fetch(`${baseUrl}/student/me/payment-link/check${query}`, { method: "POST", headers: { Cookie: await studentCookie(userId), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: response.status, data: ((await response.json()) as { data?: Record<string, unknown> }).data };
+    };
+    pay(otherLink.id);
+    const forged = await check(student.userId, `?payment=return&razorpay_payment_link_status=paid&razorpay_payment_id=pay_fake&razorpay_payment_link_id=plink_${otherLink.id}`, { linkId: otherLink.id, studentId: other.id, status: "PAID" });
+    assert.equal(forged.status, 200);
+    assert.deepEqual([forged.data?.id, forged.data?.status], [link.id, "ACTIVE"]);
+    assert.equal("razorpayLinkId" in forged.data!, false);
+    assert.equal((await recordsFor(student.id)).payments.length, 0);
+    assert.equal((await recordsFor(other.id)).links[0].status, "ACTIVE", "the other student's link was not checked");
+    assert.equal((await check(withoutLink.userId)).status, 404);
+    assert.equal((await fetch(`${baseUrl}/student/me/payment-link/check`, { method: "POST" })).status, 401);
+    await assert.rejects(links.checkOwnPaymentLink(orgB, student.userId, gateway), reasonIs("NOT_FOUND"));
+    for (const who of ["counsellor", "accounts", "admin"] as const)
+      assert.equal((await request(who, "/student/me/payment-link/check", "POST")).status, 404, who);
+
+    // The student's checks, the webhook and the counsellor's check arrive together.
+    pay(link.id);
+    const [first, second, ...rest] = await Promise.all([check(student.userId), check(student.userId), webhook(link.id), webhook(link.id), links.checkPaymentLink(actor, student.id, link.id, gateway), sync(link.id)]);
+    assert.deepEqual([first.data?.status, second.data?.status], ["PAID", "PAID"]);
+    assert.equal(rest.length, 4);
+    const records = await recordsFor(student.id);
+    assert.equal(records.payments.length, 1);
+    assert.equal(records.audits.filter((action: string) => action === "payment_link.paid").length, 1);
+    assert.equal(records.notices.filter(({ type }: { type: string }) => type === "payment.online_received").length, 1);
+
+    // Once settled, Razorpay is not asked again.
+    st.mock.method(razorpayGateway, "fetch", async () => { throw new Error("must not be called"); });
+    assert.equal((await check(student.userId)).data?.status, "PAID");
+    // One check was already made above. The limit is 12 a minute for each student.
+    for (let index = 0; index < 11; index += 1) assert.equal((await check(withoutLink.userId)).status, 404);
+    assert.equal((await check(withoutLink.userId)).status, 429);
+    assert.equal((await check(student.userId)).status, 200);
+  });
+
+  await t.test("online payment details are only for Accounts and the admin, and work without Razorpay or a UTR", async (st) => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 750.5, gateway);
+    pay(link.id);
+    await sync(link.id);
+    const { payments: [payment] } = await recordsFor(student.id);
+    const path = `/organization/payments/${payment.id}/online-details`;
+    const paidAt = new Date("2026-12-27T06:30:00.000Z");
+    let reply: () => unknown = () => ({ id: `pay_${link.id}`, method: "upi", created_at: paidAt.getTime() / 1000, email: "payer@test.invalid", contact: "+919999999999", vpa: "payer@bank", acquirer_data: { rrn: "412345678901" } });
+    const fetchPayment = st.mock.method(razorpayPayments, "fetch", async () => remotePaymentSchema.parse(reply()));
+    const details = async (who: Who) => {
+      const response = await request(who, path);
+      assert.equal(response.status, 200, who);
+      return ((await response.json()) as { data: Record<string, unknown> }).data;
+    };
+    for (const who of ["accounts", "admin"] as const)
+      assert.deepEqual(await details(who), {
+        studentName: student.fullName, registrationId: student.id,
+        amount: 750.5, status: "VERIFIED", paidAt: paidAt.toISOString(), method: "upi", razorpayPaymentId: `pay_${link.id}`, razorpayLinkId: `plink_${link.id}`,
+        bankReference: "412345678901", createdBy: "counsellor", razorpayReachable: true,
+      });
+
+    // A missing UTR or method is empty, not an error.
+    for (const acquirer_data of [undefined, null, [], {}, { rrn: null, auth_code: "123" }, { rrn: "" }]) {
+      reply = () => ({ created_at: paidAt.getTime() / 1000, acquirer_data });
+      const data = await details("accounts");
+      assert.deepEqual([data.bankReference, data.method, data.razorpayReachable], [null, null, true]);
+    }
+    reply = () => ({ method: "netbanking", acquirer_data: { bank_transaction_id: "BANK-1" } });
+    assert.equal((await details("accounts")).bankReference, "BANK-1");
+    reply = () => { throw new ApiError(502, "PAYMENT_SERVICE_UNAVAILABLE", "down"); };
+    const saved = await details("accounts");
+    assert.deepEqual([saved.razorpayReachable, saved.bankReference, saved.amount, saved.razorpayPaymentId], [false, null, 750.5, `pay_${link.id}`]);
+    assert.ok(saved.paidAt);
+
+    const calls = fetchPayment.mock.callCount();
+    for (const who of ["counsellor", "payingCounsellor", "admission", "payingAdmission", "payingBatch"] as const)
+      assert.equal((await request(who, path)).status, 403, who);
+    assert.equal((await fetch(`${baseUrl}${path}`, { headers: { Cookie: await studentCookie(student.userId) } })).status, 403, "student");
+    for (const who of ["foreignAccounts", "foreignAdmin"] as const) assert.equal((await request(who, path)).status, 404, who);
+    const proofPayment = await inOrg<{ id: string }>(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REMAINING", amount: 5, proofFileKey: "proof", attemptNo: 1, status: "PENDING" } }));
+    assert.equal((await request("accounts", `/organization/payments/${proofPayment.id}/online-details`)).status, 404);
+    assert.equal(fetchPayment.mock.callCount(), calls, "Razorpay is not asked for a refused request");
+  });
+
+  await t.test("the reads that screens repeat every 15 seconds never ask Razorpay", async (st) => {
+    const student = await addStudent();
+    const link = await links.createPaymentLink(actor, student.id, 100, gateway);
+    const refuse = async (): Promise<never> => { throw new Error("Razorpay must not be asked"); };
+    const mocks = [...(["create", "fetch", "cancel"] as const).map((name) => st.mock.method(razorpayGateway, name, refuse)), st.mock.method(razorpayPayments, "fetch", refuse)];
+    const portal = await fetch(`${baseUrl}/student/me`, { headers: { Cookie: await studentCookie(student.userId) } });
+    assert.equal(((await portal.json()) as { data: { paymentLink: { id: string } } }).data.paymentLink.id, link.id);
+    for (const [who, path] of [["counsellor", "/organization/students"], ["counsellor", `/organization/students/${student.id}`], ["accounts", "/organization/payments"], ["accounts", "/organization/payments/counts"]] as const)
+      assert.equal((await request(who, path)).status, 200, path);
+    assert.deepEqual(mocks.map(({ mock }) => mock.callCount()), [0, 0, 0, 0]);
   });
 
   await t.test("a wrong amount, currency, link or partial payment confirms nothing and alerts Accounts once", async () => {

@@ -7,6 +7,7 @@ import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { DateInput } from "@/components/ui/DateInput";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -14,6 +15,8 @@ import { admissionsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime, statusCodeOf } from "@/lib/cn";
+import { BatchPanel } from "./BatchPanel";
+import { OfficerNames } from "./OfficerNames";
 
 function toLocalInput(value?: string | null): string {
   if (!value) return "";
@@ -23,6 +26,7 @@ function toLocalInput(value?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 import type { AdmissionApplication, CollegeRecord, StudentDocument } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const APP_STATUSES = [
   "CREATED",
@@ -123,6 +127,8 @@ export function ApplicationDrawer({
   // Visa & Invitation state
   const [visaStatus, setVisaStatus] = useState("PENDING");
   const [invStatus, setInvStatus] = useState("PENDING");
+  const [entryDate, setEntryDate] = useState("");
+  const [visaDays, setVisaDays] = useState("");
 
   // Flight ticket state
   const [airline, setAirline] = useState("");
@@ -135,17 +141,23 @@ export function ApplicationDrawer({
 
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (id: string) => {
+  const load = useCallback(async (run: LiveRun) => {
+    if (!applicationId) return;
+    const background = run.kind === "background";
     try {
       const [aRes, asgRes, hRes, cRes] = await Promise.all([
-        admissionsApi.application(id),
+        admissionsApi.application(applicationId),
         // Assignment and replacement are not part of the Admission portal.
-        admissionPortalMode ? null : admissionsApi.assignees(id).catch(() => null),
-        admissionPortalMode ? null : admissionsApi.assignmentHistory(id).catch(() => null),
-        admissionPortalMode ? null : admissionsApi.colleges().catch(() => null),
+        admissionPortalMode || background ? null : admissionsApi.assignees(applicationId).catch(() => null),
+        admissionPortalMode ? null : admissionsApi.assignmentHistory(applicationId).catch(() => null),
+        admissionPortalMode || background ? null : admissionsApi.colleges().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       const data = unwrapData<AdmissionApplication>(aRes);
       setApp(data);
+      if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
+      // Someone may be typing in the fields below, so a background refresh leaves them alone.
+      if (background) return;
       setStatus(statusCodeOf(data.status) || "CREATED");
       setExamStatus(statusCodeOf(data.examStatus) || "PENDING");
       setExamResult(data.examResult || data.result || "");
@@ -155,6 +167,8 @@ export function ApplicationDrawer({
       setExamModeId(data.examMode?.id || "");
       setVisaStatus(statusCodeOf(data.visaStatus) || "PENDING");
       setInvStatus(statusCodeOf(data.invitationStatus) || "PENDING");
+      setEntryDate(data.invitationEntryDate?.slice(0, 10) || "");
+      setVisaDays(String(data.visaValidityDays ?? ""));
       // Backend student flight fields are flat (airline, ..., ticketStatus{code,label}).
       const st = data.student;
       setAirline(st?.airline || st?.flightTicket?.airline || "");
@@ -165,19 +179,17 @@ export function ApplicationDrawer({
       setTicketRef(st?.ticketRef || st?.flightTicket?.ticketRef || st?.flightTicket?.reference || "");
       setTicketStatus(statusCodeOf(st?.ticketStatus || st?.flightTicket?.status) || "PENDING");
       if (asgRes) setAssignees(unwrapList<{ id: string; name: string }>(asgRes).items);
-      if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
       if (cRes) setColleges(unwrapList<CollegeRecord>(cRes).items);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load application", err instanceof Error ? err.message : "Error");
     }
-  }, [admissionPortalMode, toast]);
+  }, [applicationId, admissionPortalMode, toast]);
 
   useEffect(() => {
-    if (applicationId) {
-      setTab("documents");
-      load(applicationId);
-    }
-  }, [applicationId, load]);
+    if (applicationId) setTab("documents");
+  }, [applicationId]);
+  const reload = useLiveData(load, Boolean(applicationId));
 
   const updateStatus = async () => {
     if (!app) return;
@@ -204,7 +216,7 @@ export function ApplicationDrawer({
       });
       toast.success("Application status updated");
       setStatusRemarks("");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Status update failed", err instanceof Error ? err.message : "Error");
@@ -227,7 +239,7 @@ export function ApplicationDrawer({
         ...(reason ? { reason } : {}),
       });
       toast.success("Document decision saved");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Review failed", err instanceof Error ? err.message : "Error");
@@ -244,7 +256,7 @@ export function ApplicationDrawer({
       await admissionsApi.updateStatus(app.id, { status: "APPLIED" });
       toast.success("Application submitted to college");
       setStatus("APPLIED");
-      await load(app.id);
+      await reload();
       onChanged();
     } catch (err) {
       toast.error("Application could not be submitted", err instanceof Error ? err.message : "Error");
@@ -266,7 +278,7 @@ export function ApplicationDrawer({
         ...(examRemarks.trim() ? { remarks: examRemarks.trim() } : {}),
       });
       toast.success("Exam / interview details saved");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Exam update failed", err instanceof Error ? err.message : "Error");
@@ -293,7 +305,7 @@ export function ApplicationDrawer({
         status: ticketStatus,
       });
       toast.success("Flight ticket updated");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Ticket update failed", err instanceof Error ? err.message : "Error");
@@ -307,7 +319,7 @@ export function ApplicationDrawer({
     try {
       await admissionsApi.assign(app.id, assigneeId);
       toast.success("Application assigned");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Assign failed", err instanceof Error ? err.message : "Error");
@@ -319,7 +331,7 @@ export function ApplicationDrawer({
     try {
       await admissionsApi.unassign(app.id);
       toast.success("Application unassigned");
-      load(app.id);
+      void reload();
       onChanged();
     } catch (err) {
       toast.error("Unassign failed", err instanceof Error ? err.message : "Error");
@@ -370,13 +382,14 @@ export function ApplicationDrawer({
         onChange={(e) => setInvStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
+      <DateInput label="Entry Date" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
       <Button
         size="sm"
         onClick={async () => {
           try {
-            await admissionsApi.updateInvitation(app.id, invStatus);
+            await admissionsApi.updateInvitation(app.id, invStatus, { entryDate: entryDate || null });
             toast.success("Invitation status updated");
-            load(app.id);
+            void reload();
             onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
@@ -396,7 +409,7 @@ export function ApplicationDrawer({
             try {
               await admissionsApi.uploadInvitationFile(app.id, f);
               toast.success("Invitation file uploaded");
-              load(app.id);
+              void reload();
               onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -428,13 +441,14 @@ export function ApplicationDrawer({
         onChange={(e) => setVisaStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
+      <Input label="Validity (days)" type="number" min={1} max={3650} step={1} value={visaDays} onChange={(e) => setVisaDays(e.target.value)} />
       <Button
         size="sm"
         onClick={async () => {
           try {
-            await admissionsApi.updateVisa(app.id, visaStatus);
+            await admissionsApi.updateVisa(app.id, visaStatus, { validityDays: visaDays ? Number(visaDays) : null });
             toast.success("Visa status updated");
-            load(app.id);
+            void reload();
             onChanged();
           } catch (err) {
             toast.error("Failed", err instanceof Error ? err.message : "Error");
@@ -454,7 +468,7 @@ export function ApplicationDrawer({
             try {
               await admissionsApi.uploadVisaFile(app.id, f);
               toast.success("Visa file uploaded");
-              load(app.id);
+              void reload();
               onChanged();
             } catch (err) {
               toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -485,6 +499,22 @@ export function ApplicationDrawer({
                 <StatusBadge status={app.status || "CREATED"} />
               </div>
             )}
+            <dl className="grid gap-x-6 gap-y-3 rounded-xl border border-borderline p-4 sm:grid-cols-2">
+              {!admissionPortalMode && [
+                ["Phone", app.student?.phone, app.student?.phone && `tel:${app.student.phone}`],
+                ["Email", app.student?.email, app.student?.email && `mailto:${app.student.email}`],
+                ["Registration ID", app.student?.registrationId, ""],
+              ].map(([label, value, href]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-xs text-ink-muted">{label}</dt>
+                  <dd className="mt-1 break-words text-sm text-ink">{href ? <a href={href} className="hover:text-brand hover:underline">{value}</a> : value || "Not provided"}</dd>
+                </div>
+              ))}
+              <div className="min-w-0">
+                <dt className="text-xs text-ink-muted">Officer</dt>
+                <dd className="mt-1 text-sm text-ink"><OfficerNames application={app} /></dd>
+              </div>
+            </dl>
             {/* Quick Status Bar */}
             <div className="flex flex-col gap-3 rounded-xl border border-borderline bg-slate-50/70 p-4 sm:flex-row sm:items-end">
               <div className="flex-1">
@@ -532,6 +562,7 @@ export function ApplicationDrawer({
                 { id: "exam", label: "Exam / Interview" },
                 { id: "travel", label: "Visa & Invitation" },
                 { id: "letter", label: "Admission Letter" },
+                ...(isAdmin ? [{ id: "batch", label: "Batch" }] : []),
                 { id: "flight", label: "Flight Ticket" },
                 { id: "history", label: "Assignment & History" },
               ]}
@@ -684,7 +715,7 @@ export function ApplicationDrawer({
                     try {
                       await admissionsApi.uploadLetter(app.id, f);
                       toast.success("Admission letter uploaded");
-                      load(app.id);
+                      void reload();
                       onChanged();
                     } catch (err) {
                       toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -722,6 +753,18 @@ export function ApplicationDrawer({
               </div>
             )}
 
+            {tab === "batch" && isAdmin && app.student?.id && (
+              <BatchPanel
+                studentId={app.student.id}
+                collegeId={app.college?.id || ""}
+                batch={app.student.batch}
+                onChanged={() => {
+                  void reload();
+                  onChanged();
+                }}
+              />
+            )}
+
             {tab === "flight" && (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -753,7 +796,7 @@ export function ApplicationDrawer({
                         try {
                           await admissionsApi.uploadFlightTicketFile(app.student.id, f);
                           toast.success("Flight ticket uploaded");
-                          load(app.id);
+                          void reload();
                           onChanged();
                         } catch (err) {
                           toast.error("Upload failed", err instanceof Error ? err.message : "Error");
@@ -795,7 +838,7 @@ export function ApplicationDrawer({
                   </div>
                 ) : (
                   <p className="rounded-xl border border-borderline bg-slate-50/70 p-4 text-xs text-ink-secondary">
-                    Assigned officer: <span className="font-medium text-ink">{app.assignedTo?.name || "Unassigned"}</span>
+                    Assigned officer: <span className="font-medium text-ink"><OfficerNames application={app} /></span>
                   </p>
                 )}
                 <div className="divide-y divide-borderline rounded-xl border border-borderline">
@@ -834,7 +877,7 @@ export function ApplicationDrawer({
         onClose={onClose}
         title={studentName}
         subtitle={app?.college?.name || ""}
-        headerExtra={<StatusBadge status={app?.status} />}
+        headerExtra={app && <StatusBadge status={app.status || "CREATED"} />}
         width="xl"
       >
         {content}

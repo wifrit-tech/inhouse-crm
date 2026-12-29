@@ -4,13 +4,11 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Shield, Trash2, UserPlus } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import {
-  BranchAreasModal,
-  BranchEditModal,
-  BranchTeamModal,
   CollegeEditModal,
   CollegeEmployeesModal,
   EmployeePermissionsModal,
 } from "@/features/organization/OrgModals";
+import { BranchesTab } from "@/features/organization/BranchesTab";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
@@ -23,8 +21,8 @@ import { Input, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi, orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
-import { hasAnyPermission, isOrgAdmin } from "@/lib/nav-access";
-import type { BranchRecord, BuiltInRolePermissions, CollegeRecord, EmployeeRecord, FieldBindingRecord, LookupItem, RoleRecord } from "@/lib/types";
+import { hasAnyPermission, isOrgAdmin, permissionLabel } from "@/lib/nav-access";
+import type { BuiltInRolePermissions, CollegeRecord, EmployeeRecord, FieldBindingRecord, LookupItem, RoleRecord } from "@/lib/types";
 
 const FIELD_KEYS = [
   "student.status",
@@ -65,16 +63,11 @@ export default function OrganizationPage() {
   const [selectedTab, setTab] = useState("branches");
   const [saving, setSaving] = useState(false);
 
-  const [branches, setBranches] = useState<BranchRecord[]>([]);
-  const [states, setStates] = useState<Array<{ id: string; name: string }>>([]);
-  const [branchEmployees, setBranchEmployees] = useState<Array<{ id: string; name: string }>>([]);
+  const [branchCount, setBranchCount] = useState<number>();
   const [bindings, setBindings] = useState<FieldBindingRecord[]>([]);
   const [fbKey, setFbKey] = useState(FIELD_KEYS[0]);
   const [fbCategory, setFbCategory] = useState("");
 
-  const [editBranch, setEditBranch] = useState<BranchRecord | null>(null);
-  const [teamBranch, setTeamBranch] = useState<BranchRecord | null>(null);
-  const [areasBranch, setAreasBranch] = useState<BranchRecord | null>(null);
   const [editCollege, setEditCollege] = useState<CollegeRecord | null>(null);
   const [collegeEmpFor, setCollegeEmpFor] = useState<CollegeRecord | null>(null);
   const [permEmployee, setPermEmployee] = useState<EmployeeRecord | null>(null);
@@ -93,11 +86,6 @@ export default function OrganizationPage() {
   const [lookups, setLookups] = useState<LookupItem[]>([]);
 
   // Modals
-  const [branchOpen, setBranchOpen] = useState(false);
-  const [bName, setBName] = useState("");
-  const [bState, setBState] = useState("");
-  const [bCity, setBCity] = useState("");
-
   const [collegeOpen, setCollegeOpen] = useState(false);
   const [cName, setCName] = useState("");
   const [cCity, setCCity] = useState("");
@@ -118,15 +106,6 @@ export default function OrganizationPage() {
   const [lLabel, setLLabel] = useState("");
 
   const loadAll = useCallback(async () => {
-    orgApi.branches().then((r) => setBranches(unwrapList<BranchRecord>(r).items)).catch(() => {});
-    orgApi
-      .branchesRef()
-      .then((r) => {
-        const d = unwrapData<{ states?: Array<{ id: string; name: string }>; employees?: Array<{ id: string; name: string }> }>(r);
-        setStates(d?.states || []);
-        setBranchEmployees(d?.employees || []);
-      })
-      .catch(() => {});
     orgApi.fieldBindings().then((r) => setBindings(unwrapList<FieldBindingRecord>(r).items)).catch(() => {});
     orgApi.colleges({ includeInactive: true }).then((r) => setColleges(unwrapList<CollegeRecord>(r).items)).catch(() => {});
     orgApi.employees({ page: 1, limit: 50 }).then((r) => setEmployees(unwrapList<EmployeeRecord>(r).items)).catch(() => {});
@@ -162,24 +141,6 @@ export default function OrganizationPage() {
     setGrantsDraft(draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRole, availablePerms.join(",")]);
-
-  const branchCols: Column<BranchRecord>[] = [
-    { key: "name", header: "Branch", render: (r) => <span className="font-medium">{r.branchName}</span> },
-    { key: "city", header: "City", render: (r) => r.city || "—" },
-    { key: "state", header: "State", render: (r) => r.state?.name || states.find((s) => s.id === r.stateId)?.name || "—" },
-    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.isActive === false ? "INACTIVE" : "ACTIVE"} /> },
-    {
-      key: "actions",
-      header: "Action",
-      render: (r) => (
-        <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={(e) => { e.stopPropagation(); setEditBranch(r); }}>Edit</Button>
-          <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); setTeamBranch(r); }}>Team</Button>
-          <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); setAreasBranch(r); }}>Areas</Button>
-        </div>
-      ),
-    },
-  ];
 
   const collegeCols: Column<CollegeRecord>[] = [
     { key: "name", header: "College", render: (r) => <span className="font-medium">{r.name}</span> },
@@ -273,7 +234,7 @@ export default function OrganizationPage() {
 
   // Roles stay with the Organization Admin, whatever permissions others hold.
   const tabs = [
-    { id: "branches", label: "Branches", count: branches.length, permission: "branches:read" },
+    { id: "branches", label: "Branches", count: branchCount, permission: "branches:read" },
     { id: "colleges", label: "Colleges", count: colleges.length, permission: "colleges:read" },
     { id: "employees", label: "Employees", count: employees.length, permission: "users:manage" },
     { id: "roles", label: "Roles & Grants", count: roles.length, permission: "roles:manage" },
@@ -295,16 +256,7 @@ export default function OrganizationPage() {
         items={tabs}
       />
 
-      {tab === "branches" && (
-        <div className="space-y-3">
-          {canManageBranches && (
-            <div className="flex justify-end">
-              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setBranchOpen(true)}>Add Branch</Button>
-            </div>
-          )}
-          <DataTable columns={withActions(branchCols, canManageBranches)} rows={branches} rowKey={(r) => r.id} />
-        </div>
-      )}
+      {tab === "branches" && <BranchesTab canManage={canManageBranches} onCount={setBranchCount} />}
 
       {tab === "colleges" && (
         <div className="space-y-3">
@@ -424,7 +376,7 @@ export default function OrganizationPage() {
                 <div className="grid gap-2 sm:grid-cols-2">
                   {(availablePerms.length > 0 ? availablePerms : (selectedRole.grants || []).map((g) => g.permission)).map((perm) => (
                     <div key={perm} className="flex items-center justify-between gap-2 rounded-lg border border-borderline px-3 py-2 text-xs">
-                      <span className="truncate font-mono text-ink">{perm}</span>
+                      <span className="truncate font-mono text-ink">{permissionLabel(perm)}</span>
                       <select
                         value={grantsDraft[perm] || "NONE"}
                         onChange={(e) => setGrantsDraft((prev) => ({ ...prev, [perm]: e.target.value as Scope }))}
@@ -581,43 +533,6 @@ export default function OrganizationPage() {
           </Card>
         </div>
       )}
-
-      {/* Add Branch Modal */}
-      <Modal
-        open={branchOpen}
-        onClose={() => setBranchOpen(false)}
-        title="Add Branch"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" disabled={saving} onClick={() => setBranchOpen(false)}>Cancel</Button>
-            <Button
-              loading={saving}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  await orgApi.createBranch({ branchName: bName, stateId: bState, city: bCity || undefined });
-                  toast.success("Branch created");
-                  setBranchOpen(false);
-                  loadAll();
-                } catch (err) {
-                  toast.error("Failed", err instanceof Error ? err.message : "Error");
-                } finally {
-                  setSaving(false);
-                }
-              }}
-            >
-              Create Branch
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Input label="Branch Name" required value={bName} onChange={(e) => setBName(e.target.value)} />
-          <Select label="State" required placeholder="Select state" value={bState} onChange={(e) => setBState(e.target.value)} options={states.map((s) => ({ value: s.id, label: s.name }))} />
-          <Input label="City" value={bCity} onChange={(e) => setBCity(e.target.value)} />
-        </div>
-      </Modal>
 
       {/* Add College Modal */}
       <Modal
@@ -833,27 +748,6 @@ export default function OrganizationPage() {
         </div>
       </Modal>
 
-      <BranchEditModal
-        open={Boolean(editBranch)}
-        branch={editBranch}
-        states={states}
-        employees={branchEmployees}
-        onClose={() => setEditBranch(null)}
-        onSaved={loadAll}
-      />
-      <BranchTeamModal
-        open={Boolean(teamBranch)}
-        branch={teamBranch}
-        employees={branchEmployees}
-        onClose={() => setTeamBranch(null)}
-        onSaved={loadAll}
-      />
-      <BranchAreasModal
-        open={Boolean(areasBranch)}
-        branch={areasBranch}
-        onClose={() => setAreasBranch(null)}
-        onSaved={loadAll}
-      />
       <CollegeEditModal
         open={Boolean(editCollege)}
         college={editCollege}

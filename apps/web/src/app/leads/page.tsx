@@ -19,7 +19,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { StatusBadge } from "@/components/ui/Badge";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -31,6 +31,7 @@ import { LeadModal } from "@/features/leads/LeadModal";
 import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
 import { LEAD_SOURCES, LEAD_VIEWS, dateRangeQuery, type LeadDashboard } from "@/features/leads/leadViews";
 import type { LeadRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const filterClass = "h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none";
 
@@ -52,7 +53,8 @@ function FilterSelect({ label, value, onChange, options }: {
 function LeadsContent() {
   const toast = useToast();
   const params = useSearchParams();
-  const { can } = useAuth();
+  const { session, can } = useAuth();
+  const isInternal = session?.workspaceType === "INTERNAL";
   const canUpdate = can("leads:update");
   const canAssign = can("leads:assign");
 
@@ -106,8 +108,8 @@ function LeadsContent() {
       .catch(() => {});
   }, [canFilterTeam]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const [listRes, statsRes] = await Promise.all([
         leadsApi.list({
@@ -117,6 +119,7 @@ function LeadsContent() {
         }),
         leadsApi.stats().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       const parsed = unwrapList<LeadRecord>(listRes);
       setLeads(parsed.items);
       const count = Number(parsed.meta?.total ?? 0);
@@ -129,9 +132,10 @@ function LeadsContent() {
         setStats((s.summary as Record<string, number>) || (s as Record<string, number>));
       }
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load leads", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [page, pageSize, listQuery, toast]);
 
@@ -146,9 +150,7 @@ function LeadsContent() {
     goToPage(1);
   };
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const openBulkAssign = async () => {
     try {
@@ -178,7 +180,7 @@ function LeadsContent() {
       }
       setBulkAssignOpen(false);
       setSelectedIds([]);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Bulk assign failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -196,7 +198,7 @@ function LeadsContent() {
       toast.success("Statuses updated", `${selectedIds.length} lead(s) updated.`);
       setBulkStatusOpen(false);
       setSelectedIds([]);
-      load();
+      void reload();
     } catch (err) {
       toast.error("Bulk status failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -224,7 +226,11 @@ function LeadsContent() {
       header: "Lead",
       render: (r) => (
         <div>
-          <p className="font-medium text-ink">{r.name || r.fullName || "Unnamed"}</p>
+          <p className="flex flex-wrap items-center gap-1.5 font-medium text-ink">
+            {r.name || r.fullName || "Unnamed"}
+            {isInternal && r.priority === "HIGH" && <Badge tone="rose">Hot</Badge>}
+            {isInternal && Boolean(r.clashCount) && <Badge tone="amber">Clash · {r.clashCount}</Badge>}
+          </p>
           <p className="text-xs text-ink-muted">{r.email || "—"}</p>
         </div>
       ),
@@ -421,7 +427,7 @@ function LeadsContent() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         onSaved={() => {
-          load();
+          void reload();
           // A new object makes an open drawer load the edited lead again.
           setActiveLead((lead) => lead && { ...lead });
         }}
@@ -435,7 +441,7 @@ function LeadsContent() {
           setEditingLead(l);
           setModalOpen(true);
         }}
-        onChanged={load}
+        onChanged={reload}
       />
 
       <Modal

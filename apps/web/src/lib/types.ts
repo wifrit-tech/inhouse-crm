@@ -104,6 +104,39 @@ export interface LeadRecord {
   nextFollowUpAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  /** Only in INTERNAL workspaces, and only for users who may view clashes. */
+  clashCount?: number;
+  lastClashAt?: string | null;
+}
+
+export type LeadClashChannel = "MANUAL" | "CSV_IMPORT" | "META" | "GOOGLE" | "WHATSAPP" | "WEBSITE";
+
+/** Who created a clashed lead. All empty when an old lead has no stored creator. */
+export interface LeadCreator {
+  id: string;
+  createdAt?: string;
+  createdBy?: { id: string; name: string } | null;
+  /** The integration that created the lead, if one did. */
+  createdVia?: string | null;
+  assignedTo?: { id: string; name: string } | null;
+}
+
+/** A row of the Clash Leads page. */
+export interface ClashLeadRecord extends LeadRecord {
+  createdBy?: LeadCreator["createdBy"];
+  createdVia?: string | null;
+  latestAttempt?: LeadClashAttempt | null;
+}
+
+/** One blocked attempt to add a lead that already exists. */
+export interface LeadClashAttempt {
+  id: string;
+  channel: LeadClashChannel;
+  matchedField: "PHONE" | "EMAIL" | "PHONE_AND_EMAIL";
+  submitted?: { name?: string; phone?: string; email?: string; course?: string; campaign?: string } | null;
+  createdAt: string;
+  /** Empty for integrations. */
+  attemptedBy?: { id: string; name: string } | null;
 }
 
 export interface FollowUpRecord {
@@ -136,6 +169,8 @@ export interface ActivityRecord {
 
 export interface AdmissionApplication {
   id: string;
+  /** Readable name used in page addresses. */
+  slug?: string | null;
   studentId?: string;
   collegeId?: string;
   assignedToId?: string | null;
@@ -151,8 +186,11 @@ export interface AdmissionApplication {
   remarks?: string | null;
   invitationStatus?: CodeLabel | string | null;
   invitationFileUrl?: string | null;
+  /** The day the student may enter the country. */
+  invitationEntryDate?: string | null;
   visaStatus?: CodeLabel | string | null;
   visaFileUrl?: string | null;
+  visaValidityDays?: number | null;
   letterUrl?: string | null;
   letterReceivedAt?: string | null;
   staffLetters?: Array<{ id: string; fileName?: string; createdAt?: string; uploadedBy?: { name: string } | null; fileUrl: string }>;
@@ -162,6 +200,8 @@ export interface AdmissionApplication {
   college?: { id: string; name: string; city?: string; country?: string };
   assignedTo?: { id: string; name: string; email?: string } | null;
   assignee?: { id: string; name: string; email?: string } | null;
+  /** While nobody is assigned, these officers can all open and update it. */
+  eligibleOfficers?: Array<{ id: string; name: string }>;
   student?: StudentDetail;
   examTypes?: LookupItem[];
   examModes?: LookupItem[];
@@ -173,7 +213,7 @@ export interface AdmissionApplication {
 
 export interface AdmissionStudentGroup {
   student: Pick<StudentDetail, "id" | "fullName" | "registrationId" | "phone" | "documents">;
-  applications: Array<Pick<AdmissionApplication, "id" | "preference" | "updatedAt" | "status" | "examStatus" | "college">>;
+  applications: Array<Pick<AdmissionApplication, "id" | "slug" | "preference" | "updatedAt" | "status" | "examStatus" | "college" | "assignedTo" | "eligibleOfficers">>;
 }
 
 export interface AdmissionPortalDetail {
@@ -257,7 +297,7 @@ export interface StudentDetail {
     status?: CodeLabel | string | null;
     fileUrl?: string | null;
   } | null;
-  batch?: { name?: string | null; status?: CodeLabel | string | null } | null;
+  batch?: { id?: string; batchNo?: string | null; name?: string | null; destination?: string | null; departureDate?: string; status?: CodeLabel | string | null } | null;
   documents?: StudentDocument[];
   payments?: PaymentRecord[];
   colleges?: CollegeRecord[];
@@ -281,6 +321,9 @@ export interface StudentPortalPreference {
   collegeId?: string;
   college?: { id: string; name: string; city?: string; country?: string } | null;
   status?: CodeLabel | string | null;
+  /** True once the application was sent to the college, even if it was put on hold later. */
+  isSubmitted?: boolean;
+  examStatus?: CodeLabel | string | null;
   invitationStatus?: CodeLabel | string | null;
   visaStatus?: CodeLabel | string | null;
   letterFileUrl?: string | null;
@@ -289,6 +332,36 @@ export interface StudentPortalPreference {
   hasInvitationFile?: boolean;
   visaFileUrl?: string | null;
   hasVisaFile?: boolean;
+}
+
+export type StudentUpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVITATION" | "VISA" | "BATCH" | "FLIGHT" | "GENERAL";
+
+export interface StudentUpdateItem {
+  id: string;
+  type: StudentUpdateType;
+  title: string;
+  description: string;
+  status: string | null;
+  createdAt: string;
+  unread: boolean;
+}
+
+export interface BatchRecord {
+  id: string;
+  batchNo: string | null;
+  name: string;
+  destination: string | null;
+  /** Shown as Batch Date. */
+  departureDate: string;
+  /** Null means no limit. */
+  capacity: number | null;
+  flyStatus: "FLY" | "NOT_FLY";
+  collegeId: string | null;
+  college: string | null;
+  /** Who Manage. It is only a name and gives no permission. */
+  managedById: string | null;
+  managedBy: string | null;
+  studentCount: number;
 }
 
 export interface StudentPortalData {
@@ -349,6 +422,20 @@ export interface PaymentRecord {
   submittedAt?: string;
 }
 
+export interface OnlinePaymentRecord {
+  studentName: string;
+  registrationId: string;
+  amount: number;
+  status: string;
+  paidAt: string | null;
+  method: string | null;
+  razorpayPaymentId: string | null;
+  razorpayLinkId: string | null;
+  bankReference: string | null;
+  createdBy: string;
+  razorpayReachable: boolean;
+}
+
 export interface CollegeRecord {
   id: string;
   name: string;
@@ -361,8 +448,13 @@ export interface CollegeRecord {
 
 export interface BranchRecord {
   id: string;
+  branchNumber: number;
   branchName: string;
   stateId: string;
+  contactNumber?: string | null;
+  openingDate?: string | null;
+  branchTypeId?: string | null;
+  branchType?: { id: string; label: string } | null;
   city?: string | null;
   address?: string | null;
   pincode?: string | null;
@@ -381,6 +473,12 @@ export interface BranchRecord {
       normalizedValue?: string;
     }>;
   }>;
+}
+
+export interface BranchReferenceData {
+  states: Array<{ id: string; name: string }>;
+  employees: Array<{ id: string; name: string }>;
+  branchTypes: Array<{ id: string; label: string }>;
 }
 
 export interface EmployeeRecord {

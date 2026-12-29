@@ -19,12 +19,10 @@ export const authApi = {
       body: { email },
     }),
   resetPassword: (body: {
-    token: string;
     password: string;
     confirmPassword: string;
   }) => apiRequest("/api/auth/reset-password", { method: "POST", body }),
   acceptInvite: (body: {
-    token: string;
     password: string;
     confirmPassword: string;
   }) => apiRequest("/api/auth/accept-invite", { method: "POST", body }),
@@ -108,6 +106,10 @@ export const leadsApi = {
     apiRequest("/api/crm/leads/dashboard", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
+  clashes: (query?: Record<string, string | number | undefined>) =>
+    apiRequest("/api/crm/leads/clashes", { query }),
+  clashHistory: (id: string, query?: Record<string, string | number>) =>
+    apiRequest(`/api/crm/leads/${id}/clashes`, { query }),
   get: (id: string) => apiRequest(`/api/crm/leads/${id}`),
   create: (body: Record<string, unknown>) =>
     apiRequest("/api/crm/leads", { method: "POST", body }),
@@ -182,6 +184,9 @@ export const admissionsApi = {
     apiRequest("/api/organization/admissions/applications", { query }),
   application: (id: string) =>
     apiRequest(`/api/organization/admissions/applications/${id}`),
+  /** Finds the application behind a page address. Only people who may open it get an answer. */
+  applicationBySlug: (slug: string) =>
+    apiRequest(`/api/organization/admissions/applications/by-slug/${encodeURIComponent(slug)}`),
   assignees: (id: string) =>
     apiRequest(`/api/organization/admissions/applications/${id}/assignees`),
   assignmentHistory: (id: string) =>
@@ -207,10 +212,10 @@ export const admissionsApi = {
       method: "PATCH",
       body,
     }),
-  updateVisa: (id: string, status: string) =>
+  updateVisa: (id: string, status: string, details?: { validityDays: number | null }) =>
     apiRequest(`/api/organization/admissions/applications/${id}/visa`, {
       method: "PATCH",
-      body: { status },
+      body: { status, ...details },
     }),
   uploadVisaFile: (id: string, file: File) => {
     const fd = new FormData();
@@ -223,10 +228,10 @@ export const admissionsApi = {
       },
     );
   },
-  updateInvitation: (id: string, status: string) =>
+  updateInvitation: (id: string, status: string, details?: { entryDate: string | null }) =>
     apiRequest(`/api/organization/admissions/applications/${id}/invitation`, {
       method: "PATCH",
-      body: { status },
+      body: { status, ...details },
     }),
   uploadInvitationFile: (id: string, file: File) => {
     const fd = new FormData();
@@ -283,6 +288,51 @@ export const admissionsApi = {
         body: { collegeId },
       },
     ),
+};
+
+export type BatchQuery = Record<string, string | number | undefined>;
+export interface BatchInput {
+  batchNo: string;
+  name: string;
+  collegeId: string;
+  departureDate: string;
+  flyStatus: "FLY" | "NOT_FLY";
+  /** Only an Organization Admin may send this. */
+  managedById?: string | null;
+  destination: string | null;
+  capacity: number | null;
+}
+const BATCHES = "/api/organization/batches";
+
+export const batchesApi = {
+  list: (query?: BatchQuery) => apiRequest(BATCHES, { query }),
+  summary: () => apiRequest(`${BATCHES}/summary`),
+  referenceData: () => apiRequest(`${BATCHES}/reference-data`),
+  create: (body: BatchInput) => apiRequest(BATCHES, { method: "POST", body }),
+  update: (id: string, body: BatchInput) => apiRequest(`${BATCHES}/${id}`, { method: "PUT", body }),
+  remove: (id: string) => apiRequest(`${BATCHES}/${id}`, { method: "DELETE" }),
+  history: (id: string, query?: BatchQuery) => apiRequest(`${BATCHES}/${id}/history`, { query }),
+  permissionHistory: (query?: BatchQuery) => apiRequest(`${BATCHES}/permission-history`, { query }),
+  students: (list: "apply" | "assigned" | "final", query?: BatchQuery) =>
+    apiRequest(`${BATCHES}/students/${list}`, { query }),
+  eligibleStudents: (id: string, query?: BatchQuery) =>
+    apiRequest(`${BATCHES}/${id}/eligible-students`, { query }),
+  addStudents: (id: string, studentIds: string[]) =>
+    apiRequest(`${BATCHES}/${id}/students`, { method: "POST", body: { studentIds } }),
+  removeStudents: (id: string, studentIds: string[]) =>
+    apiRequest(`${BATCHES}/${id}/students/remove`, { method: "POST", body: { studentIds } }),
+  /** For openBlob and saveBlob. */
+  studentFilePath: (studentId: string, kind: "invitation" | "visa" | "ticket") =>
+    `${BATCHES}/students/${studentId}/files/${kind}`,
+  exportPath: (list: "batches" | "apply" | "assigned" | "final", query: BatchQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    return `${BATCHES}/export/${list}?${params}`;
+  },
+  /** Null removes the student from their batch. */
+  setForStudent: (studentId: string, batchId: string | null) =>
+    apiRequest(`/api/organization/students/${studentId}/batch`, { method: "PUT", body: { batchId } }),
 };
 
 export const agentsApi = {
@@ -363,6 +413,10 @@ export const agentsApi = {
 
 export const studentsApi = {
   portalMe: () => apiRequest("/api/student/me"),
+  updates: () => apiRequest("/api/student/me/updates"),
+  /** `through` is the newest update on screen, so one that arrives meanwhile stays unread. */
+  markUpdatesSeen: (through: string) =>
+    apiRequest("/api/student/me/updates/seen", { method: "POST", body: { through } }),
   updatePreferences: (collegeIds: string[]) =>
     apiRequest("/api/student/me/preferences", {
       method: "PUT",
@@ -395,6 +449,7 @@ export const studentsApi = {
       body: fd,
     });
   },
+  checkOwnPaymentLink: () => apiRequest("/api/student/me/payment-link/check", { method: "POST" }),
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),
   getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
@@ -464,6 +519,7 @@ export const paymentsApi = {
       query: status ? { status } : undefined,
     }),
   counts: () => apiRequest("/api/organization/payments/counts"),
+  onlineDetails: (paymentId: string) => apiRequest(`/api/organization/payments/${paymentId}/online-details`),
   verify: (
     paymentId: string,
     body: {
@@ -482,7 +538,8 @@ export const paymentsApi = {
 
 export const orgApi = {
   branchesRef: () => apiRequest("/api/organization/branches/reference-data"),
-  branches: () => apiRequest("/api/organization/branches"),
+  branches: (query: { search: string; stateId: string; status: string; page: number }) =>
+    apiRequest("/api/organization/branches", { query }),
   createBranch: (body: Record<string, unknown>) =>
     apiRequest("/api/organization/branches", { method: "POST", body }),
   updateBranch: (id: string, body: Record<string, unknown>) =>

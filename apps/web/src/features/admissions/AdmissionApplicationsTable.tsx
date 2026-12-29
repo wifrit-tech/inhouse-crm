@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 import { DataTable, type Column } from "@/components/ui/DataTable";
@@ -10,6 +10,10 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
 import type { AdmissionStudentGroup, CollegeRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
+import { rememberApplicationList } from "./application-list-return";
+import { collegeIdForSlug, collegeSlugs } from "./college-slugs";
+import { OfficerNames } from "./OfficerNames";
 
 const statuses = ["CREATED", "DOCUMENTS_PENDING", "READY_FOR_SUBMISSION", "APPLIED", "UNDER_COLLEGE_REVIEW", "ADMISSION_LETTER_RECEIVED", "REJECTED", "ON_HOLD"];
 
@@ -25,13 +29,17 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
   const toast = useToast();
   const urlSearch = params.get("q") || "";
   const status = params.get("status") || "";
-  const collegeId = params.get("collegeId") || "";
+  const collegeSlug = params.get("college") || "";
+  const oldCollegeId = params.get("collegeId") || "";
   const page = Math.max(1, Math.floor(Number(params.get("page"))) || 1);
   const [rows, setRows] = useState<AdmissionStudentGroup[]>([]);
-  const [colleges, setColleges] = useState<CollegeRecord[]>([]);
+  const [colleges, setColleges] = useState<CollegeRecord[] | null>(null);
+  const slugs = useMemo(() => collegeSlugs(colleges || []), [colleges]);
+  const collegeId = oldCollegeId || collegeIdForSlug(slugs, collegeSlug) || "";
+  // The address holds a college name, which the list request needs as a college. Wait until it can be looked up.
+  const waiting = Boolean(collegeSlug) && !colleges;
   const [search, setSearch] = useState(urlSearch);
   const sentSearch = useRef(urlSearch);
-  const latestRequest = useRef(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -77,9 +85,13 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
     return () => clearTimeout(timer);
   }, [search, updateList]);
 
-  const load = useCallback(async () => {
-    const request = ++latestRequest.current;
-    setLoading(true);
+  // Older links and bookmarks named the college by its ID.
+  useEffect(() => {
+    if (oldCollegeId && colleges) updateList({ collegeId: "", college: slugs.get(oldCollegeId) || "" });
+  }, [colleges, oldCollegeId, slugs, updateList]);
+
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const res = await admissionsApi.portalApplications({
         search: urlSearch || undefined,
@@ -88,22 +100,22 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
         page,
         pageSize,
       });
-      if (request !== latestRequest.current) return;
+      if (!run.isCurrent()) return;
       const result = unwrapList<AdmissionStudentGroup>(res);
       setRows(result.items);
       setTotal(Number(result.meta?.total ?? result.items.length));
     } catch (err) {
-      if (request === latestRequest.current) toast.error("Could not load applications", err instanceof Error ? err.message : "Please try again.");
+      if (run.kind !== "background" && run.isCurrent()) toast.error("Could not load applications", err instanceof Error ? err.message : "Please try again.");
     } finally {
-      if (request === latestRequest.current) setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [collegeId, page, pageSize, status, toast, urlSearch]);
 
-  useEffect(() => { void load(); }, [load]);
+  useLiveData(load, !waiting);
 
-  const openApplication = (studentId: string, applicationId: string) => {
-    const detail = new URLSearchParams({ applicationId, from: listUrl({ q: search.trim() }) });
-    router.push(`/admission-portal/applications/${studentId}?${detail}`);
+  const openApplication = (slug: string) => {
+    rememberApplicationList(listUrl({ q: search.trim() }));
+    router.push(`/admission-portal/applications/${encodeURIComponent(slug)}`);
   };
 
   const columns: Column<AdmissionStudentGroup>[] = [
@@ -120,8 +132,9 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
         <div key={application.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-borderline bg-slate-50/70 px-3 py-2">
           {typeof application.preference === "number" && <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">Preference {application.preference}</span>}
           <span className="min-w-[140px] flex-1 text-sm font-medium text-ink">{application.college?.name || "College"}</span>
+          <span className="text-xs text-ink-secondary"><span className="text-ink-muted">Officer: </span><OfficerNames application={application} /></span>
           <StatusBadge status={application.status || "CREATED"} />
-          <Button size="sm" variant="secondary" aria-label={`View ${application.college?.name || "college"} application`} onClick={() => openApplication(row.student.id, application.id)}>View</Button>
+          <Button size="sm" variant="secondary" aria-label={`View ${application.college?.name || "college"} application`} onClick={() => openApplication(application.slug || application.id)}>View</Button>
         </div>
       ))}</div>,
     },
@@ -139,7 +152,7 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
     <div className="mb-4 flex flex-wrap items-center gap-2.5 rounded-card border border-borderline bg-white p-3 shadow-card">
       <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" /><input type="text" placeholder="Search student or college…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none" /></div>
       <select aria-label="Filter by status" value={status} onChange={(event) => updateList({ status: event.target.value, page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Statuses</option>{statuses.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select>
-      <select aria-label="Filter by college" value={collegeId} onChange={(event) => updateList({ collegeId: event.target.value, page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Colleges</option>{colleges.map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}</select>
+      <select aria-label="Filter by college" value={collegeId} onChange={(event) => updateList({ college: slugs.get(event.target.value) || "", page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Colleges</option>{(colleges || []).map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}</select>
     </div>
     <DataTable columns={columns} rows={rows} rowKey={(row) => row.student.id} loading={loading} />
     <div className="mt-3 flex items-center justify-between text-xs text-ink-secondary"><span>{total} students</span><div className="flex items-center gap-2"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => goToPage(page - 1)}>Previous</Button><span>Page {page} of {totalPages}</span><Button size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => goToPage(page + 1)}>Next</Button></div></div>

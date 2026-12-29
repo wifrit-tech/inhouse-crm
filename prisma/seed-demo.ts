@@ -2,7 +2,7 @@
 // It only adds what is missing, so existing rows and passwords are never changed.
 import bcrypt from "bcrypt";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { passwordSchema } from "@crm/shared";
+import { PASSWORD_HINT, passwordSchema } from "@crm/shared";
 import { PrismaClient } from "../apps/api/src/generated/prisma/client.js";
 import { seedOrganizationRoles } from "../apps/api/src/lib/access/role-seed.js";
 import { seedAdmissionLookups } from "../apps/api/src/modules/admissions/lookup-seed.js";
@@ -12,7 +12,7 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.searchPar
   throw new Error("Demo data can only be added to a database on this computer.");
 const password = process.env.DEMO_USER_PASSWORD ?? "";
 if (!passwordSchema.safeParse(password).success)
-  throw new Error("DEMO_USER_PASSWORD needs at least 12 characters with upper and lower case letters, a number and a symbol.");
+  throw new Error(`DEMO_USER_PASSWORD is not strong enough. ${PASSWORD_HINT}`);
 const slug = process.env.DEMO_ORGANIZATION_SLUG;
 if (!slug) throw new Error("Run this seed with npm run db:setup.");
 

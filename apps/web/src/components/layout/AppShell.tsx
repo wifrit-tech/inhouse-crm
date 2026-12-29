@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
   CalendarClock,
+  CopyX,
   CreditCard,
   FileSpreadsheet,
   GraduationCap,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
+import { batchLinks } from "@/features/batches/nav";
 import { canOpenPath } from "@/lib/nav-access";
 import { Badge } from "@/components/ui/Badge";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -49,6 +51,7 @@ const navGroups: NavGroup[] = [
     title: "CRM",
     items: [
       { label: "Leads", href: "/leads", icon: <Users className="h-4 w-4" /> },
+      { label: "Clash Leads", href: "/clash-leads", icon: <CopyX className="h-4 w-4" /> },
       { label: "Follow-ups", href: "/follow-ups", icon: <CalendarClock className="h-4 w-4" /> },
       { label: "CSV Import", href: "/leads/import", icon: <FileSpreadsheet className="h-4 w-4" /> },
     ],
@@ -128,16 +131,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!isStudent && pathname === "/student-portal") router.replace("/");
   }, [isAdmission, isStudent, loading, pathname, router, session]);
 
-  const visibleGroups = useMemo(
-    () =>
-      navGroups
-        .map((group) => ({
-          ...group,
-          items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
-        }))
-        .filter((group) => group.items.length > 0),
-    [can, session],
-  );
+  const visibleGroups = useMemo(() => {
+    const batchGroup: NavGroup = {
+      title: "Batch",
+      items: batchLinks({ session }, "/batches").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
+    };
+    const organization = navGroups.length - 1;
+    return [...navGroups.slice(0, organization), batchGroup, ...navGroups.slice(organization)]
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [can, session]);
 
   if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;

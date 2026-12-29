@@ -12,6 +12,7 @@ import {
   createIntegrationLeadInTransaction,
   type RequestActor,
 } from "../leads/service.js";
+import { recordLeadClash } from "../leads/clash-service.js";
 import { LeadApiError } from "../leads/http.js";
 import { buildExternalLeadKey } from "./external-lead-key.js";
 import {
@@ -142,6 +143,15 @@ const recordExistingMatch = async (
       recordId: leadId,
       metadata,
     },
+  });
+  // Does nothing outside INTERNAL workspaces.
+  await recordLeadClash(tx, {
+    organizationId: actor.organizationId,
+    workspaceType: actor.workspaceType,
+    channel: input.platform,
+    normalizedPhone: normalizeLeadPhone(input.phone),
+    normalizedEmail: normalizeLeadEmail(input.email),
+    submitted: input,
   });
   await writeReference(
     tx,

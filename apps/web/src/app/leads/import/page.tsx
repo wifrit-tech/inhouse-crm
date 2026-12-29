@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Download, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/Button";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useAuth } from "@/components/AuthProvider";
 import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { cn, formatDateTime } from "@/lib/cn";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const ACTIVE_JOB_STATUSES = ["QUEUED", "PROCESSING"];
 
@@ -105,6 +107,7 @@ const CRM_FIELDS = [
 
 export default function LeadImportPage() {
   const toast = useToast();
+  const isInternal = useAuth().session?.workspaceType === "INTERNAL";
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -118,25 +121,21 @@ export default function LeadImportPage() {
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const [busy, setBusy] = useState(false);
 
-  const loadJobs = async () => {
+  const reloadJobs = useLiveData(useCallback(async (run: LiveRun) => {
     try {
       const res = await leadsApi.listImportJobs({ page: 1, limit: 15 });
-      setJobs(unwrapList<Record<string, unknown>>(res).items);
+      if (run.isCurrent()) setJobs(unwrapList<Record<string, unknown>>(res).items);
     } catch {
       // ignore
     }
-  };
-
-  useEffect(() => {
-    loadJobs();
-  }, []);
+  }, []));
 
   // Keep the history up to date while an import is running.
   useEffect(() => {
     if (!jobs.some((job) => ACTIVE_JOB_STATUSES.includes(String(job.status)))) return;
-    const timer = setTimeout(loadJobs, 3000);
+    const timer = setTimeout(reloadJobs, 3000);
     return () => clearTimeout(timer);
-  }, [jobs]);
+  }, [jobs, reloadJobs]);
 
   const handleAnalyze = async () => {
     if (!file) {
@@ -250,7 +249,7 @@ export default function LeadImportPage() {
       await leadsApi.confirmImport(jobId);
       setStep(3);
       toast.success("Import confirmed", "Rows are being imported in the background.");
-      loadJobs();
+      void reloadJobs();
     } catch (err) {
       toast.error("Confirm failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -265,11 +264,17 @@ export default function LeadImportPage() {
     {
       key: "result",
       header: "Result",
-      render: (r) => (
-        <span className="text-xs text-ink-secondary">
-          {Number(r.created ?? 0)} added · {Number(r.updated ?? 0)} updated · {Number(r.skipped ?? 0)} skipped · {Number(r.failed ?? 0)} failed
-        </span>
-      ),
+      render: (r) => {
+        const skipped = Number(r.skipped ?? 0);
+        const clashed = Number(r.clashed ?? 0);
+        return (
+          <span className="text-xs text-ink-secondary">
+            {Number(r.created ?? 0)} added · {Number(r.updated ?? 0)} updated ·{" "}
+            {/* Skipped rows include clashes; the rest are rows repeated inside the file itself. */}
+            {isInternal ? `${clashed} clashed · ${Math.max(0, skipped - clashed)} repeated in file` : `${skipped} skipped`} · {Number(r.failed ?? 0)} failed
+          </span>
+        );
+      },
     },
     { key: "created", header: "Created", render: (r) => formatDateTime(String(r.createdAt || "")) },
     {

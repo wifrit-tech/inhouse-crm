@@ -6,7 +6,8 @@ import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
-import { parseSingleFile, storeStudentFile } from "./upload.js";
+import { parseSingleFile } from "./upload.js";
+import { removeStoredFile, storeStudentFile } from "./stored-file.js";
 import { sendStudentDocumentPreview } from "./cloudinary-storage.js";
 import { canStaffViewStudentDocument } from "./student-access.js";
 import {
@@ -20,6 +21,8 @@ import {
   paymentLinkSelect,
   toPublicPaymentLink,
 } from "../payments/link-service.js";
+import { batchAdmin } from "../batches/routes.js";
+import { setStudentBatch, studentBatchSchema } from "../batches/service.js";
 import {
   internalCollegeCreateSchema,
   createCollege,
@@ -426,6 +429,23 @@ studentStaffRouter.get(
     });
   }),
 );
+studentStaffRouter.put(
+  "/:studentId/batch",
+  withTenant("batches:manage"),
+  asyncRoute(async (req, res) => {
+    const a = await batchAdmin(req);
+    const parsed = studentBatchSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "Choose a batch, or choose to remove the student from the batch.");
+    const result = await setStudentBatch({
+      organizationId: a.organizationId,
+      actorUserId: a.userId,
+      studentId: String(req.params.studentId),
+      batchId: parsed.data.batchId,
+    });
+    sendResponse(res, 200, parsed.data.batchId ? "Batch saved." : "Student removed from the batch.", result);
+  }),
+);
 studentStaffRouter.patch(
   "/:studentId/documents/:documentId/review",
   withTenant(),
@@ -562,8 +582,8 @@ studentStaffRouter.post(
         "FORBIDDEN",
         "You cannot upload an admission letter.",
       );
-    const upload = await parseSingleFile(req);
-    const result = await tenantTransaction(a.organizationId, async (tx) => {
+    const upload = await parseSingleFile(req, { studentDocument: true });
+    const findTarget = async (tx: Parameters<Parameters<typeof tenantTransaction>[1]>[0]) => {
       const student = await tx.student.findFirst({
         where: studentWhere(
           a.organizationId,
@@ -588,6 +608,17 @@ studentStaffRouter.post(
           "CONFIGURATION_ERROR",
           "Admission letter document type is not configured.",
         );
+      return { student, type };
+    };
+    const { student: owner } = await tenantTransaction(a.organizationId, findTarget);
+    const { fileKey, asset } = await storeStudentFile({
+      organizationId: a.organizationId,
+      studentId: owner.id,
+      file: upload.file,
+    });
+    const result = await tenantTransaction(a.organizationId, async (tx) => {
+      // Checked again because the student may have been reassigned during the upload.
+      const { student, type } = await findTarget(tx);
       const previous = await tx.studentDocument.findFirst({
         where: {
           organizationId: a.organizationId,
@@ -598,13 +629,6 @@ studentStaffRouter.post(
         orderBy: { version: "desc" },
         select: { version: true },
       });
-      const fileKey = await storeStudentFile({
-        organizationId: a.organizationId,
-        studentId: student.id,
-        folder: "documents",
-        fileName: upload.fileName,
-        file: upload.file,
-      });
       return tx.studentDocument.create({
         data: {
           organizationId: a.organizationId,
@@ -613,12 +637,16 @@ studentStaffRouter.post(
           kind: "UPLOAD",
           version: (previous?.version ?? 0) + 1,
           fileKey,
+          ...asset,
           fileName: upload.fileName,
           mimeType: upload.mimeType,
           uploadedById: a.userId,
         },
         select: { id: true, fileName: true },
       });
+    }).catch(async (error: unknown) => {
+      await removeStoredFile(fileKey);
+      throw error;
     });
     sendResponse(res, 201, "Admission letter uploaded.", result);
   }),

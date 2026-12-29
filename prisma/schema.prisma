@@ -167,6 +167,21 @@ enum MetaWebhookEventStatus {
   FAILED
 }
 
+enum LeadClashChannel {
+  MANUAL
+  CSV_IMPORT
+  META
+  GOOGLE
+  WHATSAPP
+  WEBSITE
+}
+
+enum LeadClashMatch {
+  PHONE
+  EMAIL
+  PHONE_AND_EMAIL
+}
+
 enum SyncStatus {
   PENDING
   QUEUED
@@ -293,6 +308,7 @@ model Organization {
   callLogs                              CallLog[]
   integrationSyncLogs                   IntegrationSyncLog[]
   leadImportJobs                        LeadImportJob[]
+  leadClashAttempts                     LeadClashAttempt[]
   notifications                         Notification[]
   webhookEvents                         WebhookEvent[]
   leadAssignmentCursor                  LeadAssignmentCursor?
@@ -476,6 +492,7 @@ model User {
   callLogEmployees                          CallLog[]                             @relation("CallLogEmployee")
   recordingEmployees                        CallRecording[]                       @relation("CallRecordingEmployee")
   createdLeadImports                        LeadImportJob[]                       @relation("LeadImportCreator")
+  leadClashAttempts                         LeadClashAttempt[]                    @relation("LeadClashAttemptActor")
   createdAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportUploader")
   assignedAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportDefaultAssignee")
   resolvedAgentStudentReviews                AgentStudentDuplicateReview[]         @relation("AgentStudentDuplicateReviewResolver")
@@ -501,6 +518,7 @@ model User {
   handedDocumentMovements                   DocumentMovement[]                    @relation("DocumentMovementHandedBy")
   receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
   cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
+  managedBatches                            Batch[]                               @relation("BatchManager")
 
   @@unique([id, organizationId])
   @@index([organizationId, role])
@@ -720,6 +738,10 @@ model Lead {
   studentProfiles     Student[]
   agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportLead")
   agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewLead")
+  /// Blocked attempts to add this lead again. Used in INTERNAL workspaces only; always 0 in SAAS.
+  clashCount          Int                     @default(0)
+  lastClashAt         DateTime?
+  clashAttempts       LeadClashAttempt[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, normalizedPhone])
@@ -735,6 +757,27 @@ model Lead {
   @@index([organizationId, createdAt])
   @@index([organizationId, nextFollowUpAt])
   @@index([organizationId, youTuberId])
+  @@index([organizationId, lastClashAt])
+}
+
+/// One blocked attempt to add a lead that already exists. Rows are never changed or removed.
+model LeadClashAttempt {
+  id             String           @id @default(cuid())
+  organizationId String
+  leadId         String
+  channel        LeadClashChannel
+  matchedField   LeadClashMatch
+  /// Empty for integrations, which have no signed-in user.
+  attemptedById  String?
+  /// Name, phone, email, course and campaign as entered in the blocked attempt.
+  submitted      Json?
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Lead             @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  attemptedBy    User?            @relation("LeadClashAttemptActor", fields: [attemptedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, leadId, createdAt])
 }
 
 model Contact {
@@ -876,11 +919,14 @@ model Branch {
   pincode                String?
   contactNumber          String?
   email                  String?
+  openingDate            DateTime?               @db.Date
+  branchTypeId           String?
   isActive               Boolean                 @default(true)
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   manager                User?                   @relation("BranchManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  branchType             LookupValue?            @relation("BranchType", fields: [branchTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
   areas                  BranchArea[]
   leadCursors             BranchLeadAssignmentCursor[]
   state                  State                   @relation(fields: [stateId], references: [id], onDelete: Restrict)
@@ -903,6 +949,7 @@ model Branch {
   @@unique([id, organizationId, stateId])
   @@index([organizationId, stateId])
   @@index([organizationId, managerId])
+  @@index([organizationId, branchTypeId])
 }
 
 model College {
@@ -921,6 +968,7 @@ model College {
   employeeAccess        EmployeeCollegeAccess[]
   employeeAccessHistory EmployeeCollegeAccessHistory[]
   applications          CollegeApplication[]
+  batches               Batch[]
   agents                Agent[]
   agentStudentCollegeSnapshots Student[] @relation("AgentStudentCollegeSnapshot")
 
@@ -1233,6 +1281,10 @@ model LeadImportJob {
   updatedCount   Int             @default(0)
   skippedCount   Int             @default(0)
   failedCount    Int             @default(0)
+  /// Skipped rows whose lead already existed. INTERNAL workspaces only.
+  clashedCount   Int             @default(0)
+  /// SHA-256 of the uploaded file, to recognize the same file again. INTERNAL workspaces only.
+  fileHash       String?
   createdAt      DateTime        @default(now())
   startedAt      DateTime?
   finishedAt     DateTime?
@@ -1570,6 +1622,7 @@ model LookupValue {
   paymentVerificationDecisions       PaymentVerification[] @relation("PaymentVerificationDecision")
   paymentLedgerStages                PaymentLedger[]       @relation("PaymentLedgerStage")
   studentUpdateTypes                 StudentUpdate[]       @relation("StudentUpdateType")
+  branchTypes                        Branch[]              @relation("BranchType")
 
   @@unique([id, organizationId])
   @@unique([organizationId, category, code])
@@ -1641,6 +1694,7 @@ model Student {
   agentAssignmentCancelledById String?
   agentAssignmentCancelReason String?
   agentAdmissionRemarks String?
+  updatesSeenAt         DateTime?
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
   organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1877,9 +1931,13 @@ model CollegeApplication {
   examResult         String?
   invitationStatusId String?
   invitationFileKey  String?
+  /// The date the student may enter the country.
+  invitationEntryDate DateTime?                             @db.Date
   visaStatusId       String?
   visaFileKey        String?
+  visaValidityDays   Int?
   remarks            String?
+  slug               String?
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
   organization       Organization                          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1899,6 +1957,7 @@ model CollegeApplication {
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
   @@unique([organizationId, studentId, preference], map: "CollegeApplication_organizationId_studentId_preference_key", where: raw("\"withdrawnAt\" IS NULL"))
+  @@unique([organizationId, slug])
   @@index([organizationId, assignedToId, statusId])
 }
 
@@ -1973,24 +2032,39 @@ model DocumentMovement {
   @@index([organizationId, batchId])
 }
 
+enum BatchFlyStatus {
+  NOT_FLY
+  FLY
+}
+
 model Batch {
   id             String             @id @default(cuid())
   organizationId String
+  /// Required for new batches. Batches created before this column have none until an admin edits them.
+  batchNo        String?
   name           String
-  destination    String
+  collegeId      String?
+  managedById    String?
+  flyStatus      BatchFlyStatus     @default(NOT_FLY)
+  destination    String?
   departureDate  DateTime
-  capacity       Int
+  capacity       Int?
   statusId       String?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   status         LookupValue?       @relation("BatchStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  college        College?           @relation(fields: [collegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  managedBy      User?              @relation("BatchManager", fields: [managedById, organizationId], references: [id, organizationId], onDelete: Restrict)
   students       BatchStudent[]
   movements      DocumentMovement[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, name])
+  @@unique([organizationId, batchNo])
   @@index([organizationId, departureDate, statusId])
+  @@index([organizationId, collegeId])
+  @@index([organizationId, managedById])
 }
 
 model BatchStudent {
@@ -2003,6 +2077,8 @@ model BatchStudent {
   cancelledAt    DateTime?
   cancelledById  String?
   departedAt     DateTime?
+  /// When the student last joined this batch. A returning student reuses the row, so createdAt can be older.
+  assignedAt     DateTime     @default(now())
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -2014,4 +2090,5 @@ model BatchStudent {
   @@unique([id, organizationId])
   @@unique([organizationId, batchId, studentId])
   @@index([organizationId, studentId, statusId])
+  @@index([organizationId, batchId, cancelledAt])
 }

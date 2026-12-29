@@ -49,6 +49,18 @@ Provides tenant-scoped lead creation, filtering and reporting, assignment, statu
 ### Call result rescheduling (2026-12-17)
 The lead detail Call form can record one of the existing call outcomes and requires a future next-call time. In the existing `POST /api/crm/leads/:id/follow-ups` endpoint, result-bearing calls complete the earliest pending CALL and cancel any extra pending CALL entries for that lead; when none is pending, the request records a completed CALL entry. Both paths create exactly one pending CALL at the submitted time in the same tenant transaction. `LEAD_DECLINE` retains its `leads:mark-lost` permission requirement. Calls without a result and Email, WhatsApp, Meeting, and Second Call scheduling retain the existing scheduling behavior. The Follow-ups page is unchanged.
 
+### Clash Leads (2026-12-28, INTERNAL workspaces only)
+When someone tries to add a lead whose phone or email already exists, no second lead is created and the existing one keeps its details. In an INTERNAL workspace the attempt is also recorded:
+- The lead's `clashCount` goes up by one, `lastClashAt` is set, and the first attempt sets `priority` to `HIGH` (shown as "Hot"; `URGENT` stays). If the phone matches one lead and the email another, both get the attempt.
+- `LeadClashAttempt` keeps who, when, the channel (`MANUAL`, `CSV_IMPORT`, `META`, `GOOGLE`, `WHATSAPP`, `WEBSITE`), the matched field and the details entered. Integrations have no user, so the screen shows the channel name. Rows cannot be changed or removed by the API.
+- Not counted: rows repeated inside one CSV, the same file uploaded again (compared by SHA-256), trial runs, webhooks sent twice, and editing a lead's phone or email into one already in use.
+- The message is "This lead already exists". `existingLeadId` is sent only to users with `leads:clash-view` who can already open that lead.
+- The CSV result adds `clashed`, which is part of `skipped`. The rest of `skipped` is repeats inside the file. A row with an invalid reference counts as failed.
+- If recording fails, the duplicate is still blocked and only an error code is logged.
+- The page and the Clash History tab show the lead ID, who created the lead, the assigned counsellor, who tried to add it, matched field, source, date and time, and total attempts. The page shows the latest attempt, or the latest one matching the filters. A lead created by an integration shows the integration, because `createdById` then holds only the connection's default owner. Old leads without a stored creator show "Not recorded".
+
+SAAS workspaces keep the plain duplicate check: nothing is recorded, responses have no clash fields, the permission is not offered, and the clash routes return 403.
+
 ## 2. Who can use it
 Authenticated tenant users need the endpoint permission below. SELF, TEAM, ALL, and NONE record scope applies. Internal CRM COUNSELLOR users are additionally restricted to their assigned leads, even when their permission scope includes ownership or team records. LOST updates also require `leads:mark-lost`; reopening a LOST lead requires ALL scope.
 
@@ -76,6 +88,8 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | POST | `/api/crm/leads/import` | Cookie + `leads:import` and create grant | Yes | Queue CSV import. |
 | POST | `/api/crm/leads/register-student` | Cookie + built-in COUNSELLOR role, lead assigned to the caller, INTERNAL workspace only | Yes | Register the lead using its stored name/email; returns student IDs, never a password. |
 | GET | `/api/crm/leads/import/jobs` | Cookie + `leads:import` | No | List visible import jobs. |
+| GET | `/api/crm/leads/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | List leads with blocked attempts; filters: search, channel, matched field, dates. |
+| GET | `/api/crm/leads/:id/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | Blocked attempts for one visible lead, newest first. |
 | GET | `/api/crm/leads/import/reference-data` | Cookie + `leads:import` | No | Download active tenant lead sources, states, and permitted branches. |
 | GET | `/api/crm/leads/import/jobs/:jobId` | Cookie + `leads:import` | No | Read status and first 50 errors; `?format=csv` downloads all sanitized errors. |
 
@@ -140,7 +154,7 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Student registration derives identity fields from the lead and is refused outside INTERNAL workspaces. SaaS password setting keeps its existing assigned-user or `students:write` authorization. Lead list and detail never contain a password; the lead detail returns only `loginStatus` and `loginExpiresAt` for its student. Only the `share` action described below returns a temporary password.
 - In INTERNAL workspaces, registration and password delivery require only the active built-in COUNSELLOR role and that the lead is assigned to the caller; `students:write` is not checked, and admins and other roles receive 403. The registration control displays existing registration IDs instead of hiding registered leads.
 - Internal counsellor lead creation and import auto-assign to the creator and write assignment history. Round-robin Internal assignment selects active counsellors only; SaaS assignment selection is unchanged.
-- Internal student password delivery uses authenticated `POST /api/auth/set-password`; only the assigned active counsellor can use it. `sendByEmail: true` hashes the password, preserves first-login password change, validates the student email, and returns success only when SMTP accepts the recipient. The email contains the portal link, Login ID, and temporary password; the response returns only the Login ID. Temporary passwords follow the same rules as other passwords (at least 12 characters with uppercase, lowercase, a number and a special character) and expire after 72 hours.
+- Internal student password delivery uses authenticated `POST /api/auth/set-password`; only the assigned active counsellor can use it. `sendByEmail: true` hashes the password, preserves first-login password change, validates the student email, and returns success only when SMTP accepts the recipient. The email contains the portal link, Login ID, and temporary password; the response returns only the Login ID. Temporary passwords follow the same rules as other passwords (at least 6 characters with uppercase, lowercase, a number and a special character) and expire after 72 hours.
 - The same route shares a saved temporary password without changing it: send `{ "leadId": "...", "share": "VIEW" | "COPY" | "WHATSAPP" | "EMAIL" }` and no `password`. Only the assigned counsellor or an Organization Admin may do this, in INTERNAL workspaces. Each access writes an `auth.student_password_accessed` audit entry with the channel, responses are `no-store`, and `EMAIL` does not return the password. With no active password (never saved, expired, or cancelled registration) it returns 409 `TEMPORARY_PASSWORD_UNAVAILABLE`.
 - `StudentTemporaryPassword` holds the password encrypted with AES-256-GCM (`MFA_ENCRYPTION_KEY`), separate from the login hash and under tenant RLS. It is deleted when the student changes or resets their password. An expired row stays encrypted and unusable until a new password replaces it. Changing the key makes saved passwords unreadable, so counsellors must set new ones.
 - `loginStatus` is `NOT_SET`, `TEMPORARY`, `EXPIRED`, `SET_BY_STUDENT` or `CANCELLED`. Temporary passwords set before 2026-12-26 were not saved and show as `NOT_SET`. WhatsApp opens a chat with the message ready; the counsellor must press Send.
@@ -154,6 +168,8 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2026-12-28: Added Clash Leads for INTERNAL workspaces: blocked duplicates are counted and recorded, the lead becomes Hot, and users with `leads:clash-view` get a Clash Leads page and a Clash History tab. Needs migration `20261228120000_clash_leads`.
+- 2026-12-28: The activity timeline shows employee names. `fromEmployeeName` and `toEmployeeName` are looked up when read, so older entries have them too. Other internal IDs are hidden in the drawer.
 - 2026-12-26: Restored sending student login details after registration, with a resend option backed by an encrypted temporary password. Tests: `apps/api/src/modules/auth/student-login.integration.test.ts`.
 - 2026-12-26: Corrected this document: Internal registration and password setting depend on the COUNSELLOR role and lead assignment, not on `students:write`. No code change.
 - 2026-12-17: Added lead-detail call result recording with transactional call deduplication and required next-call scheduling; left the Follow-ups page and non-call scheduling unchanged.

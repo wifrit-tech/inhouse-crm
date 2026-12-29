@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { CheckCircle2, Clock, XCircle } from "lucide-react";
+import { useAuth } from "@/components/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
@@ -10,14 +11,18 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
+import { OnlinePaymentDetails, canViewOnlineDetails } from "@/features/payments/OnlinePaymentDetails";
 import { VerifyPaymentModal } from "@/features/payments/VerifyPaymentModal";
 import { paymentsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/cn";
 import type { PaymentRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function PaymentsPage() {
   const toast = useToast();
+  const { session } = useAuth();
+  const canViewOnline = canViewOnlineDetails(session?.user.role);
   const [statusTab, setStatusTab] = useState("ALL");
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [canDecide, setCanDecide] = useState(false);
@@ -25,33 +30,35 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
 
   const [active, setActive] = useState<PaymentRecord | null>(null);
+  const [onlineId, setOnlineId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (run: LiveRun) => {
+    if (run.kind === "load") setLoading(true);
     try {
       const [listRes, countRes] = await Promise.all([
         paymentsApi.list(statusTab === "ALL" ? undefined : statusTab),
         paymentsApi.counts().catch(() => null),
       ]);
+      if (!run.isCurrent()) return;
       const data = unwrapData<{ payments?: PaymentRecord[]; canDecide?: boolean } | PaymentRecord[]>(listRes);
       const list = Array.isArray(data) ? data : data?.payments || [];
       setPayments(list);
       setCanDecide(Array.isArray(data) ? false : Boolean(data?.canDecide));
       if (countRes) setCounts(unwrapData<Record<string, number>>(countRes) || {});
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load payments", err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (run.isCurrent()) setLoading(false);
     }
   }, [statusTab, toast]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useLiveData(load);
 
   const openVerify = (p: PaymentRecord) => {
-    if (!canDecide || p.paidOnline) return;
-    setActive(p);
+    if (p.paidOnline) {
+      if (canViewOnline) setOnlineId(p.id);
+    } else if (canDecide) setActive(p);
   };
 
   const columns: Column<PaymentRecord>[] = [
@@ -69,14 +76,14 @@ export default function PaymentsPage() {
     { key: "amount", header: "Amount", render: (r) => <span className="font-medium">{formatCurrency(r.amountPaid ?? r.amount)}</span> },
     { key: "date", header: "Submitted", render: (r) => formatDate(r.paidOn || r.createdAt) },
     { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
-    ...(canDecide
+    ...(canDecide || canViewOnline
       ? [
           {
             key: "action",
             header: "Review",
-            render: (r: PaymentRecord) => r.paidOnline ? "Paid online" : (
+            render: (r: PaymentRecord) => !(r.paidOnline ? canViewOnline : canDecide) ? (r.paidOnline ? "Paid online" : "—") : (
               <Button size="sm" variant="soft" onClick={(e) => { e.stopPropagation(); openVerify(r); }}>
-                Review Proof
+                {r.paidOnline ? "View Details" : "Review Proof"}
               </Button>
             ),
           } as Column<PaymentRecord>,
@@ -117,7 +124,8 @@ export default function PaymentsPage() {
         onRowClick={openVerify}
       />
 
-      <VerifyPaymentModal payment={active} onClose={() => setActive(null)} onVerified={load} />
+      <OnlinePaymentDetails paymentId={onlineId} onClose={() => setOnlineId(null)} />
+      <VerifyPaymentModal payment={active} onClose={() => setActive(null)} onVerified={reload} />
     </AppShell>
   );
 }

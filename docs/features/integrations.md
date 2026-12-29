@@ -30,6 +30,7 @@ The request includes `connectionId`, `platform`, `externalLeadId`, `name`, optio
 - Phone and email use the shared lead normalization helpers; a valid phone or email is required.
 - A repeated event is deduplicated by a versioned key derived from platform, the active connection's stored provider account ID, and the provider lead ID. The key is stored in `ExternalLeadReference.externalLeadId`; raw legacy IDs are not used as a fallback.
 - Matching contacts are associated with an external reference and receive one `UPDATED` activity plus audit entry.
+- In INTERNAL workspaces a matching contact is also recorded as a clash attempt (see [Lead management](leads-management.md)). A webhook sent twice is not counted. SAAS workspaces are unchanged.
 - New leads use the connection's organization-bound defaults and receive a pending CALL follow-up when assigned.
 - `META`, `GOOGLE`, and `WHATSAPP` map to `META_ADS`, `ADS`, and `WHATSAPP` lead sources respectively.
 - WhatsApp only ingests messages containing a referral. Campaign is `whatsapp:<ad_id>` or `whatsapp:unknown`; duplicate message IDs are idempotent through the shared external-lead ingestion flow. The first message text is sanitized, truncated, and stored as a lead note when present.

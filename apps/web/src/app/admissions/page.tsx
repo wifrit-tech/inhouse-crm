@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, CheckCircle2, Clock, GraduationCap } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -9,25 +9,30 @@ import { Card, KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
+import { collegeSlugs } from "@/features/admissions/college-slugs";
 import type { CollegeRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function AdmissionsOverviewPage() {
   const [overview, setOverview] = useState<Record<string, number>>({});
   const [colleges, setColleges] = useState<CollegeRecord[]>([]);
+  const slugs = useMemo(() => collegeSlugs(colleges), [colleges]);
 
-  useEffect(() => {
-    admissionsApi
+  useLiveData(useCallback(async (run: LiveRun) => {
+    const overviewLoad = admissionsApi
       .overview()
       .then((res) => {
+        if (!run.isCurrent()) return;
         const o = unwrapData<Record<string, unknown>>(res) || {};
         setOverview({ total: Number(o.total || 0), ...(o.statusSummary as Record<string, number> | undefined) });
       })
       .catch(() => {});
-    admissionsApi
+    const collegesLoad = admissionsApi
       .colleges()
-      .then((res) => setColleges(unwrapList<CollegeRecord>(res).items))
+      .then((res) => { if (run.isCurrent()) setColleges(unwrapList<CollegeRecord>(res).items); })
       .catch(() => {});
-  }, []);
+    await Promise.all([overviewLoad, collegesLoad]);
+  }, []));
 
   return (
     <AppShell>
@@ -57,7 +62,7 @@ export default function AdmissionsOverviewPage() {
               {[c.city, c.country].filter(Boolean).join(", ") || "—"}
             </p>
             <Link
-              href={`/admissions/applications?collegeId=${c.id}`}
+              href={`/admissions/applications?college=${slugs.get(c.id)}`}
               className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
             >
               Open applications <ArrowRight className="h-3.5 w-3.5" />

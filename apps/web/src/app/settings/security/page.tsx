@@ -14,7 +14,8 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { authApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapList } from "@/lib/api-client";
-import { formatDateTime, passwordPolicyError } from "@/lib/cn";
+import { formatDateTime } from "@/lib/cn";
+import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, passwordPolicyError } from "@crm/shared/password";
 import { canUseSecurity } from "@/lib/nav-access";
 import type { SessionRecord } from "@/lib/types";
 
@@ -320,7 +321,7 @@ export default function SecurityPage() {
       >
         <div className="space-y-3">
           <Input label="Current password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-          <Input label="New password" type="password" minLength={12} hint="12+ characters with upper, lower, number & special character" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          <Input label="New password" type="password" minLength={PASSWORD_MIN_LENGTH} hint={PASSWORD_HINT} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
         </div>
       </Modal>
     </AppShell>

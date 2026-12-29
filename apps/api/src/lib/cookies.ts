@@ -24,6 +24,8 @@ export const MFA_COOKIE = "crm_mfa";
 export const PLATFORM_ACCESS_COOKIE = "crm_platform_access";
 export const PLATFORM_REFRESH_COOKIE = "crm_platform_refresh";
 export const CSRF_COOKIE = "crm_csrf";
+export const INVITE_LINK_COOKIE = "crm_invite_link";
+export const RESET_LINK_COOKIE = "crm_reset_link";
 
 export const setSessionCookies = (
   res: Response,
@@ -85,6 +87,13 @@ export const setMfaCookie = (res: Response, token: string) =>
     path: "/api/auth/mfa",
     maxAge: 5 * 60 * 1000,
   });
+
+/** Holds the token from an emailed link for the next form, so it never stays in the address bar. */
+export const setLinkCookie = (res: Response, name: string, token: string) =>
+  res.cookie(name, token, { ...common, path: "/api/auth", maxAge: 30 * 60 * 1000 });
+
+export const clearLinkCookie = (res: Response, name: string) =>
+  res.clearCookie(name, { ...common, path: "/api/auth" });
 
 export const setCsrfCookie = (res: Response, token: string) =>
   res.cookie(CSRF_COOKIE, token, csrfOptions);

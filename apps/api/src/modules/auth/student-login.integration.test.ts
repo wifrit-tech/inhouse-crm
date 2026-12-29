@@ -196,6 +196,19 @@ test("student temporary password", async (t) => {
     (prisma as any).$queryRaw = async () => [{ organizationId: orgA }];
     try {
       await service.resetPassword(raw, "Students#Own2Pass");
+      await assert.rejects(service.resetPassword(raw, "Students#Own3Pass"), "a reset link works once");
+
+      // Asking for a reset saves only a hash and says the same thing whether or not the account exists.
+      const forgot = async (email: string) => {
+        const response = await fetch(`http://127.0.0.1:${address.port}/api/auth/forgot-password`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+        assert.equal(response.headers.get("set-cookie"), null);
+        return { status: response.status, body: await response.json() };
+      };
+      const known = await forgot(`${users.student.id}@test.invalid`);
+      assert.deepEqual(known, { status: 202, body: { ok: true, message: "If the account exists, password reset instructions will be sent." } });
+      const pending = await inOrg<any[]>(orgA, (tx) => tx.authToken.findMany({ where: { userId: users.student.id, type: "PASSWORD_RESET", usedAt: null } }));
+      assert.equal(pending.length, 1, "a real reset was created");
+      assert.deepEqual(await forgot("nobody@test.invalid"), known);
     } finally {
       (prisma as any).$queryRaw = originalQueryRaw;
     }

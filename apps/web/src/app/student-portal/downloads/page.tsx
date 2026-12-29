@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Download, FileText } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -8,11 +8,17 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { studentsApi } from "@/lib/api";
 import { saveBlob, unwrapData } from "@/lib/api-client";
 import type { StudentPortalData } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function DownloadsPage() {
   const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const toast = useToast();
-  useEffect(() => { studentsApi.portalMe().then((response) => setPortal(unwrapData<StudentPortalData>(response))).catch(() => toast.error("Could not load your downloads")); }, []);
+  useLiveData(useCallback(async (run: LiveRun) => {
+    try {
+      const data = unwrapData<StudentPortalData>(await studentsApi.portalMe());
+      if (run.isCurrent()) setPortal(data);
+    } catch { if (run.kind !== "background" && run.isCurrent()) toast.error("Could not load your downloads"); }
+  }, [toast]));
   const files: Array<{ label: string; url: string }> = [];
   if (portal?.profile?.id) files.push({ label: "Registration Letter", url: "/api/student/me/registration-letter" });
   for (const preference of portal?.preferences || []) {

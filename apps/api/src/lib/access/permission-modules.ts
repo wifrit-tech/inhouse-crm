@@ -1,15 +1,17 @@
-import { CRM_PERMISSIONS } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
 import { WORKSPACE_MODULES } from "../workspace-modules.js";
 import {
   isWorkspaceModuleEnabled,
   type WorkspaceModule,
 } from "../workspace-modules.js";
 
+const BATCH_ACTIONS: ReadonlySet<string> = new Set(BATCH_ACTION_PERMISSIONS);
+
 export const PERMISSION_MODULES: Readonly<Record<string, WorkspaceModule>> =
   Object.fromEntries(
     CRM_PERMISSIONS.map((permission) => [
       permission,
-      permission.startsWith("colleges:") || permission === "agents:manage"
+      permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || BATCH_ACTIONS.has(permission)
         ? "study_abroad"
         : permission.startsWith("payments:") || permission.startsWith("student:updates:")
           ? "study_abroad"

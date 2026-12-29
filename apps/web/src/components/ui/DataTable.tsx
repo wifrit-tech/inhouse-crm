@@ -1,14 +1,21 @@
 "use client";
 
 import React from "react";
-import { Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export interface Column<T> {
   key: string;
   header: string;
   className?: string;
-  render: (row: T) => React.ReactNode;
+  /** Lets the user sort by this column. The page must also pass `onSort`. */
+  sortKey?: string;
+  render: (row: T, index: number) => React.ReactNode;
+}
+
+export interface TableSort {
+  key: string;
+  order: "asc" | "desc";
 }
 
 interface DataTableProps<T> {
@@ -23,6 +30,11 @@ interface DataTableProps<T> {
   onToggleRow?: (id: string) => void;
   onToggleAll?: (checked: boolean) => void;
   onRowClick?: (row: T) => void;
+  /** Rows that fail this check have no active checkbox. */
+  isRowSelectable?: (row: T) => boolean;
+  sort?: TableSort | null;
+  onSort?: (key: string) => void;
+  headerTone?: "default" | "green";
 }
 
 export function DataTable<T>({
@@ -37,21 +49,28 @@ export function DataTable<T>({
   onToggleRow,
   onToggleAll,
   onRowClick,
+  isRowSelectable = () => true,
+  sort,
+  onSort,
+  headerTone = "default",
 }: DataTableProps<T>) {
+  const selectableRows = rows.filter(isRowSelectable);
   const allSelected =
-    rows.length > 0 && rows.every((r) => selectedIds.includes(rowKey(r)));
+    selectableRows.length > 0 && selectableRows.every((r) => selectedIds.includes(rowKey(r)));
+  const green = headerTone === "green";
 
   return (
     <div className="overflow-hidden rounded-card border border-borderline bg-surface shadow-card">
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-borderline text-left text-sm">
-          <thead className="bg-slate-50/80">
+          <thead className={green ? "bg-emerald-600" : "bg-slate-50/80"}>
             <tr>
               {selectable && (
                 <th className="w-10 px-4 py-3">
                   <input
                     type="checkbox"
                     checked={allSelected}
+                    disabled={!selectableRows.length}
                     onChange={(e) => onToggleAll?.(e.target.checked)}
                     className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25"
                     aria-label="Select all rows"
@@ -63,10 +82,29 @@ export function DataTable<T>({
                   key={col.key}
                   className={cn(
                     "whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-secondary",
+                    green && "text-white",
                     col.className,
                   )}
+                  aria-sort={sort && sort.key === col.sortKey ? (sort.order === "asc" ? "ascending" : "descending") : undefined}
                 >
-                  {col.header}
+                  {onSort && col.sortKey ? (
+                    <button
+                      type="button"
+                      onClick={() => onSort(col.sortKey!)}
+                      className="inline-flex items-center gap-1 font-semibold uppercase tracking-wide"
+                    >
+                      {col.header}
+                      {sort?.key !== col.sortKey ? (
+                        <ChevronsUpDown className="h-3 w-3 opacity-50" />
+                      ) : sort.order === "asc" ? (
+                        <ArrowUp className="h-3 w-3" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3" />
+                      )}
+                    </button>
+                  ) : (
+                    col.header
+                  )}
                 </th>
               ))}
             </tr>
@@ -95,7 +133,7 @@ export function DataTable<T>({
                 </td>
               </tr>
             ) : (
-              rows.map((row) => {
+              rows.map((row, index) => {
                 const id = rowKey(row);
                 const selected = selectedIds.includes(id);
                 return (
@@ -116,8 +154,9 @@ export function DataTable<T>({
                         <input
                           type="checkbox"
                           checked={selected}
+                          disabled={!isRowSelectable(row)}
                           onChange={() => onToggleRow?.(id)}
-                          className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25"
+                          className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25 disabled:opacity-40"
                           aria-label={`Select row ${id}`}
                         />
                       </td>
@@ -127,7 +166,7 @@ export function DataTable<T>({
                         key={col.key}
                         className={cn("px-4 py-3 text-sm text-ink", col.className)}
                       >
-                        {col.render(row)}
+                        {col.render(row, index)}
                       </td>
                     ))}
                   </tr>

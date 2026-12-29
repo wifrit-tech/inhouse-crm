@@ -52,6 +52,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "LeadDocument",
   "LeadImportJob",
   "LeadImportRow",
+  "LeadClashAttempt",
   "IntegrationAccount",
   "IntegrationConnection",
   "WebhookEvent",
@@ -100,6 +101,16 @@ export const assignableRolesForWorkspace = (
     ? ASSIGNABLE_INTERNAL_ROLES
     : ASSIGNABLE_SAAS_ROLES;
 export type CrmRole = (typeof CRM_ROLES)[number];
+/** What an Organization Admin can allow in the Batch module, on top of batches:read. INTERNAL workspaces only. */
+export const BATCH_ACTION_PERMISSIONS = [
+  "batches:create",
+  "batches:edit",
+  "batches:delete",
+  "batches:add-students",
+  "batches:remove-students",
+  "batches:apply",
+  "batches:export",
+] as const;
 export const CRM_PERMISSIONS = [
   "leads:read",
   "branches:read",
@@ -111,6 +122,7 @@ export const CRM_PERMISSIONS = [
   "leads:mark-lost",
   "leads:import",
   "leads:export",
+  "leads:clash-view",
   "contacts:read",
   "contacts:write",
   "companies:read",
@@ -143,6 +155,7 @@ export const CRM_PERMISSIONS = [
   "documents:manage",
   "batches:read",
   "batches:manage",
+  ...BATCH_ACTION_PERMISSIONS,
 ] as const;
 
 export type CrmPermission = (typeof CRM_PERMISSIONS)[number];

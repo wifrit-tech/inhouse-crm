@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CalendarClock, Edit2, KeyRound, Phone, UserPlus } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
-import { StatusBadge } from "@/components/ui/Badge";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
@@ -13,25 +13,48 @@ import { leadsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, formatDateTime, humanizeEnum } from "@/lib/cn";
-import { isOrgAdmin } from "@/lib/nav-access";
+import { canViewClashes, isOrgAdmin } from "@/lib/nav-access";
 import { StudentLoginDialog } from "./StudentLoginDialog";
 import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "./callResult";
-import type { ActivityRecord, FollowUpRecord, LeadRecord } from "@/lib/types";
+import type { ActivityRecord, FollowUpRecord, LeadClashAttempt, LeadClashChannel, LeadCreator, LeadRecord } from "@/lib/types";
+import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 interface LeadDetailDrawerProps {
   lead: LeadRecord | null;
   onClose: () => void;
   onEdit: (lead: LeadRecord) => void;
   onChanged: () => void;
+  /** The tab to show first. */
+  initialTab?: string;
 }
+
+export const CLASH_CHANNELS: Record<LeadClashChannel, string> = {
+  MANUAL: "Added by hand",
+  CSV_IMPORT: "CSV import",
+  META: "Meta (Facebook / Instagram)",
+  GOOGLE: "Google Ads",
+  WHATSAPP: "WhatsApp",
+  WEBSITE: "Website form",
+};
+export const CLASH_MATCHES = { PHONE: "Phone", EMAIL: "Email", PHONE_AND_EMAIL: "Phone and email" };
+
+export const attemptedByName = (attempt: LeadClashAttempt) => attempt.attemptedBy?.name || CLASH_CHANNELS[attempt.channel];
+
+/** Old leads may have no stored creator. That is shown as such, never guessed. */
+export const leadCreatorName = ({ createdBy, createdVia }: Pick<LeadCreator, "createdBy" | "createdVia">) =>
+  createdVia ? CLASH_CHANNELS[createdVia as LeadClashChannel] || createdVia : createdBy?.name || "Not recorded";
 
 function activityDetail(a: ActivityRecord): string {
   if (a.description || a.notes) return a.description || a.notes || "";
   const meta = a.metadata;
   if (!meta || typeof meta !== "object") return "";
   const parts = Object.entries(meta)
+    // Internal IDs mean nothing to the reader. Employees are shown by name below.
+    .filter(([k]) => !/Ids?$/.test(k) && k !== "fromEmployeeName" && k !== "toEmployeeName")
     .filter(([, v]) => v !== undefined && v !== null && v !== "")
     .map(([k, v]) => `${k.replaceAll("_", " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
+  if (meta.fromEmployeeName || meta.toEmployeeName)
+    parts.unshift(`${meta.fromEmployeeName || "Unassigned"} → ${meta.toEmployeeName || "Unassigned"}`);
   return parts.join(" • ");
 }
 
@@ -40,15 +63,18 @@ export function LeadDetailDrawer({
   onClose,
   onEdit,
   onChanged,
+  initialTab = "overview",
 }: LeadDetailDrawerProps) {
   const toast = useToast();
   const { session, can } = useAuth();
   const canUpdate = can("leads:update");
   const isInternal = session?.workspaceType === "INTERNAL";
+  const showClashes = canViewClashes({ session, can });
   const [tab, setTab] = useState("overview");
   const [detail, setDetail] = useState<LeadRecord | null>(lead);
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [followUps, setFollowUps] = useState<FollowUpRecord[]>([]);
+  const [clashes, setClashes] = useState<{ items: LeadClashAttempt[]; total: number; lead?: LeadCreator } | null>(null);
   const [fuType, setFuType] = useState("CALL");
   const [fuDate, setFuDate] = useState("");
   const [fuNotes, setFuNotes] = useState("");
@@ -62,31 +88,41 @@ export function LeadDetailDrawer({
   const [fuActionDate, setFuActionDate] = useState("");
   const [savingFuAction, setSavingFuAction] = useState(false);
 
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (run: LiveRun) => {
+    if (!lead) return;
     try {
-      const [lRes, aRes] = await Promise.all([
-        leadsApi.get(id),
-        leadsApi.activities(id, { page: 1, limit: 30 }),
+      const [lRes, aRes, cRes] = await Promise.all([
+        leadsApi.get(lead.id),
+        leadsApi.activities(lead.id, { page: 1, limit: 30 }),
+        // A problem here must not hide the lead itself.
+        showClashes ? leadsApi.clashHistory(lead.id, { page: 1, limit: 100 }).catch(() => null) : null,
       ]);
+      if (!run.isCurrent()) return;
       const lData = unwrapData<LeadRecord>(lRes);
       setDetail(lData);
       const act = unwrapList<ActivityRecord>(aRes);
       setActivities(act.items);
+      if (cRes) {
+        const attempts = unwrapList<LeadClashAttempt>(cRes);
+        setClashes({ items: attempts.items, total: Number(attempts.meta?.total ?? 0), lead: attempts.meta?.lead as LeadCreator | undefined });
+      }
       const fups = (lData as unknown as { followUps?: FollowUpRecord[] })?.followUps;
       setFollowUps(Array.isArray(fups) ? fups : []);
     } catch (err) {
+      if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load lead details", err instanceof Error ? err.message : "Error");
     }
-  }, [toast]);
+  }, [lead, showClashes, toast]);
 
   useEffect(() => {
     if (lead) {
       setDetail(lead);
-      setTab("overview");
+      setClashes(null);
+      setTab(initialTab);
       setLoginOpen(false);
-      loadDetail(lead.id);
     }
-  }, [lead, loadDetail]);
+  }, [lead, initialTab]);
+  const reloadDetail = useLiveData(loadDetail, Boolean(lead));
 
   const openFollowUpAction = (followUp: FollowUpRecord, action: string) => {
     setFuResult(EMPTY_CALL_RESULT);
@@ -112,7 +148,7 @@ export function LeadDetailDrawer({
       setFuDate("");
       setFuNotes("");
       toast.success("Follow-up scheduled");
-      await loadDetail(lead.id);
+      await reloadDetail();
       onChanged();
     } catch (err) {
       toast.error("Could not schedule follow-up", err instanceof Error ? err.message : "Error");
@@ -127,7 +163,7 @@ export function LeadDetailDrawer({
     try {
       await leadsApi.registerStudent(lead.id);
       toast.success("Student registered", "Now set a temporary password and send the login details.");
-      await loadDetail(lead.id);
+      await reloadDetail();
       setLoginOpen(true);
       onChanged();
     } catch (err) {
@@ -159,7 +195,7 @@ export function LeadDetailDrawer({
       setFuActionFor(null);
       setFuActionNotes("");
       setFuActionDate("");
-      await loadDetail(lead.id);
+      await reloadDetail();
       onChanged();
     } catch (err) {
       toast.error("Could not update follow-up", err instanceof Error ? err.message : "Error");
@@ -230,7 +266,13 @@ export function LeadDetailDrawer({
         onClose={onClose}
         title={current?.name || current?.fullName || "Lead Details"}
         subtitle={current?.phone || ""}
-        headerExtra={<StatusBadge status={current?.status} />}
+        headerExtra={
+          <>
+            <StatusBadge status={current?.status} />
+            {isInternal && current?.priority === "HIGH" && <Badge tone="rose">Hot</Badge>}
+            {showClashes && Boolean(current?.clashCount) && <Badge tone="amber">Clash · {current?.clashCount}</Badge>}
+          </>
+        }
         width="lg"
       >
         {current && (
@@ -274,6 +316,7 @@ export function LeadDetailDrawer({
                 { id: "overview", label: "Overview" },
                 { id: "activities", label: "Activities", count: activities.length },
                 { id: "followups", label: "Follow-ups", count: followUps.length },
+                ...(showClashes ? [{ id: "clashes", label: "Clash History", count: clashes?.total }] : []),
               ]}
             />
 
@@ -336,6 +379,61 @@ export function LeadDetailDrawer({
                       </div>
                     ))}
                   </div>
+                )}
+              </div>
+            )}
+
+            {tab === "clashes" && showClashes && !clashes && (
+              <p className="py-8 text-center text-xs text-ink-muted">Clash history has not loaded yet. It is tried again every few seconds.</p>
+            )}
+            {tab === "clashes" && showClashes && clashes && (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    ["Lead ID", current.id],
+                    ["Total Attempts", clashes.total],
+                    ["Created By", clashes.lead ? leadCreatorName(clashes.lead) : "—"],
+                    ["Created On", formatDateTime(clashes.lead?.createdAt)],
+                    ["Assigned Counsellor", clashes.lead?.assignedTo?.name || "Unassigned"],
+                  ].map(([label, val]) => (
+                    <div key={label} className="rounded-xl border border-borderline bg-slate-50/70 p-3">
+                      <p className="text-[11px] font-medium text-ink-muted">{label}</p>
+                      <p className="mt-0.5 break-all text-sm font-medium text-ink">{val}</p>
+                    </div>
+                  ))}
+                </div>
+                {clashes.items.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-ink-muted">Nobody has tried to add this lead again.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-borderline">
+                    <table className="min-w-full divide-y divide-borderline text-left text-xs">
+                      <thead className="bg-slate-50/80 text-ink-secondary">
+                        <tr>
+                          {["Date & time", "Attempted by", "Source", "Matched", "Details entered"].map((label) => (
+                            <th key={label} className="whitespace-nowrap px-3 py-2 font-semibold">{label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-borderline text-ink">
+                        {clashes.items.map((c) => (
+                          <tr key={c.id} className="align-top">
+                            <td className="whitespace-nowrap px-3 py-2">{formatDateTime(c.createdAt)}</td>
+                            <td className="px-3 py-2">{attemptedByName(c)}</td>
+                            <td className="px-3 py-2">{CLASH_CHANNELS[c.channel]}</td>
+                            <td className="px-3 py-2">{CLASH_MATCHES[c.matchedField]}</td>
+                            <td className="px-3 py-2">
+                              {[c.submitted?.name, c.submitted?.phone, c.submitted?.email, c.submitted?.course, c.submitted?.campaign]
+                                .filter(Boolean)
+                                .join(" • ") || "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {clashes.total > clashes.items.length && (
+                  <p className="text-xs text-ink-muted">Showing the latest {clashes.items.length} attempts.</p>
                 )}
               </div>
             )}
@@ -463,7 +561,7 @@ export function LeadDetailDrawer({
           student={student}
           canSet={isLeadCounsellor}
           onClose={() => setLoginOpen(false)}
-          onChanged={() => loadDetail(current.id)}
+          onChanged={reloadDetail}
         />
       )}
     </>

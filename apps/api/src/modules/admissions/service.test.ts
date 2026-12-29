@@ -17,6 +17,14 @@ import {
 } from "./service.js";
 import { reconcileStudentCollegeApplications } from "../student/service.js";
 
+const officerAccess = (userId: string) => ({
+  OR: [{ assignedToId: userId }, { assignedToId: null }],
+  college: { employeeAccess: { some: { organizationId: "org-a", employeeId: userId } } },
+});
+
+/** Unit tests skip the page address step. The integration tests cover it. */
+const withoutSlugs = <T>(rows: () => T[]) => async ({ where }: { where: { slug?: unknown } }) => "slug" in where ? [] : rows();
+
 const preference = (id: string, collegeId: string, rank: number) => ({
   id,
   collegeId,
@@ -39,29 +47,27 @@ const preference = (id: string, collegeId: string, rank: number) => ({
 test("admission employee query is tenant-scoped, college-scoped, and payment-verified", () => {
   const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false, search: "REG-1" }) as any;
   assert.equal(where.organizationId, "org-a");
-  assert.deepEqual(where.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
+  assert.deepEqual(where.AND, [officerAccess("employee-a")], "searching keeps the access rule");
   assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
   assert.equal(where.OR[0]?.student?.OR[1]?.registrationId?.contains, "REG-1");
   assert.deepEqual(where.OR[1], { college: { name: { contains: "REG-1", mode: "insensitive" } } });
   assert.equal(JSON.stringify(where).includes("org-b"), false);
-  assert.equal(where.assignedToId, "employee-a");
 });
 
-test("admission overview includes verified applications at assigned colleges regardless of application assignee", () => {
+test("admission overview covers the officer's own and unassigned applications at their colleges", () => {
   const where = buildAdmissionOverviewWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
   assert.equal(where.organizationId, "org-a");
-  assert.deepEqual(where.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
-  assert.equal(where.assignedToId, "employee-a");
+  assert.deepEqual(where.AND, [officerAccess("employee-a")]);
   assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
 });
 
 test("users with organization-wide assignment permission can see unassigned applications and their assigned applications", () => {
   const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "manager-a", isAdmin: false, canAssign: true }) as any;
   assert.equal(where.organizationId, "org-a");
-  assert.deepEqual(where.OR, [
+  assert.deepEqual(where.AND, [{ OR: [
     { assignedToId: null },
     { assignedToId: "manager-a", college: { employeeAccess: { some: { organizationId: "org-a", employeeId: "manager-a" } } } },
-  ]);
+  ] }]);
   assert.equal(JSON.stringify(where).includes("org-b"), false);
 });
 
@@ -84,7 +90,8 @@ test("students:write allows updates across assigned college applications without
     userId: "employee-a",
     isAdmin: false,
   }) as any;
-  assert.equal(ordinaryManageWhere.assignedToId, "employee-a");
+  assert.deepEqual(ordinaryManageWhere.OR, officerAccess("employee-a").OR);
+  assert.deepEqual(ordinaryManageWhere.college, officerAccess("employee-a").college);
 });
 
 test("update lookup requires the AdmissionApplication ID and rejects a Student ID", () => {
@@ -132,7 +139,7 @@ test("preference reconciliation removes only the replaced untouched application"
   let created: Array<{ collegeId: string; preference: number }> = [];
   const tx = {
     collegeApplication: {
-      findMany: async () => rows,
+      findMany: withoutSlugs(() => rows),
       deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => { deletedIds = where.id.in; return { count: deletedIds.length }; },
       createMany: async ({ data }: { data: Array<{ collegeId: string; preference: number }> }) => { created = data; return { count: data.length }; },
     },
@@ -149,7 +156,7 @@ test("reordering untouched preferences updates application rows without recreati
   let created = false;
   const tx = {
     collegeApplication: {
-      findMany: async () => rows,
+      findMany: withoutSlugs(() => rows),
       deleteMany: async () => { deleted = true; return { count: 0 }; },
       createMany: async () => { created = true; return { count: 0 }; },
       update: async ({ where, data }: { where: { id: string }; data: { preference: number } }) => {
@@ -225,8 +232,7 @@ test("Employee A cannot view or update Employee B's College B application", asyn
   );
   assert.equal(updates, 0);
   const employeeAWhere = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
-  assert.equal(employeeAWhere.assignedToId, "employee-a");
-  assert.deepEqual(employeeAWhere.college, { employeeAccess: { some: { organizationId: "org-a", employeeId: "employee-a" } } });
+  assert.deepEqual(employeeAWhere.AND, [officerAccess("employee-a")]);
 });
 
 test("reassignment removes the previous employee's application visibility", async () => {
@@ -246,8 +252,9 @@ test("reassignment removes the previous employee's application visibility", asyn
   const oldEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-old", isAdmin: false }) as any;
   const newEmployeeScope = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-new", isAdmin: false }) as any;
   assert.equal(application.assignedToId, "employee-new");
-  assert.equal(oldEmployeeScope.assignedToId === application.assignedToId, false);
-  assert.equal(newEmployeeScope.assignedToId === application.assignedToId, true);
+  const covers = (scope: any) => scope.AND[0].OR.some(({ assignedToId }: { assignedToId: string | null }) => assignedToId === application.assignedToId);
+  assert.equal(covers(oldEmployeeScope), false);
+  assert.equal(covers(newEmployeeScope), true);
 });
 
 test("unassigning an application clears its assignee and records audit history", async () => {

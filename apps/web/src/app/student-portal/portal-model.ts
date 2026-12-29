@@ -1,32 +1,61 @@
-import type { StudentPortalData } from "@/lib/types";
+import { statusCodeOf, statusLabelOf } from "@/lib/cn";
+import type { StudentPortalData, StudentPortalPreference } from "@/lib/types";
 
-export type PortalStage = { label: string; status: "Completed" | "In progress" | "Pending" | "Not available"; detail: string };
-const normalized = (value: unknown) => typeof value === "string" ? value.toUpperCase() : typeof value === "object" && value && "code" in value ? String((value as { code?: unknown }).code || "").toUpperCase() : "";
-const display = (value: unknown) => typeof value === "string" ? value : typeof value === "object" && value && "label" in value ? String((value as { label?: unknown }).label || "Not available") : "Not available";
-const complete = (value: unknown) => ["ISSUED", "COMPLETED", "APPROVED", "VERIFIED", "DONE", "RECEIVED", "DEPARTED"].includes(normalized(value));
+export type PortalStage = { label: string; status: "Completed" | "In progress" | "Pending" | "Rejected" | "Failed"; detail: string };
+type Step = { label: string; detail: string; done: boolean; started: boolean; stopped?: "Rejected" | "Failed" | false };
 
-export function portalStages(portal: StudentPortalData): PortalStage[] {
-  const preference = portal.preferences?.[0];
-  const invitation = preference?.invitationStatus;
-  const visa = preference?.visaStatus;
-  const payment = portal.payments?.find((item) => item.status === "VERIFIED");
-  const ticket = portal.profile?.flightTicket;
-  const batch = portal.profile?.batch;
-  const steps: Array<{ label: string; source: unknown; detail: string; present: boolean; issued: boolean }> = [
-    { label: "Invitation", source: invitation, detail: preference?.hasInvitationFile ? "Issued" : display(invitation), present: Boolean(invitation || preference?.hasInvitationFile), issued: Boolean(preference?.hasInvitationFile) },
-    { label: "Visa", source: visa, detail: preference?.hasVisaFile ? "Issued" : display(visa), present: Boolean(visa || preference?.hasVisaFile), issued: Boolean(preference?.hasVisaFile) },
-    { label: "Consultancy Fee", source: payment?.status ?? portal.payments?.[0]?.status, detail: payment ? "Verified" : portal.payments?.[0] ? String(portal.payments[0].status || "Pending") : "Not submitted", present: true, issued: false },
-    { label: "Flight Ticket", source: ticket?.status, detail: ticket?.fileUrl ? "Issued" : display(ticket?.status), present: Boolean(ticket?.status || ticket?.fileUrl), issued: Boolean(ticket?.fileUrl) },
-    { label: "Batch", source: batch?.status, detail: batch?.name ? `${batch.name} · ${display(batch.status)}` : "Not available", present: Boolean(batch), issued: false },
+const examDone = (code: string) => ["COMPLETED", "PASSED", "NOT_REQUIRED"].includes(code);
+
+/** The steps that belong to one college. */
+function collegeSteps(preference: StudentPortalPreference | undefined): Step[] {
+  const status = statusCodeOf(preference?.status);
+  const exam = statusCodeOf(preference?.examStatus);
+  const invitation = statusCodeOf(preference?.invitationStatus);
+  const visa = statusCodeOf(preference?.visaStatus);
+  return [
+    {
+      label: "Application",
+      detail: statusLabelOf(preference?.status) || (preference ? "Created" : "Not started"),
+      done: Boolean(preference?.isSubmitted) && status !== "REJECTED",
+      started: Boolean(preference),
+      stopped: status === "REJECTED" && "Rejected",
+    },
+    { label: "Exam / Interview", detail: statusLabelOf(preference?.examStatus) || "Not scheduled", done: examDone(exam), started: Boolean(exam), stopped: exam === "FAILED" && "Failed" },
+    { label: "Invitation", detail: preference?.hasInvitationFile ? "Issued" : statusLabelOf(preference?.invitationStatus) || "Not started", done: Boolean(preference?.hasInvitationFile) || invitation === "RECEIVED", started: Boolean(invitation), stopped: invitation === "REJECTED" && "Rejected" },
+    { label: "Visa", detail: preference?.hasVisaFile ? "Issued" : statusLabelOf(preference?.visaStatus) || "Not started", done: Boolean(preference?.hasVisaFile) || visa === "RECEIVED", started: Boolean(visa), stopped: visa === "REJECTED" && "Rejected" },
   ];
-  let blocked = false;
-  return steps.map((step) => {
-    if (complete(step.source) || step.issued) return { label: step.label, status: "Completed", detail: step.detail };
-    if (!step.present) return { label: step.label, status: "Not available", detail: step.detail };
-    if (!blocked && step.present) { blocked = true; return { label: step.label, status: "In progress", detail: step.detail }; }
-    blocked = true;
-    return { label: step.label, status: "Pending", detail: step.detail };
-  });
 }
 
-export const statusText = display;
+/** With two colleges, follows the one that is furthest along and was not rejected. */
+function leadingPreference(preferences: StudentPortalPreference[]) {
+  const open = preferences.filter(({ status }) => statusCodeOf(status) !== "REJECTED");
+  const score = (preference: StudentPortalPreference) => {
+    const steps = collegeSteps(preference);
+    return steps.filter(({ done }) => done).length * 10 + steps.filter(({ started }) => started).length;
+  };
+  // Sorting keeps the student's own order when two colleges are equally far.
+  return [...(open.length ? open : preferences)].sort((a, b) => score(b) - score(a))[0];
+}
+
+/** The tracker, the status list and the progress percentage all use these seven steps, in this order. */
+export function portalStages(portal: StudentPortalData): PortalStage[] {
+  const fees = (portal.payments || []).filter(({ stage }) => stage === "REGISTRATION");
+  const feePaid = fees.some(({ status }) => status === "VERIFIED");
+  const feePending = fees.some(({ status }) => status === "PENDING");
+  const feeRejected = !feePaid && !feePending && fees.length > 0;
+  const batch = portal.profile?.batch;
+  const ticket = portal.profile?.flightTicket;
+  const ticketCode = statusCodeOf(ticket?.status);
+  const steps: Step[] = [
+    { label: "Fees", detail: feePaid ? "Verified" : feePending ? "Being checked" : feeRejected ? "Upload a new receipt" : "Not submitted", done: feePaid, started: true, stopped: feeRejected && "Rejected" },
+    ...collegeSteps(leadingPreference(portal.preferences || [])),
+    { label: "Batch", detail: batch?.name || "Not assigned", done: Boolean(batch), started: false },
+    { label: "Flight Ticket", detail: ticket?.fileUrl ? "Issued" : statusLabelOf(ticket?.status) || "Not booked", done: Boolean(ticket?.fileUrl) || ticketCode === "BOOKED", started: Boolean(ticketCode) },
+  ];
+  const current = steps.findIndex(({ done, stopped }) => !done && !stopped);
+  return steps.map(({ label, detail, done, started, stopped }, index) => ({
+    label,
+    detail,
+    status: done ? "Completed" : stopped ? stopped : started || index === current ? "In progress" : "Pending",
+  }));
+}
