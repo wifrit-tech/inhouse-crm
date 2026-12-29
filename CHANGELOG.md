@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29
+- Removed the date, branch and source filters from the Lead Dashboard, which now always counts all leads the user can see. The Leads page keeps its filters. No API or database change.
+- Leads by Status on the Lead Dashboard is now a coloured column chart instead of progress bars. Leads by Source is now a ring chart with the total in the middle. Clicking a column, slice or source name still opens those leads. No API or database change.
+
 ## 2026-12-28
 - Fixed Employee Permissions for employees with a custom role: the screen showed the hidden built-in role's permissions, so a permission given by the custom role looked off and could not be removed there. The Lead Manager role no longer includes the security permissions. No migration.
 - Removed the lead search box from the top bar for every user, because the Leads page already has one.
