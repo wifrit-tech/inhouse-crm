@@ -15,8 +15,8 @@ import { authApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
-import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, passwordPolicyError } from "@crm/shared/password";
-import { canUseSecurity } from "@/lib/nav-access";
+import { ChangePasswordModal } from "@/features/auth/ChangePasswordModal";
+import { canUseSecurity, isOrgAdmin } from "@/lib/nav-access";
 import type { SessionRecord } from "@/lib/types";
 
 export default function SecurityPage() {
@@ -25,9 +25,9 @@ export default function SecurityPage() {
   const { session, logout } = auth;
   const canMfa = canUseSecurity(auth, "security:mfa");
   const canSessions = canUseSecurity(auth, "security:sessions");
-  // Backend change-password is only for forced-change INTERNAL students.
+  // In INTERNAL workspaces only students and the Organization Admin change their own password. The API refuses others.
   const showChangePassword =
-    session?.workspaceType === "INTERNAL" && session?.user?.role === "STUDENT";
+    session?.workspaceType === "INTERNAL" && (session.user.role === "STUDENT" || isOrgAdmin(session));
   const isAdmission = session?.user?.role?.toUpperCase() === "ADMISSION";
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
@@ -38,8 +38,6 @@ export default function SecurityPage() {
   const [disableCode, setDisableCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [pwOpen, setPwOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
@@ -101,26 +99,6 @@ export default function SecurityPage() {
       await logout();
     } catch (err) {
       toast.error("Could not disable MFA", err instanceof Error ? err.message : "Error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const changePassword = async () => {
-    const policyError = passwordPolicyError(newPassword);
-    if (policyError) {
-      toast.error("Password does not meet policy", policyError);
-      return;
-    }
-    setBusy(true);
-    try {
-      await authApi.changePassword({ currentPassword, newPassword });
-      setPwOpen(false);
-      setCurrentPassword("");
-      setNewPassword("");
-      toast.success("Password updated successfully");
-    } catch (err) {
-      toast.error("Password update failed", err instanceof Error ? err.message : "Error");
     } finally {
       setBusy(false);
     }
@@ -306,24 +284,7 @@ export default function SecurityPage() {
         </div>
       </Modal>
 
-      {/* Change Password Modal */}
-      <Modal
-        open={pwOpen}
-        onClose={() => setPwOpen(false)}
-        title="Change Password"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPwOpen(false)}>Cancel</Button>
-            <Button loading={busy} onClick={changePassword}>Save Password</Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Input label="Current password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-          <Input label="New password" type="password" minLength={PASSWORD_MIN_LENGTH} hint={PASSWORD_HINT} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-        </div>
-      </Modal>
+      <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
     </AppShell>
   );
 }

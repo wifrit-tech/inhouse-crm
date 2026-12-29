@@ -283,6 +283,7 @@ model Organization {
   customRoles                           CustomRole[]
   branches                              Branch[]
   branchNumberCounter                   OrganizationBranchNumberCounter?
+  employeeNumberCounter                 OrganizationEmployeeNumberCounter?
   branchAreas                           BranchArea[]
   branchAreaValues                      BranchAreaValue[]
   branchLeadCursors                     BranchLeadAssignmentCursor[]
@@ -301,6 +302,7 @@ model Organization {
   integrationSyncLogs                   IntegrationSyncLog[]
   leadImportJobs                        LeadImportJob[]
   leadClashAttempts                     LeadClashAttempt[]
+  leadReminders                         LeadReminder[]
   notifications                         Notification[]
   webhookEvents                         WebhookEvent[]
   leadAssignmentCursor                  LeadAssignmentCursor?
@@ -341,6 +343,13 @@ model OrganizationBranchNumberCounter {
   nextBranchNumber Int
   updatedAt       DateTime     @updatedAt
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
+model OrganizationEmployeeNumberCounter {
+  organizationId     String       @id
+  nextEmployeeNumber Int
+  updatedAt          DateTime     @default(now()) @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 }
 
 model BranchLeadAssignmentCursor {
@@ -441,6 +450,11 @@ model User {
   passwordHash                              String?
   passwordSetAt                             DateTime?
   mustChangePassword                        Boolean                               @default(true)
+  /// Never reused. Set for staff of INTERNAL workspaces only.
+  employeeNumber                            Int?
+  designation                               String?                               @db.VarChar(120)
+  /// Set when an employee is deleted. The row stays, so their history keeps a name.
+  deletedAt                                 DateTime?
   role                                      Role                                  @default(SALES_REPRESENTATIVE)
   permissionMode                            UserPermissionMode                   @default(INHERIT)
   customRoleId                              String?
@@ -455,6 +469,7 @@ model User {
   authTokens                                AuthToken[]
   mfaFactor                                 MfaFactor?
   temporaryPassword                         StudentTemporaryPassword?
+  employeePassword                          EmployeePassword?
   recoveryCodes                             MfaRecoveryCode[]
   teamLinks                                 TeamMember[]
   leads                                     Lead[]                                @relation("LeadOwner")
@@ -485,6 +500,7 @@ model User {
   recordingEmployees                        CallRecording[]                       @relation("CallRecordingEmployee")
   createdLeadImports                        LeadImportJob[]                       @relation("LeadImportCreator")
   leadClashAttempts                         LeadClashAttempt[]                    @relation("LeadClashAttemptActor")
+  leadReminders                             LeadReminder[]                        @relation("LeadReminderCreator")
   createdAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportUploader")
   assignedAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportDefaultAssignee")
   resolvedAgentStudentReviews                AgentStudentDuplicateReview[]         @relation("AgentStudentDuplicateReviewResolver")
@@ -513,6 +529,7 @@ model User {
   managedBatches                            Batch[]                               @relation("BatchManager")
 
   @@unique([id, organizationId])
+  @@unique([organizationId, employeeNumber])
   @@index([organizationId, role])
   @@index([organizationId, status])
   @@index([organizationId, customRoleId])
@@ -594,6 +611,17 @@ model StudentTemporaryPassword {
   organizationId String
   passwordCipher String
   expiresAt      DateTime
+  user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+/// Encrypted copy of an employee's password for the Organization Admin. INTERNAL workspaces only. Sign-in uses the hash.
+model EmployeePassword {
+  userId         String   @id
+  organizationId String
+  passwordCipher String
+  updatedAt      DateTime @default(now()) @updatedAt
   user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@unique([userId, organizationId])
@@ -734,6 +762,7 @@ model Lead {
   clashCount          Int                     @default(0)
   lastClashAt         DateTime?
   clashAttempts       LeadClashAttempt[]
+  reminders           LeadReminder[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, normalizedPhone])
@@ -750,6 +779,26 @@ model Lead {
   @@index([organizationId, nextFollowUpAt])
   @@index([organizationId, youTuberId])
   @@index([organizationId, lastClashAt])
+}
+
+/// A reminder on a lead for the employee who created it. INTERNAL workspaces only.
+model LeadReminder {
+  id             String       @id @default(cuid())
+  organizationId String
+  leadId         String
+  createdById    String
+  remindAt       DateTime
+  note           String?      @db.VarChar(500)
+  /// Empty until the creator has been notified, so a reminder is sent only once.
+  notifiedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Lead         @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy      User         @relation("LeadReminderCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, leadId, remindAt])
+  @@index([organizationId, notifiedAt, remindAt])
 }
 
 /// One blocked attempt to add a lead that already exists. Rows are never changed or removed.

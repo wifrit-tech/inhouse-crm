@@ -82,8 +82,10 @@ branchRouter.put("/:id/team", withTenant("branches:manage"), async (req, res) =>
     const branch = await tx.branch.findFirst({ where: { id: branchId, organizationId: auth.organizationId }, select: { id: true, managerId: true, users: { select: { userId: true } } } });
     if (!branch) return null;
     if (req.recordScope !== "ALL" && branch.managerId !== auth.userId) return { forbidden: true as const };
-    const employees = await tx.user.findMany({ where: { organizationId: auth.organizationId, id: { in: userIds as string[] }, status: "ACTIVE", role: { in: ["COUNSELLOR", "CRM_ORGANIZATION_ADMIN", "SALES_MANAGER"] } }, select: { id: true } });
-    if (employees.length !== userIds.length) return { invalid: true as const };
+    // Only new members are checked. Someone already on the team may have been deactivated or hold another role.
+    const added = (userIds as string[]).filter((id) => !branch.users.some(({ userId }) => userId === id));
+    const employees = await tx.user.findMany({ where: { organizationId: auth.organizationId, id: { in: added }, status: "ACTIVE", role: { in: ["COUNSELLOR", "CRM_ORGANIZATION_ADMIN", "SALES_MANAGER"] } }, select: { id: true } });
+    if (employees.length !== added.length) return { invalid: true as const };
     await tx.branchUser.deleteMany({ where: { organizationId: auth.organizationId, branchId } });
     if (userIds.length) await tx.branchUser.createMany({ data: (userIds as string[]).map((userId) => ({ organizationId: auth.organizationId, branchId, userId })) });
     await tx.auditLog.create({ data: { organizationId: auth.organizationId, actorUserId: auth.userId, action: "BRANCH_TEAM_UPDATED", recordType: "Branch", recordId: branchId, metadata: { memberCount: userIds.length } } });

@@ -1,5 +1,5 @@
 # In-app notifications
-**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Shared workspace
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Shared workspace
 
 ## 1. What it does
 Staff can open a notification bell to see their latest notifications and unread count, and mark an unread notification as read. The list and count refresh on page change and as described in [Live refresh](live-refresh.md).
@@ -22,6 +22,9 @@ Any staff account can access only notifications addressed to their user ID in th
 - One shared bell is used by the staff, Accounts and Admission screens. Selecting a notification marks it as read; it does not open a page. Some stored `link` values point to old paths and are not used.
 - When a student signs in, including after MFA, the assigned counsellor is notified at most once per student every 30 minutes. A failed alert never blocks the login.
 
+- A lead reminder (`lead.reminder`, INTERNAL only) is sent once to the person who added it and once to the active employee the lead is assigned to when it falls due. The same person gets it only once. It is sent within about 15 seconds of its time, and the bell shows it at its next refresh, up to 15 seconds later. The message holds the lead's name and the note.
+- Unread lead reminders also show as a toast at the top right, up to three with a count of the rest. A toast stays until it is closed, and closing it marks the reminder as read. Someone who signs in after the time still sees it. Toasts come from the latest 50 notifications.
+
 ## 6. Error cases
 | Code | Meaning | What to do |
 |---|---|---|
@@ -32,17 +35,20 @@ Any staff account can access only notifications addressed to their user ID in th
 - `apps/api/src/modules/notifications/service.ts`
 - `apps/web/src/components/layout/NotificationBell.tsx`
 - `apps/api/src/modules/auth/service.ts` (student login alert)
+- `apps/api/src/modules/leads/reminder-service.ts`, `reminder-worker.ts` (lead reminders)
 
 ## 8. Data / DB tables
 Uses existing `Notification`; no migration required.
 
 ## 9. Security notes
-Organization and user IDs come from the authenticated session. Messages contain no contact details or payment references.
+Organization and user IDs come from the authenticated session. Messages contain no contact details or payment references, except what someone writes in a reminder note, which the assigned employee can also read on the lead.
 
 ## 10. How to test
 Run `npm test --workspace=apps/api` after the test database guard passes. Verify own-only notification listing and update scoping. In browser, check the bell and unread count on the staff, Accounts and Admission screens, mark a notification as read, and verify the count decreases.
 
 ## 11. Change history
+- 2026-12-29: Lead reminders also go to the assigned employee and show as a toast.
+- 2026-12-29: Added `lead.reminder`.
 - 2026-12-28: Added `admission.application_available` for eligible officers and `student.batch_updated`. Students still have no bell; their Updates page shows a fixed list of types.
 - 2026-12-22: Added tenant/user-scoped notification APIs and shared bell UI.
 - 2026-12-27: The bell now refreshes every 15 seconds through the shared hook.

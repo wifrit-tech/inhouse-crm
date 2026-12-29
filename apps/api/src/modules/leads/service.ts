@@ -31,6 +31,7 @@ import { LeadApiError } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { canViewClashes, CLASH_MESSAGE, isClashWorkspace, logClashFailure, recordLeadClash } from "./clash-service.js";
+import { listLeadReminders } from "./reminder-service.js";
 
 export type RequestActor = {
   organizationId: string;
@@ -66,6 +67,8 @@ type CreateLeadTransactionOptions = {
   importJobId?: string;
   nextFollowUpAt?: Date | null;
   integrationIngestion?: typeof INTERNAL_INTEGRATION_INGESTION;
+  /** Keeps an area that matches no branch area. Only for leads added by hand. */
+  keepUnmatchedArea?: boolean;
 };
 type ActivityKind =
   | "CREATED"
@@ -1138,15 +1141,13 @@ export const getLeadStats = async (
 /** Says where the student's login stands. The password itself is never part of a lead. */
 const studentLoginState = (
   cancelledAt: Date | null,
-  user: { mustChangePassword: boolean; temporaryPassword: { expiresAt: Date } | null } | null,
-  now: Date,
+  user: { mustChangePassword: boolean; temporaryPassword: { userId: string } | null } | null,
 ) => {
-  const expiresAt = user?.temporaryPassword?.expiresAt ?? null;
   const loginStatus = cancelledAt ? "CANCELLED"
-    : expiresAt ? (expiresAt > now ? "TEMPORARY" : "EXPIRED")
+    : user?.temporaryPassword ? "TEMPORARY"
     : user && !user.mustChangePassword ? "SET_BY_STUDENT"
     : "NOT_SET";
-  return { loginStatus, loginExpiresAt: expiresAt };
+  return { loginStatus };
 };
 
 export const getLead = (actor: RequestActor, id: string) =>
@@ -1161,12 +1162,13 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true } },
+        area: { select: { name: true } },
         studentProfiles: {
           select: {
             id: true,
             registrationId: true,
             cancelledAt: true,
-            user: { select: { mustChangePassword: true, temporaryPassword: { select: { expiresAt: true } } } },
+            user: { select: { mustChangePassword: true, temporaryPassword: { select: { userId: true } } } },
           },
         },
         assignments: {
@@ -1197,16 +1199,18 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
     });
     if (!lead) throw notFound();
-    const { lifecycleStatus, clashCount, lastClashAt, ...data } = lead;
+    const { lifecycleStatus, clashCount, lastClashAt, area, ...data } = lead;
     const now = new Date();
     return {
       ...data,
+      areaName: lead.city ?? area?.name ?? null,
       ...((await canViewClashes(tx, actor)) ? { clashCount, lastClashAt } : {}),
+      ...(actor.workspaceType === "INTERNAL" ? { reminders: await listLeadReminders(tx, actor.organizationId, id) } : {}),
       status: lifecycleStatus,
       studentProfiles: lead.studentProfiles.map(({ id, registrationId, cancelledAt, user }) => ({
         id,
         registrationId,
-        ...studentLoginState(cancelledAt, user, now),
+        ...studentLoginState(cancelledAt, user),
       })),
       followUps: lead.followUps.map((followUp) => ({
         ...followUp,
@@ -2015,9 +2019,11 @@ export const createLeadInTransaction = async (
   const areaName = input.areaName?.trim() || null;
   const areaMatches = pincode ? await tx.branchArea.findMany({ where: { organizationId: actor.organizationId, isActive: true, values: { some: { kind: "PINCODE", normalizedValue: pincode.toLocaleLowerCase("en-US"), isActive: true } } }, include: { branch: true } }) : [];
   let area = areaMatches.length === 1 ? areaMatches[0] : null;
+  let namedAreaId: string | undefined;
   if (areaName) {
     const named = await tx.branchArea.findMany({ where: { organizationId: actor.organizationId, isActive: true, OR: [{ normalizedName: areaName.toLocaleLowerCase("en-US") }, { values: { some: { kind: { in: ["NAME", "ALIAS"] }, normalizedValue: areaName.toLocaleLowerCase("en-US"), isActive: true } } }] }, include: { branch: true } });
     const nameArea = named.length === 1 ? named[0] : null;
+    namedAreaId = nameArea?.id;
     if (!pincode) area = nameArea;
     else if (area && nameArea && area.id !== nameArea.id) area = null;
     else if (!area) area = nameArea;
@@ -2074,6 +2080,7 @@ export const createLeadInTransaction = async (
       campaign: input.campaign ?? null,
       branchId: branch?.id,
       areaId: area?.id ?? null,
+      ...(options.keepUnmatchedArea && areaName && (!area || area.id !== namedAreaId) ? { city: areaName } : {}),
       pincode,
       ownerId,
       assignedToId,
@@ -2152,7 +2159,7 @@ export const createIntegrationLeadInTransaction = (
 
 export const createLead = (actor: RequestActor, input: CreateInput) =>
   tenantTransaction(actor.organizationId, (tx) =>
-    createLeadInTransaction(tx, actor, input),
+    createLeadInTransaction(tx, actor, input, { keepUnmatchedArea: true }),
   ).catch(async (error: unknown) => {
     // The blocked save has been rolled back, so the attempt is recorded on its own.
     if (isDuplicateLeadError(error) || isContactUniqueViolation(error))
@@ -2244,12 +2251,8 @@ export const updateLead = (
         "LEAD_CLOSED",
         "Only users with ALL scope can reopen a lost lead",
       );
-    if (input.status === "LOST" && current.lifecycleStatus === "LOST")
-      throw new LeadApiError(
-        409,
-        "LEAD_ALREADY_LOST",
-        "Lead is already marked as lost",
-      );
+    // A lead that is already lost can still be edited. Sending LOST again only corrects the reason and keeps the date.
+    const becomesLost = input.status === "LOST" && current.lifecycleStatus !== "LOST";
 
     const phoneChanged =
       input.phone !== undefined && input.phone !== current.phone;
@@ -2301,6 +2304,11 @@ export const updateLead = (
           ? { hsPassYear: input.hsPassYear }
           : {}),
         ...(input.address !== undefined ? { address: input.address } : {}),
+        // The entered area replaces the one matched when the lead was added. The branch and counsellor stay as they are.
+        ...(input.areaName !== undefined
+          ? { city: input.areaName || null, areaId: null }
+          : {}),
+        ...(input.pincode !== undefined ? { pincode: input.pincode || null } : {}),
         ...(input.alternatePhone !== undefined
           ? {
               alternatePhone: input.alternatePhone
@@ -2329,9 +2337,8 @@ export const updateLead = (
         ...(input.status !== undefined
           ? { lifecycleStatus: input.status }
           : {}),
-        ...(input.status === "LOST"
-          ? { lostAt: new Date(), lostReason: input.lostReason }
-          : {}),
+        ...(becomesLost ? { lostAt: new Date() } : {}),
+        ...(input.status === "LOST" ? { lostReason: input.lostReason } : {}),
         ...(input.status &&
         input.status !== "LOST" &&
         current.lifecycleStatus === "LOST"
@@ -2343,7 +2350,7 @@ export const updateLead = (
       },
       include: { state: { select: { id: true, name: true } } },
     });
-    if (input.status === "LOST") {
+    if (becomesLost) {
       await writeActivity(tx, actor, id, "MARKED_LOST", {
         before: current.lifecycleStatus,
         after: "LOST",
@@ -2362,10 +2369,13 @@ export const updateLead = (
     await writeAudit(
       tx,
       actor,
-      input.status === "LOST" ? "lead.marked_lost" : "lead.updated",
+      becomesLost ? "lead.marked_lost" : "lead.updated",
       id,
       {
-        before: leadAuditSnapshot(current),
+        before: {
+          ...leadAuditSnapshot(current),
+          ...(input.status === "LOST" && !becomesLost ? { lostReason: current.lostReason } : {}),
+        },
         after: {
           ...leadAuditSnapshot(updated),
           ...(input.status === "LOST"

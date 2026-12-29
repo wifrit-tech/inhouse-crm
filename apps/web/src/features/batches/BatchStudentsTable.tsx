@@ -77,6 +77,7 @@ export function BatchStudentsTable({ list: name, batchId, reference, onAdd, onCh
         rowKey={({ studentId }) => studentId}
         loading={list.loading}
         headerTone={name === "final" ? "green" : "default"}
+        alignRows
         selectable={canRemove}
         selectedIds={selection.ids}
         onToggleRow={selection.toggle}

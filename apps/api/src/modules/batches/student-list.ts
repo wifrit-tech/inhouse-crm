@@ -1,8 +1,15 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import {
-  batchConditions, DOCUMENTS_COMPLETE, hasApplication, INVITATION_RECEIVED, orderBy, studentConditions, TICKET_COMPLETED,
-  VISA_RECEIVED, type BatchFilters,
+  batchConditions,
+  DOCUMENTS_COMPLETE,
+  hasApplication,
+  INVITATION_RECEIVED,
+  orderBy,
+  studentConditions,
+  TICKET_COMPLETED,
+  VISA_RECEIVED,
+  type BatchFilters,
 } from "./filters.js";
 
 type Tx = PrismaClient;
@@ -88,7 +95,11 @@ const STUDENT_COLUMNS = Prisma.sql`
   ${VISA_RECEIVED} AS "visaReceived", a."visaValidityDays", a."visaFileKey" IS NOT NULL AS "hasVisaFile",
   ${TICKET_COMPLETED} AS "ticketCompleted", s."departureAt" AS "flyDate", s."ticketFileKey" IS NOT NULL AS "hasTicketFile"`;
 
-const batchOrder = [Prisma.sql`length(b."batchNo")`, Prisma.sql`b."batchNo"`, Prisma.sql`b."name"`];
+const batchOrder = [
+  Prisma.sql`length(b."batchNo")`,
+  Prisma.sql`b."batchNo"`,
+  Prisma.sql`b."name"`,
+];
 const STUDENT_SORT: Record<string, Prisma.Sql[]> = {
   leadId: [Prisma.sql`l."id"`],
   counsellor: [Prisma.sql`co."name"`],
@@ -114,7 +125,8 @@ const READY_FOR_BATCH = Prisma.sql`(${REGISTRATION_PAID} AND ${hasApplication(Pr
 
 const listCondition = (list: StudentList) => {
   // Students already in a batch always stay visible, so nobody can disappear while holding a place.
-  if (list === "apply") return Prisma.sql`(b."id" IS NOT NULL OR ${READY_FOR_BATCH})`;
+  if (list === "apply")
+    return Prisma.sql`(b."id" IS NOT NULL OR ${READY_FOR_BATCH})`;
   return list === "final"
     ? Prisma.sql`b."id" IS NOT NULL AND ${DOCUMENTS_COMPLETE}`
     : Prisma.sql`b."id" IS NOT NULL AND NOT ${DOCUMENTS_COMPLETE}`;
@@ -123,14 +135,28 @@ const studentWhere = (organizationId: string, conditions: Prisma.Sql[]) =>
   Prisma.sql`WHERE ${Prisma.join([Prisma.sql`s."organizationId" = ${organizationId}`, Prisma.sql`s."cancelledAt" IS NULL`, ...conditions], " AND ")}`;
 
 const countRows = async (tx: Tx, from: Prisma.Sql, where: Prisma.Sql) => {
-  const [row] = await tx.$queryRaw<Array<{ total: number }>>`SELECT count(*)::int AS "total" ${from} ${where}`;
+  const [row] = await tx.$queryRaw<
+    Array<{ total: number }>
+  >`SELECT count(*)::int AS "total" ${from} ${where}`;
   return row?.total ?? 0;
 };
 
-interface Slice { limit: number; offset: number }
+interface Slice {
+  limit: number;
+  offset: number;
+}
 
-const readStudents = async (tx: Tx, organizationId: string, conditions: Prisma.Sql[], filters: BatchFilters, slice: Slice) => {
-  const where = studentWhere(organizationId, [...conditions, ...studentConditions(filters)]);
+const readStudents = async (
+  tx: Tx,
+  organizationId: string,
+  conditions: Prisma.Sql[],
+  filters: BatchFilters,
+  slice: Slice,
+) => {
+  const where = studentWhere(organizationId, [
+    ...conditions,
+    ...studentConditions(filters),
+  ]);
   const total = await countRows(tx, STUDENT_FROM, where);
   const rows = await tx.$queryRaw<BatchStudentRow[]>`
     SELECT ${STUDENT_COLUMNS} ${STUDENT_FROM} ${where}
@@ -139,14 +165,36 @@ const readStudents = async (tx: Tx, organizationId: string, conditions: Prisma.S
   return { rows, total };
 };
 
-export const listBatchStudents = (organizationId: string, list: StudentList, filters: BatchFilters, slice: Slice) =>
-  tenantTransaction(organizationId, (tx) => readStudents(tx, organizationId, [listCondition(list)], filters, slice));
+export const listBatchStudents = (
+  organizationId: string,
+  list: StudentList,
+  filters: BatchFilters,
+  slice: Slice,
+) =>
+  tenantTransaction(organizationId, (tx) =>
+    readStudents(tx, organizationId, [listCondition(list)], filters, slice),
+  );
 
 /** Students who can join this batch now: not in any batch, paid, and with an active application to its college. */
-export const listEligibleStudents = (organizationId: string, collegeId: string, filters: BatchFilters, slice: Slice) =>
-  tenantTransaction(organizationId, (tx) => readStudents(tx, organizationId, [
-    Prisma.sql`b."id" IS NULL`, REGISTRATION_PAID, hasApplication(Prisma.sql`fc."id" = ${collegeId}`),
-  ], filters, slice));
+export const listEligibleStudents = (
+  organizationId: string,
+  collegeId: string,
+  filters: BatchFilters,
+  slice: Slice,
+) =>
+  tenantTransaction(organizationId, (tx) =>
+    readStudents(
+      tx,
+      organizationId,
+      [
+        Prisma.sql`b."id" IS NULL`,
+        REGISTRATION_PAID,
+        hasApplication(Prisma.sql`fc."id" = ${collegeId}`),
+      ],
+      filters,
+      slice,
+    ),
+  );
 
 const STUDENT_COUNT = Prisma.sql`(SELECT count(*)::int FROM "BatchStudent" cs
   JOIN "Student" st ON st."id" = cs."studentId" AND st."organizationId" = cs."organizationId" AND st."cancelledAt" IS NULL
@@ -165,10 +213,16 @@ const BATCH_SORT: Record<string, Prisma.Sql[]> = {
   managedBy: [Prisma.sql`mg."name"`],
 };
 
-export const listBatches = (organizationId: string, filters: BatchFilters, slice: Slice) =>
+export const listBatches = (
+  organizationId: string,
+  filters: BatchFilters,
+  slice: Slice,
+) =>
   tenantTransaction(organizationId, async (tx) => {
     const withStudents = filters.withStudents
-      ? [Prisma.sql`b."id" IN (SELECT b."id" ${STUDENT_FROM} ${studentWhere(organizationId, [listCondition(filters.withStudents === "FINAL" ? "final" : "assigned")])})`]
+      ? [
+          Prisma.sql`b."id" IN (SELECT b."id" ${STUDENT_FROM} ${studentWhere(organizationId, [listCondition(filters.withStudents === "FINAL" ? "final" : "assigned")])})`,
+        ]
       : [];
     const where = Prisma.sql`WHERE ${Prisma.join([Prisma.sql`b."organizationId" = ${organizationId}`, ...batchConditions(filters), ...withStudents], " AND ")}`;
     const total = await countRows(tx, BATCH_FROM, where);
@@ -187,6 +241,17 @@ export const batchSummary = (organizationId: string) =>
       tx.batch.count({ where: { organizationId } }),
       tx.batch.count({ where: { organizationId, flyStatus: "FLY" } }),
     ]);
-    const count = (list: StudentList) => countRows(tx, STUDENT_FROM, studentWhere(organizationId, [listCondition(list)]));
-    return { totalBatches: total, fly, notFly: total - fly, assignedStudents: await count("assigned"), finalStudents: await count("final") };
+    const count = (list: StudentList) =>
+      countRows(
+        tx,
+        STUDENT_FROM,
+        studentWhere(organizationId, [listCondition(list)]),
+      );
+    return {
+      totalBatches: total,
+      fly,
+      notFly: total - fly,
+      assignedStudents: await count("assigned"),
+      finalStudents: await count("final"),
+    };
   });

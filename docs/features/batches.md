@@ -1,5 +1,5 @@
 # Batches
-**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Admissions
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Admissions
 
 ## 1. What it does
 Groups students who travel together. The Batch heading in the sidebar has four pages:
@@ -105,5 +105,6 @@ Migration `20261229120000_batch_module`:
 `batches.test.ts` (fields, filters, exports) needs no new columns. `batches.integration.test.ts` and `shared-applications.integration.test.ts` need this migration in `crm_permissions_test`.
 
 ## 11. Change history
+- 2026-12-29: Rows in the Assign List and Final List line up: the first line of every cell is at the same height, with details below it (`alignRows` in `DataTable`).
 - 2026-12-28: Added the Batch module, permissions, exports and history.
 - 2026-12-28: Added batches in the application drawer.

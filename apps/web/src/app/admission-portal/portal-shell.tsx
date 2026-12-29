@@ -13,7 +13,7 @@ const portalItems = [
   { label: "Dashboard", href: "/admission-portal", icon: LayoutDashboard },
   { label: "Applications", href: "/admission-portal/applications", icon: FileText },
   { label: "Agent Students", href: "/admission-portal/agent-students", icon: Users },
-  { label: "Security/Password", href: "/settings/security", icon: Shield },
+  { label: "Security", href: "/settings/security", icon: Shield },
 ];
 
 export function AdmissionPortalShell({ children }: { children: React.ReactNode }) {

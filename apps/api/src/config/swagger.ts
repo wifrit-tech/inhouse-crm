@@ -2533,7 +2533,7 @@ const definition = {
     "/api/auth/invite": {
       post: operation("Invite employee", {
         description:
-          "Tenant users:manage permission and CSRF are required. Provide exactly one of role or customRoleId. The raw invitation token is emailed, not returned.",
+          "SAAS workspaces only; INTERNAL workspaces add employees with POST /api/organization/employees. Tenant users:manage permission and CSRF are required. Provide exactly one of role or customRoleId. The raw invitation token is emailed, not returned.",
         security: tenant("users:manage"),
         requestBody: requestBody(ref("InvitationRequest"), {
           email: "employee@acme.test",
@@ -3095,6 +3095,14 @@ apiDoc.components.schemas.UpdateLeadRequest.properties.phone = {
   minLength: 10,
   maxLength: 13,
 };
+apiDoc.components.schemas.UpdateLeadRequest.properties.areaName = {
+  type: ["string", "null"],
+  maxLength: 160,
+};
+apiDoc.components.schemas.UpdateLeadRequest.properties.pincode = {
+  type: ["string", "null"],
+  maxLength: 16,
+};
 apiDoc.components.schemas.UpdateLeadRequest.properties.lostReason = {
   type: "string",
   minLength: 1,
@@ -3501,7 +3509,7 @@ apiDoc.paths["/api/crm/leads/{id}"] = {
         ["401", "UNAUTHORIZED", "Authentication required"],
         ["403", "FORBIDDEN", "Permission denied"],
         ["404", "LEAD_NOT_FOUND", "Lead not found"],
-        ["409", "LEAD_ALREADY_LOST", "Lead is already lost or closed"],
+        ["409", "LEAD_CLOSED", "Only users with ALL scope can reopen a lost lead"],
       ]),
     },
   }),
@@ -3835,6 +3843,83 @@ const clashErrors = leadErrors([
   ["401", "UNAUTHORIZED", "Authentication required"],
   ["403", "FORBIDDEN", "Permission denied, or a SAAS workspace"],
 ]);
+const reportFilters = [
+  ...["search", "sources", "branchIds", "counsellorIds", "stateIds"].map(
+    (name) => ({ name, in: "query", schema: { type: "string" } }),
+  ),
+  {
+    name: "statuses",
+    in: "query",
+    description: "Comma-separated: FOLLOW_UP, UNTOUCHED, REGISTERED, CANCELLED.",
+    schema: { type: "string" },
+  },
+  ...["from", "to"].map((name) => ({
+    name,
+    in: "query",
+    description: "Upload date, as a whole day in India.",
+    schema: { type: "string", format: "date" },
+  })),
+  {
+    name: "sortBy",
+    in: "query",
+    schema: {
+      type: "string",
+      enum: [
+        "counsellor",
+        "source",
+        "branch",
+        "name",
+        "fatherName",
+        "phone",
+        "country",
+        "state",
+        "createdAt",
+        "status",
+      ],
+      default: "createdAt",
+    },
+  },
+  {
+    name: "sortOrder",
+    in: "query",
+    schema: { type: "string", enum: ["asc", "desc"], default: "desc" },
+  },
+];
+apiDoc.paths["/api/crm/leads/report"] = {
+  get: leadOperation("Lead report", {
+    description:
+      "INTERNAL workspaces only. Requires leads:read and reports:read. Returns one page of leads and the card totals for the same filters.",
+    security: tenant("leads:read"),
+    parameters: [...clashPaging, ...reportFilters],
+    responses: { "200": { description: "Leads and totals" }, ...clashErrors },
+  }),
+};
+apiDoc.paths["/api/crm/leads/report/options"] = {
+  get: leadOperation("Lead report filter names", {
+    description:
+      "INTERNAL workspaces only. Requires leads:read and reports:read. Lists only names used by leads the caller can open.",
+    security: tenant("leads:read"),
+    responses: { "200": { description: "Filter names" }, ...clashErrors },
+  }),
+};
+apiDoc.paths["/api/crm/leads/report/export"] = {
+  get: leadOperation("Export the lead report", {
+    description:
+      "INTERNAL workspaces only. Requires leads:read, reports:read and leads:export. Without page, every matching lead is exported: up to 50,000 for xlsx and 200,000 for csv, otherwise 413.",
+    security: tenant("leads:export"),
+    parameters: [
+      ...clashPaging,
+      ...reportFilters,
+      {
+        name: "format",
+        in: "query",
+        required: true,
+        schema: { type: "string", enum: ["xlsx", "csv"] },
+      },
+    ],
+    responses: { "200": { description: "The file" }, ...clashErrors },
+  }),
+};
 apiDoc.paths["/api/crm/leads/clashes"] = {
   get: leadOperation("List clash leads", {
     description:
@@ -3919,6 +4004,169 @@ apiDoc.paths["/api/crm/leads/clashes"] = {
       ),
       ...clashErrors,
     },
+  }),
+};
+apiDoc.paths["/api/crm/leads/{id}/reminders"] = {
+  post: leadOperation("Add a reminder", {
+    description: `INTERNAL workspaces only. Requires leads:update. The date and time are India time and must not have passed. The caller is notified when the reminder is due. ${csrfGuide}`,
+    security: tenant("leads:update"),
+    parameters: [idParameter("id", "Lead ID")],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            required: ["date", "time"],
+            properties: {
+              date: { type: "string", format: "date", example: "2026-12-30" },
+              time: { type: "string", example: "16:30" },
+              note: { type: "string", maxLength: 500 },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      "201": { description: "The saved reminder" },
+      ...clashErrors,
+      ...leadErrors([
+        [
+          "400",
+          "INVALID_REMINDER_TIME",
+          "This time has passed. Choose a later time.",
+        ],
+        ["404", "LEAD_NOT_FOUND", "Lead not found"],
+      ]),
+    },
+  }),
+};
+const employeeManagementGuide = "INTERNAL workspaces only. Requires users:manage for the whole organization.";
+const employeeChangeGuide = `${employeeManagementGuide} The caller cannot change themselves, an Organization Admin, or someone with more access than they have. ${csrfGuide}`;
+const employeeManagementErrors = {
+  "400": error("The details are invalid.", "VALIDATION_ERROR"),
+  "401": error("Authentication is required.", "UNAUTHORIZED"),
+  "403": error("The caller may not manage employees, or may not change this one.", "FORBIDDEN"),
+};
+const employeeManagementItemErrors = {
+  ...employeeManagementErrors,
+  "404": error("The employee is not in this organization, or was deleted.", "NOT_FOUND"),
+};
+const employeeIdParameter = idParameter("employeeId", "Employee account ID");
+apiDoc.paths["/api/organization/employees/manage"] = {
+  get: operation("List employees for Employee Management", {
+    description: `${employeeManagementGuide} Students and deleted employees are left out. Search covers name, username, mobile and employee ID. passwordSaved is returned to Organization Admins only. Passwords are never returned here.`,
+    security: tenant("users:manage"),
+    parameters: [
+      { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+      { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+      { name: "search", in: "query", schema: { type: "string", maxLength: 200 } },
+      { name: "type", in: "query", description: "role:<built-in role> or custom:<custom role ID>", schema: { type: "string", example: "role:COUNSELLOR" } },
+      { name: "status", in: "query", schema: { type: "string", enum: ["ACTIVE", "INACTIVE", "INVITED"] } },
+    ],
+    responses: { "200": response("One page of employees, with page totals in meta."), ...employeeManagementErrors },
+  }),
+};
+apiDoc.paths["/api/organization/employees/manage/options"] = {
+  get: operation("Get Employee Management choices", {
+    description: `${employeeManagementGuide} Returns roles, custom roles, departments with their permission scopes, the widest scope the caller may give for each permission, possible superiors, active branches, and whether saved passwords can be viewed.`,
+    security: tenant("users:manage"),
+    responses: { "200": response("The choices for filters and forms."), "401": employeeManagementErrors["401"], "403": employeeManagementErrors["403"] },
+  }),
+};
+apiDoc.paths["/api/organization/employees"] = {
+  ...apiDoc.paths["/api/organization/employees"],
+  post: operation("Add an employee", {
+    description: `${employeeManagementGuide} The account is active at once and the login details are emailed. The account is kept when the email fails; emailSent is then false. The password is never returned. The caller cannot give more access than they have. Limited, with the password routes, to 60 requests in 15 minutes. ${csrfGuide}`,
+    security: tenant("users:manage"),
+    requestBody: requestBody(
+      {
+        type: "object",
+        required: ["name", "email", "phone", "department", "branchIds", "password", "permissions"],
+        properties: {
+          name: { type: "string", maxLength: 160 },
+          email: { type: "string", format: "email" },
+          phone: { type: "string" },
+          department: { type: "string", description: "role:<built-in role> or custom:<custom role ID>" },
+          branchIds: { type: "array", minItems: 1, items: { type: "string" } },
+          password: { type: "string", format: "password" },
+          designation: { type: "string", nullable: true, maxLength: 120 },
+          managerId: { type: "string", nullable: true, description: "The superior. For information only." },
+          permissions: { type: "array", items: { type: "string" }, description: "Everything the employee may do. Department permissions left out are removed." },
+        },
+      },
+      { name: "Asha Rao", email: "asha@example.com", phone: "9876543210", department: "role:COUNSELLOR", branchIds: ["<branch ID>"], password: "<password>", permissions: ["leads:read"] },
+    ),
+    responses: { "201": response("Employee added, with id and emailSent."), ...employeeManagementErrors, "409": error("The email belongs to another account.", "EMAIL_IN_USE") },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}/login-details"] = {
+  post: operation("Email an employee's login details again", {
+    description: `${employeeChangeGuide} Sends the saved password to the employee's own email. It is never returned.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    responses: { "200": response("Login details sent."), ...employeeManagementItemErrors, "409": error("The employee is not active (EMPLOYEE_NOT_ACTIVE), or no readable password is saved.", "PASSWORD_NOT_SAVED"), "502": error("The email could not be sent.", "EMAIL_NOT_SENT") },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}/summary"] = {
+  get: operation("Get an employee's dashboard summary", {
+    description: `${employeeManagementGuide} Read-only. leads and followUps are null when the caller cannot read every lead.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    responses: { "200": response("Details, lead counts and follow-up counts."), ...employeeManagementItemErrors },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}"] = {
+  patch: operation("Edit an employee", {
+    description: `${employeeChangeGuide} An Organization Admin may still edit their own details and those of other admins. branchIds replaces the employee's branches.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    requestBody: requestBody(
+      {
+        type: "object",
+        properties: {
+          name: { type: "string", maxLength: 160 },
+          phone: { type: "string", nullable: true },
+          designation: { type: "string", nullable: true, maxLength: 120 },
+          managerId: { type: "string", nullable: true, description: "The superior. For information only." },
+          branchIds: { type: "array", items: { type: "string" } },
+        },
+      },
+      { name: "Asha Rao", designation: "Senior Counsellor" },
+    ),
+    responses: { "200": response("Employee updated."), ...employeeManagementItemErrors },
+  }),
+  delete: operation("Delete an employee", {
+    description: `${employeeChangeGuide} Hides and signs out the employee. History, assigned leads, the employee ID and the email are kept.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    responses: { "200": response("Employee deleted."), ...employeeManagementItemErrors },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}/status"] = {
+  put: operation("Activate or deactivate an employee", {
+    description: `${employeeChangeGuide} Deactivating signs the employee out.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    requestBody: requestBody({ type: "object", required: ["status"], properties: { status: { type: "string", enum: ["ACTIVE", "INACTIVE"] } } }, { status: "INACTIVE" }),
+    responses: { "200": response("Status changed."), ...employeeManagementItemErrors, "409": error("The employee has no password yet (INVITATION_PENDING or PASSWORD_REQUIRED). Reset it first.", "PASSWORD_REQUIRED") },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}/password"] = {
+  put: operation("Reset an employee's password", {
+    description: `${employeeChangeGuide} Signs the employee out. An employee who was only invited becomes active, and the invitation is cancelled. Limited to 60 requests in 15 minutes.`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    requestBody: requestBody({ type: "object", required: ["password"], properties: { password: { type: "string", format: "password" } } }, { password: "<new password>" }),
+    responses: { "200": response("Password changed."), ...employeeManagementItemErrors },
+  }),
+};
+apiDoc.paths["/api/organization/employees/{employeeId}/password/reveal"] = {
+  post: operation("View an employee's password", {
+    description: `INTERNAL workspaces only. Organization Admin only. Every view is written to the audit log. Limited to 60 requests in 15 minutes. ${csrfGuide}`,
+    security: tenant("users:manage"),
+    parameters: [employeeIdParameter],
+    responses: { "200": response("The saved password. Never cached."), ...employeeManagementItemErrors, "409": error("No readable copy is saved. Reset the password first.", "PASSWORD_NOT_SAVED") },
   }),
 };
 apiDoc.paths["/api/crm/leads/{id}/clashes"] = {

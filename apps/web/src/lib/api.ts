@@ -3,6 +3,8 @@
 import { apiRequest } from "./api-client";
 import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
 
+export type LeadReportQuery = Record<string, string | number | undefined>;
+
 export const authApi = {
   me: () => apiRequest<SessionInfo>("/api/auth/me"),
   login: (body: { email: string; password: string }) =>
@@ -104,6 +106,15 @@ export const leadsApi = {
     apiRequest("/api/crm/leads/stats", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
+  report: (query: LeadReportQuery) => apiRequest("/api/crm/leads/report", { query }),
+  reportOptions: () => apiRequest("/api/crm/leads/report/options"),
+  /** For saveBlob. Without `page` the file holds every matching lead. */
+  reportExportPath: (format: "xlsx" | "csv", query: LeadReportQuery) => {
+    const params = new URLSearchParams({ format });
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    return `/api/crm/leads/report/export?${params}`;
+  },
   clashes: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads/clashes", { query }),
   clashHistory: (id: string, query?: Record<string, string | number>) =>
@@ -123,6 +134,9 @@ export const leadsApi = {
     apiRequest(`/api/crm/leads/${id}/activities`, { query }),
   addFollowUp: (id: string, body: Record<string, unknown>) =>
     apiRequest(`/api/crm/leads/${id}/follow-ups`, { method: "POST", body }),
+  /** The date and time are India time. */
+  addReminder: (id: string, body: { date: string; time: string; note?: string }) =>
+    apiRequest(`/api/crm/leads/${id}/reminders`, { method: "POST", body }),
   updateFollowUp: (
     id: string,
     followUpId: string,
@@ -576,6 +590,36 @@ export const orgApi = {
     }),
   employees: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/organization/employees", { query }),
+  managedEmployees: (query: { page: number; limit: number; search?: string; type?: string; status?: string }) =>
+    apiRequest("/api/organization/employees/manage", { query }),
+  employeeOptions: () => apiRequest("/api/organization/employees/manage/options"),
+  employeeSummary: (id: string) => apiRequest(`/api/organization/employees/${id}/summary`),
+  createEmployee: (body: {
+    name: string;
+    email: string;
+    phone: string;
+    department: string;
+    branchIds: string[];
+    password: string;
+    designation: string | null;
+    managerId: string | null;
+    permissions: string[];
+  }) => apiRequest("/api/organization/employees", { method: "POST", body }),
+  /** Emails the saved password to the employee again. */
+  sendEmployeeLogin: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}/login-details`, { method: "POST" }),
+  updateEmployee: (
+    id: string,
+    body: { name: string; phone: string | null; designation: string | null; managerId: string | null; branchIds: string[] },
+  ) => apiRequest(`/api/organization/employees/${id}`, { method: "PATCH", body }),
+  setEmployeeStatus: (id: string, status: "ACTIVE" | "INACTIVE") =>
+    apiRequest(`/api/organization/employees/${id}/status`, { method: "PUT", body: { status } }),
+  resetEmployeePassword: (id: string, password: string) =>
+    apiRequest(`/api/organization/employees/${id}/password`, { method: "PUT", body: { password } }),
+  revealEmployeePassword: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}/password/reveal`, { method: "POST" }),
+  deleteEmployee: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}`, { method: "DELETE" }),
   employeePermissions: (id: string) =>
     apiRequest(`/api/organization/employees/${id}/permissions`),
   updateEmployeePermissions: (

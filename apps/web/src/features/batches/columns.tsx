@@ -52,29 +52,28 @@ export const applyColumns: BatchColumn<BatchStudentRow>[] = [
   { key: "status", header: "Status", sortKey: "status", render: (r) => <Badge tone={r.batchId ? "emerald" : "amber"}>{r.batchId ? "Assigned" : "Not Assigned"}</Badge> },
 ];
 
-function TravelStep({ studentId, kind, done, doneLabel, detail, hasFile }: {
+const travelBadge = (done: boolean, doneLabel: string) => <Badge tone={done ? "emerald" : "amber"}>{done ? doneLabel : "Pending"}</Badge>;
+
+function TravelDetails({ studentId, kind, detail, hasFile }: {
   studentId: string;
   kind: "invitation" | "visa" | "ticket";
-  done: boolean;
-  doneLabel: string;
   detail: string;
   hasFile: boolean;
 }) {
   const toast = useToast();
   return (
-    <div className="space-y-1 whitespace-nowrap">
-      <Badge tone={done ? "emerald" : "amber"}>{done ? doneLabel : "Pending"}</Badge>
-      <p className="text-xs text-ink-muted">{detail}</p>
+    <>
+      <p>{detail}</p>
       {hasFile && (
         <button
           type="button"
           onClick={() => void openBlob(batchesApi.studentFilePath(studentId, kind)).catch((error) => toast.error("Could not open the file", errorText(error)))}
-          className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+          className="flex items-center gap-1 font-medium text-brand hover:underline"
         >
           <FileText className="h-3 w-3" /> View file
         </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -86,12 +85,12 @@ export const travelColumns: BatchColumn<BatchStudentRow>[] = [
     header: "Student Name",
     sortKey: "fullName",
     exportKeys: ["fullName", "fatherName", "phone"],
-    render: (r) => (
-      <div>
-        <p className="font-medium">{r.fullName}</p>
-        <p className="text-xs text-ink-muted">Father: {text(r.fatherName)}</p>
-        <p className="text-xs text-ink-muted">{r.phone}</p>
-      </div>
+    render: (r) => <span className="font-medium">{r.fullName}</span>,
+    details: (r) => (
+      <>
+        <p>Father: {text(r.fatherName)}</p>
+        <p>{text(r.phone)}</p>
+      </>
     ),
   },
   ...place,
@@ -100,18 +99,21 @@ export const travelColumns: BatchColumn<BatchStudentRow>[] = [
     key: "invitation",
     header: "Invitation",
     sortKey: "invitation",
-    render: (r) => <TravelStep studentId={r.studentId} kind="invitation" done={r.invitationReceived} doneLabel="Received" detail={`Entry: ${calendarDay(r.entryDate)}`} hasFile={r.hasInvitationFile} />,
+    render: (r) => travelBadge(r.invitationReceived, "Received"),
+    details: (r) => <TravelDetails studentId={r.studentId} kind="invitation" detail={`Entry: ${calendarDay(r.entryDate)}`} hasFile={r.hasInvitationFile} />,
   },
   {
     key: "visa",
     header: "Visa",
     sortKey: "visa",
-    render: (r) => <TravelStep studentId={r.studentId} kind="visa" done={r.visaReceived} doneLabel="Received" detail={`Validity: ${r.visaValidityDays ? `${r.visaValidityDays} days` : "—"}`} hasFile={r.hasVisaFile} />,
+    render: (r) => travelBadge(r.visaReceived, "Received"),
+    details: (r) => <TravelDetails studentId={r.studentId} kind="visa" detail={`Validity: ${r.visaValidityDays ? `${r.visaValidityDays} days` : "—"}`} hasFile={r.hasVisaFile} />,
   },
   {
     key: "ticket",
     header: "Flight Ticket",
     sortKey: "ticket",
-    render: (r) => <TravelStep studentId={r.studentId} kind="ticket" done={r.ticketCompleted} doneLabel="Completed" detail={`Fly date: ${momentDay(r.flyDate)}`} hasFile={r.hasTicketFile} />,
+    render: (r) => travelBadge(r.ticketCompleted, "Completed"),
+    details: (r) => <TravelDetails studentId={r.studentId} kind="ticket" detail={`Fly date: ${momentDay(r.flyDate)}`} hasFile={r.hasTicketFile} />,
   },
 ];

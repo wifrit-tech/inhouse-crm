@@ -130,10 +130,17 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
       toast.error("Purpose note is required when purpose is Other");
       return;
     }
-    if (isEdit && status === "LOST" && !lostReason.trim()) {
+    // The status is sent only when it or the lost reason changed. Marking as lost needs its own permission, and
+    // someone who only corrects a phone number may not have it.
+    const reasonChanged = status === "LOST" && lostReason.trim() !== (lead?.lostReason || "").trim();
+    const statusChanged = isEdit && (status !== (lead?.status || "NEW") || reasonChanged);
+    if (statusChanged && status === "LOST" && !lostReason.trim()) {
       toast.error("Lost reason is required");
       return;
     }
+    // Sent only when changed, so an emptied field is cleared and one that has not loaded yet is left alone.
+    const changedText = (field: "areaName" | "pincode", value: string) =>
+      value.trim() === (lead?.[field] || "").trim() ? {} : { [field]: value.trim() || null };
     setPhoneError("");
     setSaving(true);
     try {
@@ -144,13 +151,13 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         ...(source ? { source } : {}),
         purpose,
         ...(purpose === "OTHER" ? { purposeNote: purposeNote.trim() } : {}),
-        ...(isEdit ? { status } : { status: "NEW" }),
-        ...(isEdit && status === "LOST" ? { lostReason: lostReason.trim() } : {}),
+        ...(!isEdit ? { status: "NEW" } : statusChanged ? { status } : {}),
+        ...(statusChanged && status === "LOST" ? { lostReason: lostReason.trim() } : {}),
         ...(course.trim() ? { course: course.trim() } : {}),
         ...(stateId ? { stateId } : {}),
         ...(campaign.trim() ? { campaign: campaign.trim() } : {}),
-        ...(areaName.trim() ? { areaName: areaName.trim() } : {}),
-        ...(pincode.trim() ? { pincode: pincode.trim() } : {}),
+        ...changedText("areaName", areaName),
+        ...changedText("pincode", pincode),
       };
       if (isEdit && lead) {
         await leadsApi.update(lead.id, payload);

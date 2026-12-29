@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { runWithTenant, tenantPrisma } from "../../lib/prisma.js";
+import { runWithTenant, tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { requireAuth, type AuthRequest } from "../../middleware/require-auth.js";
 import { LeadApiError, sendLeadFailure } from "./http.js";
 import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-modules.js";
@@ -91,14 +91,10 @@ export const hasLeadPermission = async (
 ) => {
   if (!isPermissionEnabledForWorkspace(workspaceType, permission))
     return "NONE" as const;
-  return runWithTenant(organizationId, async () => {
-    const organization = await tenantPrisma.organization.findFirst({ where: { id: organizationId, status: "ACTIVE" }, select: { id: true } });
+  // Row-level security hides the organization itself unless the tenant is set, which only tenantTransaction does for it.
+  return tenantTransaction(organizationId, async (tx) => {
+    const organization = await tx.organization.findFirst({ where: { id: organizationId, status: "ACTIVE" }, select: { id: true } });
     if (!organization) return "NONE" as const;
-    return getUserEffectivePermissionScope(
-      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
-      organizationId,
-      userId,
-      permission,
-    );
+    return getUserEffectivePermissionScope(tx, organizationId, userId, permission);
   });
 };

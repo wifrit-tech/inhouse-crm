@@ -7,7 +7,6 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { authApi } from "@/lib/api";
-import { formatDateTime } from "@/lib/cn";
 import { PASSWORD_HINT, passwordPolicyError } from "@crm/shared/password";
 import type { LeadRecord, LeadStudent, StudentLoginChannel } from "@/lib/types";
 
@@ -23,7 +22,6 @@ interface StudentLoginDialogProps {
 const statusText: Record<LeadStudent["loginStatus"], string> = {
   NOT_SET: "No temporary password is saved. Set one to send the login details.",
   TEMPORARY: "",
-  EXPIRED: "The temporary password expired after 72 hours. Set a new one.",
   SET_BY_STUDENT: "Password set by student. Resetting it replaces their password.",
   CANCELLED: "This registration is cancelled.",
 };
@@ -97,7 +95,7 @@ export function StudentLoginDialog({ lead, student, canSet, onClose, onChanged }
         {active ? (
           <>
             <p className="text-xs text-ink-secondary">
-              Temporary password active until {formatDateTime(student.loginExpiresAt)}. Sending it again does not change it.
+              This password works until the student changes it. Sending it again does not change it.
             </p>
             {viewed && (
               <div className="space-y-1 rounded-xl border border-borderline bg-slate-50/70 p-3 text-sm text-ink">

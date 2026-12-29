@@ -31,6 +31,7 @@ const STAFF_PAGES: Record<string, PageRule> = {
   "/leads": { permissions: ["leads:read"] },
   "/clash-leads": { allPermissions: ["leads:read", "leads:clash-view"], internalOnly: true },
   "/leads/import": { permissions: ["leads:import"] },
+  "/leads/report": { allPermissions: ["leads:read", "reports:read"], internalOnly: true },
   "/follow-ups": { permissions: ["leads:read"] },
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },

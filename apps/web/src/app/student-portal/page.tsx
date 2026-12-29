@@ -2,12 +2,13 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Circle, FileText, Upload, UserRound, X } from "lucide-react";
+import { Check, Circle, FileText, KeyRound, Upload, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
+import { ChangePasswordModal } from "@/features/auth/ChangePasswordModal";
 import { OnlinePaymentStatus } from "@/features/payments/OnlinePaymentStatus";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData } from "@/lib/api-client";
@@ -20,6 +21,7 @@ export default function StudentDashboardPage() {
   const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const [busy, setBusy] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [paymentFile, setPaymentFile] = useState<File | null>(null);
   const [amount, setAmount] = useState("");
   const [utr, setUtr] = useState("");
@@ -51,7 +53,7 @@ export default function StudentDashboardPage() {
   };
 
   return <div className="space-y-6">
-    <div><h2 className="text-3xl font-semibold tracking-tight text-ink">Welcome back{profile?.firstName ? `, ${profile.firstName}` : ""}</h2><p className="mt-1 text-sm text-ink-secondary">Here&apos;s an overview of your application progress.</p></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-3xl font-semibold tracking-tight text-ink">Welcome back{profile?.firstName ? `, ${profile.firstName}` : ""}</h2><p className="mt-1 text-sm text-ink-secondary">Here&apos;s an overview of your application progress.</p></div><Button variant="secondary" icon={<KeyRound className="h-4 w-4" />} onClick={() => setPasswordOpen(true)}>Change Password</Button></div>
     <OnlinePaymentStatus confirmed={Boolean(portal?.registrationConfirmed)} onResult={reload} />
     <Card className="p-5 sm:p-6">
       <h2 className="text-lg font-semibold text-ink">Application Process Tracker</h2>
@@ -83,6 +85,7 @@ export default function StudentDashboardPage() {
         </Card>
       </div>
     </div>
+    <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Upload Payment Receipt" subtitle="Accepted formats: PDF, JPG, PNG (max 2 MB)." size="sm" footer={<><Button variant="secondary" onClick={() => setPaymentOpen(false)}>Cancel</Button><Button loading={busy} onClick={submitPayment}>Submit Receipt</Button></>}>
       <div className="space-y-3"><label className="block text-xs font-medium text-ink">Payment stage<select className="mt-1 h-9 w-full rounded-lg border border-borderline bg-white px-3 text-sm" value={stage} onChange={(event) => setStage(event.target.value)}><option value="REGISTRATION">Registration Fee</option><option value="REMAINING">Remaining Fee</option></select></label><Input label="Amount Paid (INR)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Input label="UTR / Transaction Ref" required maxLength={100} value={utr} onChange={(event) => setUtr(event.target.value)} /><Input label="Payment Date" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /><label className="block text-xs font-medium text-ink">Receipt file<input className="mt-1 block w-full text-xs" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setPaymentFile(event.target.files?.[0] || null)} /></label></div>
     </Modal>

@@ -1,6 +1,6 @@
 # Project Memory
 
-**Updated:** 2026-12-28
+**Updated:** 2026-12-29
 
 ## Stack and layout
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
@@ -81,17 +81,34 @@
 - Manual assignment validates active COUNSELLOR targets and retains transactional `LeadAssignment` history. `/api/crm/leads/assignable-counsellors` returns targets within the caller's `leads:assign` scope.
 - Lead detail uses `GET /api/crm/leads/:id`; Internal CRM student registration derives email/name from the lead and requires only the active COUNSELLOR role plus assignment to the caller. Admins and other roles are denied. Lead detail includes the safe registration ID for existing students.
 - Lead detail result-bearing CALL submissions reuse `POST /api/crm/leads/:id/follow-ups`: the API completes one pending CALL or records a completed CALL entry, cancels extra pending CALLs, then creates one next CALL transactionally. All call outcomes can schedule the next date; LEAD_DECLINE still requires `leads:mark-lost`. Calls without results and non-call follow-ups keep their existing schedule path; the Follow-ups page is unchanged.
-- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
+- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. INTERNAL student passwords never expire and changing them is optional (since 2026-12-29); the 72-hour rule in `login()` now covers SAAS accounts only. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` works for any INTERNAL student and the INTERNAL Organization Admin at any time and needs the current password. `mustChangePassword` now only tells "set by counsellor" from "set by student"; it blocks nothing in INTERNAL. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
 - Internal counsellor lead creation and import auto-assign to the creator with assignment history; INTERNAL round-robin targets counsellors only. SaaS assignment behavior is unchanged.
 
 ## Clash Leads
 - INTERNAL only. `recordLeadClash` in `apps/api/src/modules/leads/clash-service.ts` is the only code that counts a blocked duplicate; manual add, CSV import and `ingestExternalLead` call it. New ways to add a lead must call it too.
 - `leads:clash-view` belongs to the `study_abroad` module in `permission-modules.ts`, which is what keeps it out of SAAS workspaces.
 - A new `Lead` column appears in `GET /api/crm/leads/:id` because `getLead` returns the whole row. Remove it there if some users must not see it.
-- To run the API tests, apply `20261228120000_clash_leads` and `20261229120000_batch_module` to `crm_permissions_test` as `crm_migrator` and grant `test` SELECT, INSERT and DELETE on `LeadClashAttempt`.
+- `20261228120000_clash_leads` and `20261229120000_batch_module` were applied to `crm_permissions_test` on 2026-12-29 as `crm_migrator`, and `test` was granted SELECT, INSERT and DELETE on `LeadClashAttempt`. Every new table needs such a grant for `test`.
+- `20261229180000_lead_reminders` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test`) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code.
+- `20261229200000_employee_management` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on both new tables) and to local `crm_dev` on 2026-12-29, not to the live database. It numbers existing INTERNAL staff. Apply it there before deploying the code.
+
+## Employee Management
+- INTERNAL only, inside Org Hub & Roles > Employees; there is no separate page or sidebar item. `employees/manage-service.ts` holds the rules. `canControl` decides who may change whom: never yourself, an Organization Admin, or someone with more access.
+- INTERNAL employees are created only by `createEmployee` (invitations are refused) and never set their own password: `isPasswordSetByAdmin` in `auth/service.ts` is the rule for reset links. `User.managerId` is the superior and gives no access.
+- Known problem: in SAAS, the employee permissions route still reads the built-in role's grants for an employee with a custom role. INTERNAL was fixed on 2026-12-29; the user wanted SAAS unchanged.
+- Any code that creates an INTERNAL employee must call `ensureEmployeeNumber`, and any code that sets a staff password must call `saveEmployeePassword`, both in the same transaction.
+- A deleted employee keeps the `User` row with `deletedAt` set. Employee lists must filter `deletedAt: null`.
+- `EMPLOYEE_PASSWORD_KEY` is optional. Changing it makes saved passwords unreadable until each is reset; sign-in is not affected.
+
+## Lead reminders
+- INTERNAL only. `packages/shared/src/ist.ts` holds the India time rule. It has no imports, so the web app can use it through `@crm/shared/ist`; use it for any other check of India dates.
+- `sendDueReminders` in `leads/reminder-service.ts` is the only code that sends reminders. It sets `notifiedAt` first, so each is sent once, to its creator and the lead's active assignee. `NotificationBell` shows unread ones as toasts until they are closed. `crm_app` cannot delete reminders.
 
 ## Lead CSV import
-- Known problem (2026-12-28): both import routes refuse every row. See Clash Leads in `docs/features/leads-management.md`.
+- Lead Report (INTERNAL only) is in `leads/report-service.ts`. Its card rules are in `reportStatus` and `GROUPS` there; reuse them for any other count of registered or untouched leads.
+- `tenantPrisma` does not set the tenant for the `Organization` model, so row-level security hides the row. Read an organization inside `tenantTransaction`. This is why marking a lead Lost was refused for everyone until 2026-12-29.
+- Known problem (2026-12-28): both import routes refuse every row. See Clash Leads in `docs/features/leads-management.md`. On 2026-12-29 the user chose to leave the import logic as it is.
+- `/leads/import` has two layouts: Upload Leads for INTERNAL and the earlier wizard for SAAS. Both use the same steps and API.
 - `apps/api/src/modules/leads/import-csv.ts` parses UTF-8 CSV with BOM, enforces 5 MB / 5000 rows, normalizes headers and aliases, warns on unknown columns, and formula-sanitizes exports.
 - `import-service.ts` loads source/state/branch references once per import job, resolves tenant IDs as opaque strings or normalized names without per-row master queries, enforces active/unique/consistent references and branch access, clears invalid optional values with row warnings, and processes invalid required rows independently. CSV headers must match the web template. Import jobs keep dry-run, duplicate modes, row limits, partial-success behavior, and row-level errors.
 - Added optional student/contact columns to Lead; apply migration `20261211100000_lead_csv_fields` before deploying the API.

@@ -22,6 +22,8 @@ import { writeAudit } from "../../lib/audit.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { sendAuthEmail, sendNotificationBestEffort } from "../../lib/email.js";
 import { notifyCounsellorOfStudentLogin } from "../notifications/service.js";
+import { saveEmployeePassword } from "../../lib/employee-password.js";
+import { ensureEmployeeNumber } from "../employees/manage-service.js";
 const HASH_ROUNDS = 12;
 const TEMPORARY_PASSWORD_TTL_MS = 72 * 60 * 60 * 1000;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
@@ -98,10 +100,18 @@ const findUserByIdForAuth = async (userId: string) => {
       include: {
         organization: { select: { workspaceType: true } },
         customRole: { select: { id: true, name: true, code: true, active: true } },
+        studentProfile: { select: { id: true } },
       },
     }),
   );
 };
+
+/** Passwords of INTERNAL employees are set in Employee Management only. Organization Admins and students keep their own. */
+const isPasswordSetByAdmin = (user: { role: string; studentProfile: { id: string } | null; organization: { workspaceType: string | null } }) =>
+  user.organization.workspaceType === "INTERNAL" &&
+  user.role !== "CRM_ORGANIZATION_ADMIN" &&
+  user.role !== "STUDENT" &&
+  !user.studentProfile;
 
 const findUserWithOrganizationForAuth = async (userId: string) => {
   const organizationId = await organizationForAuth(userId, null);
@@ -150,13 +160,10 @@ export async function login(
     user.customRoleId = null;
   }
 
-  // Check if password needs to be changed on first login (counsellor-mandated only)
-  // Staff logins are unaffected by 72h expiry
-  const internalStudent =
-    user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT";
+  // The 72-hour limit is for SAAS accounts only. In INTERNAL workspaces a password
+  // set by the counsellor keeps working until the student chooses to change it.
   const mustChange =
-    user.mustChangePassword &&
-    (internalStudent || user.organization.workspaceType !== "INTERNAL");
+    user.mustChangePassword && user.organization.workspaceType !== "INTERNAL";
   const passwordAge = mustChange && user.passwordSetAt
     ? new Date().getTime() - user.passwordSetAt.getTime()
     : Infinity;
@@ -164,14 +171,6 @@ export async function login(
   if (mustChange && passwordAge > TEMPORARY_PASSWORD_TTL_MS) {
     // Password expired (72 hours since counsellor-set temporary password); force reset
     throw new Error("PASSWORD_EXPIRED: Temporary password has expired. Please set a new password.");
-  }
-
-  const passwordNeedsChange = mustChange || !user.passwordSetAt;
-
-  if (passwordNeedsChange) {
-    // Password change required (first login or counsellor-mandated change)
-    // Frontend should detect this and show "Change password" screen
-    // Login allowed but user must change password before accessing other features
   }
 
   const factor = await prisma.mfaFactor.findUnique({
@@ -203,7 +202,7 @@ export async function login(
       email: user.email,
       role: responseRole(user.role),
       ...(user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT"
-        ? { studentPortal: true, mustChangePassword: passwordNeedsChange }
+        ? { studentPortal: true }
         : {}),
       customRole: user.customRole?.active
         ? { id: user.customRole.id, name: user.customRole.name, code: user.customRole.code }
@@ -263,7 +262,7 @@ export async function verifyMfa(
       email: user.email,
       role: responseRole(user.role),
       ...(user.organization.workspaceType === "INTERNAL" && user.role === "STUDENT"
-        ? { studentPortal: true, mustChangePassword: user.mustChangePassword }
+        ? { studentPortal: true }
         : {}),
       customRole: user.customRole?.active
         ? { id: user.customRole.id, name: user.customRole.name, code: user.customRole.code }
@@ -272,7 +271,8 @@ export async function verifyMfa(
   };
 }
 
-export async function changeOwnStudentPassword(
+/** For students and the Organization Admin of an INTERNAL workspace. */
+export async function changeOwnPassword(
   userId: string,
   organizationId: string,
   currentPassword: string,
@@ -285,12 +285,12 @@ export async function changeOwnStudentPassword(
       select: {
         role: true,
         passwordHash: true,
-        mustChangePassword: true,
         studentProfile: { select: { id: true } },
         organization: { select: { workspaceType: true } },
       },
     });
-    if (!user || user.organization.workspaceType !== "INTERNAL" || user.role !== "STUDENT" || !user.studentProfile || !user.mustChangePassword)
+    const isStudent = user?.role === "STUDENT" && !!user.studentProfile;
+    if (!user || user.organization.workspaceType !== "INTERNAL" || !(isStudent || user.role === "CRM_ORGANIZATION_ADMIN"))
       throw new Error("FORBIDDEN");
     if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash)))
       throw new Error("INVALID_PASSWORD");
@@ -305,7 +305,7 @@ export async function changeOwnStudentPassword(
     await writeAudit({
       organizationId,
       actorUserId: userId,
-      action: "auth.student_password_changed",
+      action: isStudent ? "auth.student_password_changed" : "auth.password_changed",
       recordType: "User",
       recordId: userId,
       ipAddress: meta.ipAddress,
@@ -447,6 +447,10 @@ export async function invite(
   customRoleId?: string,
 ) {
   const normalized = email.trim().toLowerCase();
+  // INTERNAL employees are added with a password in Employee Management, never by invitation.
+  const organization = await tenantTransaction(organizationId, (tx) =>
+    tx.organization.findUnique({ where: { id: organizationId }, select: { workspaceType: true } }));
+  if (organization?.workspaceType === "INTERNAL") throw new Error("INVITATIONS_NOT_USED");
   let user = await tenantPrisma.user.findUnique({
     where: { email: normalized },
   });
@@ -517,7 +521,10 @@ export async function invite(
 export async function isEmailLinkUsable(raw: string, type: "INVITATION" | "PASSWORD_RESET") {
   const token = await prisma.authToken.findUnique({ where: { tokenHash: tokenHash(raw) } });
   if (!token || token.type !== type || token.usedAt || token.expiresAt <= new Date()) return false;
-  if (type === "PASSWORD_RESET") return (await findUserByIdForAuth(token.userId))?.status === "ACTIVE";
+  if (type === "PASSWORD_RESET") {
+    const account = await findUserByIdForAuth(token.userId);
+    return account?.status === "ACTIVE" && !isPasswordSetByAdmin(account);
+  }
   const user = await findUserWithOrganizationForAuth(token.userId);
   return user?.status === "INVITED" && user.organization.status === "ACTIVE";
 }
@@ -559,6 +566,8 @@ export async function acceptInvite(
         passwordSetAt: new Date(),
       },
     });
+    await ensureEmployeeNumber(tx, user.organizationId, token.userId);
+    await saveEmployeePassword(tx, user.organizationId, token.userId, password);
   });
   await writeAudit({
     organizationId: user.organizationId,
@@ -585,6 +594,14 @@ export async function acceptInvite(
 export async function requestPasswordReset(email: string) {
   const user = await findUserByEmailForAuth(email);
   if (!user || user.status !== "ACTIVE") return;
+  if (isPasswordSetByAdmin(user)) {
+    await sendNotificationBestEffort(
+      user.email,
+      "Your CRM password",
+      `Hello ${user.name},\n\nA new password was requested for your CRM account. Only your Organization Admin can reset it, so please ask them for a new password.\n\nIf you did not request this, you can ignore this email.`,
+    );
+    return;
+  }
   const raw = newRefreshToken();
   await prisma.$transaction(async (tx) => {
     await tx.authToken.updateMany({
@@ -619,7 +636,8 @@ export async function resetPassword(raw: string, password: string) {
     token.type !== "PASSWORD_RESET" ||
     token.usedAt ||
     token.expiresAt <= new Date() ||
-    user.status !== "ACTIVE"
+    user.status !== "ACTIVE" ||
+    isPasswordSetByAdmin(user)
   )
     throw new Error("INVALID_LINK");
   const passwordHash = await bcrypt.hash(password, HASH_ROUNDS);
@@ -741,7 +759,7 @@ const findLeadForStudentLogin = async (
 };
 
 const studentLoginMessage = (loginId: string, password: string) =>
-  `Your student portal account is ready.\n\nPortal login link: ${env.FRONTEND_URL}/student-portal\nLogin ID: ${loginId}\nTemporary password: ${password}\n\nYou must set a new password after your first login.`;
+  `Your student portal account is ready.\n\nPortal login link: ${env.FRONTEND_URL}/student-portal\nLogin ID: ${loginId}\nPassword: ${password}\n\nYou can change this password at any time from your Dashboard.`;
 
 const sendStudentLoginEmail = async (loginId: string, password: string) => {
   const delivery = await sendAuthEmail(loginId, "Student portal login details", studentLoginMessage(loginId, password));
@@ -832,6 +850,7 @@ export async function setPassword(
       if (lead.organization.workspaceType === "INTERNAL") {
         const saved = {
           passwordCipher: encryptSecret(newPassword),
+          // Required by the table, but no longer checked: student passwords do not expire.
           expiresAt: new Date(Date.now() + TEMPORARY_PASSWORD_TTL_MS),
         };
         await tx.studentTemporaryPassword.upsert({
@@ -886,7 +905,7 @@ export async function shareTemporaryPassword(
     });
     const user = student?.user;
     const saved = user?.temporaryPassword;
-    if (!saved || user?.status !== "ACTIVE" || saved.expiresAt <= new Date())
+    if (!saved || user?.status !== "ACTIVE")
       throw new Error("TEMPORARY_PASSWORD_UNAVAILABLE");
     let password: string;
     try {

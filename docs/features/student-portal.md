@@ -1,5 +1,5 @@
 # Student Portal
-**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Student portal
 
 ## 1. What it does
 Provides a student-only dashboard, an Updates page, registration form, document upload and preview, downloads, payment receipt upload, and a Coming soon help desk.
@@ -35,6 +35,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
 - When the counsellor has created a payment link, the dashboard shows the amount and a Pay online button that opens in the same tab and returns to the portal, and registration proof upload is refused until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
+- Signing in always opens the Dashboard. Change Password in its top corner is optional and uses `POST /api/auth/change-password`.
 - Before any proof is submitted, the tracker shows Fees as "Not submitted" and the payment list is empty.
 
 ## 6. Error cases
@@ -62,3 +63,4 @@ No client-supplied student or organization identifier is used for student profil
 - 2026-12-26: Show "Not submitted" for the fee until proof is submitted, and hide empty payment rows left by older registrations.
 - 2026-12-26: Added the Pay online button; UTR and payment date are required for receipts.
 - 2026-12-28: Added Updates and the seven-step tracker.
+- 2026-12-29: Removed the forced password change and added the optional Change Password popup.

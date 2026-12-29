@@ -13,6 +13,8 @@ export const TENANT_SCOPED_MODELS = [
 /** Prisma models with organizationId that must execute in organization context. */
 export const ORGANIZATION_SCOPED_MODELS = [
   "User",
+  "EmployeePassword",
+  "OrganizationEmployeeNumberCounter",
   "RoleGrant",
   "Team",
   "TeamMember",
@@ -53,6 +55,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "LeadImportJob",
   "LeadImportRow",
   "LeadClashAttempt",
+  "LeadReminder",
   "IntegrationAccount",
   "IntegrationConnection",
   "WebhookEvent",

@@ -6,7 +6,7 @@
 | Role management                 | In progress | `/api/roles/*`                               | [Roles](../roles.md)                                                                                  |
 | Platform administration         | In progress | `/api/platform/*`                            | [Platform administration](../platform.md)                                                             |
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
-| Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
+| Employee Management (with Add Employee), employee directory and permissions | In progress | `/api/organization/employees`, `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
 | Admission portal                  | In progress | `/api/organization/admissions/*` (including grouped `/portal/*` routes), `/api/organization/payments/:paymentId/verify` (ADMISSION API boundary is assigned-only; Admin retains assignment management) | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
@@ -20,7 +20,7 @@
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
 | Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
-| Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
+| Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads, Lead Report and reminders), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
 | External lead integrations      | In progress | `/api/webhooks/*`                            | [Integrations](integrations.md), [API module notes](../integrations.md)                               |
 | Core API                        | In progress | `/api/health`, `/api/csrf`, `/api-docs.json` | [Core API](../core.md)                                                                                |
 | Database configuration          | In progress | Runtime / Prisma CLI                         | [Database configuration](database-configuration.md)                                                   |

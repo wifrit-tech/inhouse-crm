@@ -5,7 +5,14 @@ import { Prisma } from "../../generated/prisma/client.js";
 const idList = z
   .string()
   .trim()
-  .transform((value) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))])
+  .transform((value) => [
+    ...new Set(
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ])
   .pipe(z.array(z.string().max(128)).max(200))
   .optional();
 const day = z.string().date().optional();
@@ -32,7 +39,10 @@ const filterFields = {
   /** Dashboard cards: only batches with students on the Assign List or the Final List. */
   withStudents: z.enum(["ASSIGNED", "FINAL"]).optional(),
 };
-const sortFields = { sort: z.string().max(40).optional(), order: z.enum(["asc", "desc"]).default("asc") };
+const sortFields = {
+  sort: z.string().max(40).optional(),
+  order: z.enum(["asc", "desc"]).default("asc"),
+};
 
 export const batchListQuerySchema = z
   .object({
@@ -43,19 +53,31 @@ export const batchListQuerySchema = z
   })
   .strict();
 export const batchExportQuerySchema = z
-  .object({ ...filterFields, ...sortFields, format: z.enum(["xlsx", "csv", "pdf"]), columns: idList })
+  .object({
+    ...filterFields,
+    ...sortFields,
+    format: z.enum(["xlsx", "csv", "pdf"]),
+    columns: idList,
+  })
   .strict();
 export type BatchListQuery = z.infer<typeof batchListQuerySchema>;
 export type BatchFilters = Omit<BatchListQuery, "page" | "pageSize">;
 
 /** Timestamps are stored in UTC. Staff work in India, so whole days are counted in IST. */
-export const istDay = (column: Prisma.Sql) => Prisma.sql`(${column} + interval '330 minutes')::date`;
+export const istDay = (column: Prisma.Sql) =>
+  Prisma.sql`(${column} + interval '330 minutes')::date`;
 
 const contains = (column: Prisma.Sql, search: string) =>
   Prisma.sql`strpos(lower(coalesce(${column}, '')), ${search.toLowerCase()}) > 0`;
 const oneOf = (column: Prisma.Sql, values: readonly string[] | undefined) =>
-  values?.length ? [Prisma.sql`${column} IN (${Prisma.join([...values])})`] : [];
-const between = (column: Prisma.Sql, from: string | undefined, to: string | undefined) => [
+  values?.length
+    ? [Prisma.sql`${column} IN (${Prisma.join([...values])})`]
+    : [];
+const between = (
+  column: Prisma.Sql,
+  from: string | undefined,
+  to: string | undefined,
+) => [
   ...(from ? [Prisma.sql`${column} >= ${from}::date`] : []),
   ...(to ? [Prisma.sql`${column} <= ${to}::date`] : []),
 ];
@@ -76,50 +98,109 @@ export const hasApplication = (college: Prisma.Sql) => Prisma.sql`EXISTS (
 )`;
 
 /** A batch decides the college of its students. Students without a batch match through their applications. */
-const collegeFilter = (batchColumn: Prisma.Sql, applicationColumn: Prisma.Sql, values: readonly string[] | undefined) =>
+const collegeFilter = (
+  batchColumn: Prisma.Sql,
+  applicationColumn: Prisma.Sql,
+  values: readonly string[] | undefined,
+) =>
   values?.length
-    ? [Prisma.sql`(CASE WHEN b."collegeId" IS NOT NULL
+    ? [
+        Prisma.sql`(CASE WHEN b."collegeId" IS NOT NULL
         THEN ${batchColumn} IN (${Prisma.join([...values])})
-        ELSE ${hasApplication(Prisma.sql`${applicationColumn} IN (${Prisma.join([...values])})`)} END)`]
+        ELSE ${hasApplication(Prisma.sql`${applicationColumn} IN (${Prisma.join([...values])})`)} END)`,
+      ]
     : [];
 
 export const studentConditions = (f: BatchFilters): Prisma.Sql[] => [
   ...(f.search
-    ? [Prisma.sql`(${Prisma.join([Prisma.sql`l."id"`, Prisma.sql`s."registrationId"`, Prisma.sql`s."fullName"`, Prisma.sql`s."phone"`].map((column) => contains(column, f.search!)), " OR ")})`]
+    ? [
+        Prisma.sql`(${Prisma.join(
+          [
+            Prisma.sql`l."id"`,
+            Prisma.sql`s."registrationId"`,
+            Prisma.sql`s."fullName"`,
+            Prisma.sql`s."phone"`,
+          ].map((column) => contains(column, f.search!)),
+          " OR ",
+        )})`,
+      ]
     : []),
   ...oneOf(Prisma.sql`b."id"`, f.batchIds),
-  ...collegeFilter(Prisma.sql`b."collegeId"`, Prisma.sql`fc."id"`, f.collegeIds),
-  ...collegeFilter(Prisma.sql`bc."country"`, Prisma.sql`fc."country"`, f.countries),
+  ...collegeFilter(
+    Prisma.sql`b."collegeId"`,
+    Prisma.sql`fc."id"`,
+    f.collegeIds,
+  ),
+  ...collegeFilter(
+    Prisma.sql`bc."country"`,
+    Prisma.sql`fc."country"`,
+    f.countries,
+  ),
   ...oneOf(Prisma.sql`s."branchId"`, f.branchIds),
   ...oneOf(Prisma.sql`co."id"`, f.counsellorIds),
   ...oneOf(Prisma.sql`b."managedById"`, f.managerIds),
-  ...(f.sourceTypes ? [isTrue(Prisma.sql`s."agentId" IS NOT NULL`, f.sourceTypes === "AGENT")] : []),
-  ...between(Prisma.sql`b."departureDate"::date`, f.batchDateFrom, f.batchDateTo),
+  ...(f.sourceTypes
+    ? [isTrue(Prisma.sql`s."agentId" IS NOT NULL`, f.sourceTypes === "AGENT")]
+    : []),
+  ...between(
+    Prisma.sql`b."departureDate"::date`,
+    f.batchDateFrom,
+    f.batchDateTo,
+  ),
   ...between(istDay(Prisma.sql`s."departureAt"`), f.flyDateFrom, f.flyDateTo),
   ...between(istDay(Prisma.sql`bs."assignedAt"`), f.assignedFrom, f.assignedTo),
-  ...(f.flyStatus ? [Prisma.sql`b."flyStatus" = ${f.flyStatus}::"BatchFlyStatus"`] : []),
-  ...(f.assignment ? [isTrue(Prisma.sql`b."id" IS NOT NULL`, f.assignment === "ASSIGNED")] : []),
-  ...(f.invitation ? [isTrue(INVITATION_RECEIVED, f.invitation === "RECEIVED")] : []),
+  ...(f.flyStatus
+    ? [Prisma.sql`b."flyStatus" = ${f.flyStatus}::"BatchFlyStatus"`]
+    : []),
+  ...(f.assignment
+    ? [isTrue(Prisma.sql`b."id" IS NOT NULL`, f.assignment === "ASSIGNED")]
+    : []),
+  ...(f.invitation
+    ? [isTrue(INVITATION_RECEIVED, f.invitation === "RECEIVED")]
+    : []),
   ...(f.visa ? [isTrue(VISA_RECEIVED, f.visa === "RECEIVED")] : []),
   ...(f.ticket ? [isTrue(TICKET_COMPLETED, f.ticket === "COMPLETED")] : []),
 ];
 
 export const batchConditions = (f: BatchFilters): Prisma.Sql[] => [
   ...(f.search
-    ? [Prisma.sql`(${Prisma.join([Prisma.sql`b."batchNo"`, Prisma.sql`b."name"`, Prisma.sql`bc."name"`].map((column) => contains(column, f.search!)), " OR ")})`]
+    ? [
+        Prisma.sql`(${Prisma.join(
+          [
+            Prisma.sql`b."batchNo"`,
+            Prisma.sql`b."name"`,
+            Prisma.sql`bc."name"`,
+          ].map((column) => contains(column, f.search!)),
+          " OR ",
+        )})`,
+      ]
     : []),
   ...oneOf(Prisma.sql`b."id"`, f.batchIds),
   ...oneOf(Prisma.sql`b."collegeId"`, f.collegeIds),
   ...oneOf(Prisma.sql`bc."country"`, f.countries),
   ...oneOf(Prisma.sql`b."managedById"`, f.managerIds),
-  ...between(Prisma.sql`b."departureDate"::date`, f.batchDateFrom, f.batchDateTo),
-  ...(f.flyStatus ? [Prisma.sql`b."flyStatus" = ${f.flyStatus}::"BatchFlyStatus"`] : []),
+  ...between(
+    Prisma.sql`b."departureDate"::date`,
+    f.batchDateFrom,
+    f.batchDateTo,
+  ),
+  ...(f.flyStatus
+    ? [Prisma.sql`b."flyStatus" = ${f.flyStatus}::"BatchFlyStatus"`]
+    : []),
 ];
 
 /** Sorting accepts only the listed columns. Anything else falls back to the default order. */
-export const orderBy = (columns: Readonly<Record<string, Prisma.Sql[]>>, f: BatchFilters, fallback: Prisma.Sql) => {
-  const chosen = f.sort && Object.hasOwn(columns, f.sort) ? columns[f.sort]! : undefined;
+export const orderBy = (
+  columns: Readonly<Record<string, Prisma.Sql[]>>,
+  f: BatchFilters,
+  fallback: Prisma.Sql,
+) => {
+  const chosen =
+    f.sort && Object.hasOwn(columns, f.sort) ? columns[f.sort]! : undefined;
   if (!chosen) return fallback;
-  const direction = f.order === "desc" ? Prisma.sql`DESC NULLS LAST` : Prisma.sql`ASC NULLS LAST`;
+  const direction =
+    f.order === "desc"
+      ? Prisma.sql`DESC NULLS LAST`
+      : Prisma.sql`ASC NULLS LAST`;
   return Prisma.sql`${Prisma.join(chosen.map((column) => Prisma.sql`${column} ${direction}`))}, ${fallback}`;
 };

@@ -11,6 +11,8 @@ export interface Column<T> {
   /** Lets the user sort by this column. The page must also pass `onSort`. */
   sortKey?: string;
   render: (row: T, index: number) => React.ReactNode;
+  /** Smaller lines under the first line. Shown only when the table has `alignRows`. */
+  details?: (row: T) => React.ReactNode;
 }
 
 export interface TableSort {
@@ -35,6 +37,8 @@ interface DataTableProps<T> {
   sort?: TableSort | null;
   onSort?: (key: string) => void;
   headerTone?: "default" | "green";
+  /** Puts the first line of every cell at the same height, for rows where some cells have more lines. */
+  alignRows?: boolean;
 }
 
 export function DataTable<T>({
@@ -53,6 +57,7 @@ export function DataTable<T>({
   sort,
   onSort,
   headerTone = "default",
+  alignRows = false,
 }: DataTableProps<T>) {
   const selectableRows = rows.filter(isRowSelectable);
   const allSelected =
@@ -148,25 +153,34 @@ export function DataTable<T>({
                   >
                     {selectable && (
                       <td
-                        className="px-4 py-3"
+                        className={cn("px-4 py-3", alignRows && "align-top")}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          disabled={!isRowSelectable(row)}
-                          onChange={() => onToggleRow?.(id)}
-                          className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25 disabled:opacity-40"
-                          aria-label={`Select row ${id}`}
-                        />
+                        <div className={cn(alignRows && "flex h-8 items-center")}>
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            disabled={!isRowSelectable(row)}
+                            onChange={() => onToggleRow?.(id)}
+                            className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25 disabled:opacity-40"
+                            aria-label={`Select row ${id}`}
+                          />
+                        </div>
                       </td>
                     )}
                     {columns.map((col) => (
                       <td
                         key={col.key}
-                        className={cn("px-4 py-3 text-sm text-ink", col.className)}
+                        className={cn("px-4 py-3 text-sm text-ink", alignRows && "whitespace-nowrap align-top", col.className)}
                       >
-                        {col.render(row, index)}
+                        {alignRows ? (
+                          <>
+                            <div className="flex h-8 items-center">{col.render(row, index)}</div>
+                            {col.details && <div className="mt-1 space-y-1 text-xs leading-4 text-ink-muted">{col.details(row)}</div>}
+                          </>
+                        ) : (
+                          col.render(row, index)
+                        )}
                       </td>
                     ))}
                   </tr>

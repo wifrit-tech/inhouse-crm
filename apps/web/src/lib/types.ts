@@ -51,8 +51,7 @@ export type StudentLoginChannel = "VIEW" | "COPY" | "WHATSAPP" | "EMAIL";
 export interface LeadStudent {
   id: string;
   registrationId?: string | null;
-  loginStatus: "NOT_SET" | "TEMPORARY" | "EXPIRED" | "SET_BY_STUDENT" | "CANCELLED";
-  loginExpiresAt?: string | null;
+  loginStatus: "NOT_SET" | "TEMPORARY" | "SET_BY_STUDENT" | "CANCELLED";
 }
 
 export interface LeadRecord {
@@ -87,6 +86,17 @@ export interface LeadRecord {
   /** Only in INTERNAL workspaces, and only for users who may view clashes. */
   clashCount?: number;
   lastClashAt?: string | null;
+  /** Only in INTERNAL workspaces, and only in the lead detail. */
+  reminders?: LeadReminder[];
+}
+
+export interface LeadReminder {
+  id: string;
+  remindAt: string;
+  note?: string | null;
+  /** Empty until the person who added it has been notified. */
+  notifiedAt?: string | null;
+  createdBy?: { id: string; name: string } | null;
 }
 
 export type LeadClashChannel = "MANUAL" | "CSV_IMPORT" | "META" | "GOOGLE" | "WHATSAPP" | "WEBSITE";
@@ -107,6 +117,33 @@ export interface ClashLeadRecord extends LeadRecord {
   createdVia?: string | null;
   latestAttempt?: LeadClashAttempt | null;
 }
+
+/** The four cards of the Lead Report. Every lead belongs to exactly one. */
+export type LeadReportStatus = "FOLLOW_UP" | "UNTOUCHED" | "REGISTERED" | "CANCELLED";
+
+export interface LeadReportRow {
+  id: string;
+  counsellor: string | null;
+  source: string | null;
+  branch: string | null;
+  name: string;
+  fatherName: string | null;
+  phone: string | null;
+  country: string | null;
+  state: string | null;
+  createdAt: string;
+  status: LeadReportStatus;
+  /** The lead's own status, such as CONTACTED. */
+  leadStatus: string;
+}
+
+export interface LeadReportData {
+  items: LeadReportRow[];
+  total: number;
+  summary: { total: number; followUp: number; untouched: number; registered: number; cancelled: number };
+}
+
+export type LeadReportOptions = Record<"sources" | "branches" | "counsellors" | "states", Array<{ id: string; name: string }>>;
 
 /** One blocked attempt to add a lead that already exists. */
 export interface LeadClashAttempt {
@@ -468,6 +505,49 @@ export interface EmployeeRecord {
   customRole?: { id: string; name: string; code: string } | null;
   status: string;
   assignedCollegeCount?: number;
+}
+
+/** An employee in Employee Management. INTERNAL workspaces only. */
+export interface ManagedEmployee {
+  id: string;
+  employeeNumber: number | null;
+  designation: string | null;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: string;
+  customRole: { id: string; name: string } | null;
+  status: "ACTIVE" | "DISABLED" | "INVITED";
+  branches: Array<{ id: string; name: string }>;
+  canEdit: boolean;
+  /** Status, password and deletion. */
+  canControl: boolean;
+  /** The superior. For information only. */
+  manager: { id: string; name: string } | null;
+  /** True when the login details can be emailed again. */
+  canSendLogin: boolean;
+  /** Only for the Organization Admin. False means the password must be reset before it can be viewed. */
+  passwordSaved?: boolean;
+}
+
+export interface EmployeeOptions {
+  roles: string[];
+  customRoles: Array<{ id: string; name: string }>;
+  /** `value` is `role:<built-in role>` or `custom:<custom role ID>`. `scopes` leaves out what the department may not do. */
+  departments: Array<{ value: string; name: string; scopes: Record<string, string> }>;
+  /** The widest access the signed-in user may give for each permission. */
+  permissions: Array<{ permission: string; scope: string }>;
+  superiors: Array<{ id: string; name: string; designation: string | null }>;
+  branches: Array<{ id: string; name: string }>;
+  /** False when the server has no key for saved passwords. */
+  canViewPasswords: boolean;
+}
+
+export interface EmployeeSummary {
+  employee: Omit<ManagedEmployee, "canEdit" | "canControl" | "canSendLogin" | "passwordSaved" | "manager" | "customRole"> & { customRole: { name: string } | null; createdAt: string };
+  /** Empty when the viewer may not see every lead. */
+  leads: { total: number; byStatus: Record<string, number> } | null;
+  followUps: { pending: number; dueToday: number; overdue: number; completed: number } | null;
 }
 
 export interface BuiltInRolePermissions {

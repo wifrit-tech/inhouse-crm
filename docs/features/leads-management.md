@@ -1,5 +1,5 @@
 # Lead Management
-**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** leads
+**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** leads
 
 ### CSV import format (2026-12-12)
 CSV accepts current template and legacy field headers in any order, normalizes names case-insensitively, and rejects unknown or duplicate field mappings. Phone, Lead Source, and Branch headers and values are required; State is optional and resolves through the existing State relation when supplied, or from an unambiguous Branch. Source, state, and branch cells accept current tenant IDs or names. Active reference rules, branch/state consistency, tenant scoping, and caller branch access continue to apply. Invalid supplied values fail only their row with a field-level error. Error CSV preserves row values and neutralizes formula cells. The 5 MB / 5000-row limits, duplicate modes, and partial success remain unchanged. The lead's separate category field remains the existing `LeadSourceKind` enum and is set to `OTHER` when importing a dynamic source record.
@@ -30,6 +30,30 @@ SAAS workspaces keep the plain duplicate check: nothing is recorded, responses h
 
 **Known problem, not caused by Clash Leads:** CSV import refuses every row in both workspace types. The wizard fails with `Unrecognized keys: "areaName", "pincode"` because `createInternalImportLeadSchema` does not list them, and `POST /import` fails with `Unrecognized key: "countryId"` because `createCrmLeadSchema` does not list it. `clash-leads.integration.test.ts` works around the first one.
 
+### Upload Leads page (2026-12-29, INTERNAL workspaces only)
+`/leads/import` shows an Upload Leads card with Select File, Import and Download Excel Format, and three read-only tables: Lead Source, Branch List and State List. This is a layout change only; the import API and its rules are unchanged.
+- Import starts the existing steps: map columns, preview, confirm. The steps appear after Import is pressed. Job history stays below.
+- The tables read the existing `GET /api/crm/leads/import/reference-data` file, so they show what that user may import: active sources and states, and permitted branches. In this wizard a file must use branch and state names; sources also match by ID or code.
+- Download Excel Format is an empty CSV made in the browser with the headers of `LEAD_IMPORT_HEADERS`. Keep `FORMAT_HEADERS` in the page equal to it. It is not `.xlsx`, because the import accepts only CSV.
+- SAAS workspaces keep the earlier wizard page.
+
+### Lead Report (2026-12-29, INTERNAL workspaces only)
+`/leads/report` lists leads with filters (source, branch, counsellor, state, status, upload date), a search box, column sorting and pages. All of it runs on the server.
+- Every lead is in exactly one card. Registration Done: an active (not cancelled) student registration, or status CONVERTED. Otherwise Un-Touched: NEW. In Follow-up: CONTACTED, QUALIFIED or FOLLOW_UP. Cancel: LOST or INVALID. Registering a student does not change the lead's own status, so the registration is checked first.
+- The cards use the same filters and search as the list. Filters start with Apply; the search starts when typing pauses.
+- Opening it needs `leads:read` and `reports:read`. Which leads are shown follows `leads:read`, so counsellors see only their own. Copy, CSV (Page), Print and Export All need `leads:export`; exports are limited to leads allowed by both permissions. Counsellors have neither `reports:read` nor `leads:export` until an admin gives it.
+- Copy and Print use the rows on the screen. Export All holds every matching lead, up to 50,000 in Excel and 200,000 in CSV.
+- Upload dates are whole days in India. Lead ID is the last 8 characters of the internal ID, as on the Batch pages; searching needs all 8.
+- Tested with 28,000 leads on a local database: pages under 0.4 seconds, full exports 2 to 3 seconds.
+
+### Lead reminders (2026-12-29, INTERNAL workspaces only)
+Add Reminder is in the Actions column of the Lead Report and in the lead details drawer, which opens from Leads, Clash Leads and the Lead Report. It asks for a date, a time and an optional note (up to 500 characters).
+- It needs `leads:update` and a lead that this permission covers, so counsellors can add reminders only on their own leads. The lead may have any status, also Lost.
+- Today and later dates are allowed, and today only a time still to come. The rule is `reminderTimeError` in `packages/shared/src/ist.ts`, used by the form and the API. Dates and times are always India time.
+- Everyone who can open the lead sees its latest 100 reminders in the Reminders tab, with who added them and whether they were sent.
+- The person who added the reminder and the active employee the lead is assigned to at that time are each notified once, in the bell and as a toast that stays until closed. If they are the same person, only one is sent. `reminder-worker.ts` checks every 15 seconds, and reminders that fell due while the API was stopped are sent when it starts. Reminders on deleted leads are not sent.
+- Reminders cannot be edited or removed. They are separate from follow-ups and do not change the lead's status or next follow-up.
+
 ## 2. Who can use it
 Authenticated tenant users need the endpoint permission below. SELF, TEAM, ALL, and NONE record scope applies. Internal CRM COUNSELLOR users are additionally restricted to their assigned leads, even when their permission scope includes ownership or team records. LOST updates also require `leads:mark-lost`; reopening a LOST lead requires ALL scope.
 
@@ -58,6 +82,10 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | GET | `/api/crm/leads/import/jobs` | Cookie + `leads:import` | No | List visible import jobs. |
 | GET | `/api/crm/leads/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | List leads with blocked attempts; filters: search, channel, matched field, dates. |
 | GET | `/api/crm/leads/:id/clashes` | Cookie + `leads:clash-view` and `leads:read`, INTERNAL only | No | Blocked attempts for one visible lead, newest first. |
+| GET | `/api/crm/leads/report` | Cookie + `leads:read` and `reports:read`, INTERNAL only | No | One page of the Lead Report with the card totals. |
+| GET | `/api/crm/leads/report/options` | Cookie + `leads:read` and `reports:read`, INTERNAL only | No | Names for the report filters, only those used by visible leads. |
+| GET | `/api/crm/leads/report/export` | Cookie + `leads:read`, `reports:read` and `leads:export`, INTERNAL only | No | The report as `xlsx` or `csv`; `page` limits it to one page. |
+| POST | `/api/crm/leads/:id/reminders` | Cookie + `leads:update`, INTERNAL only | Yes | Add a reminder for the signed-in user. |
 | GET | `/api/crm/leads/import/reference-data` | Cookie + `leads:import` | No | Download active tenant lead sources, states, and permitted branches. |
 | GET | `/api/crm/leads/import/jobs/:jobId` | Cookie + `leads:import` | No | Read status and first 50 errors; `?format=csv` downloads all sanitized errors. |
 
@@ -67,6 +95,8 @@ Create: `{ "name": "Aarav Sharma", "phone": "+919876543210", "source": "WEBSITE"
 List: `GET /api/crm/leads?id=clx9m2p8f0001abc123xyz456` returns `{ success, message, data: [lead], meta: { page, limit, total, totalPages } }`.
 
 Schedule: `{ "type": "CALL", "scheduledAt": "2026-12-18T10:00:00.000Z" }`. To record a result and reschedule: `{ "type": "CALL", "callOutcome": "CALL_PICKUP", "scheduledAt": "2026-12-18T10:00:00.000Z", "notes": "Confirmed interest" }`. A result-bearing request requires a future `scheduledAt`; notes are accepted only for CALL_PICKUP. OTHER requires `outcomeReason`. EMAIL, WHATSAPP, and MEETING reject call outcomes.
+
+Reminder: `{ "date": "2026-12-30", "time": "16:30", "note": "Ask about fees" }` returns the reminder with `remindAt` and `createdBy`. In INTERNAL workspaces, lead detail includes `reminders`.
 
 Follow-up responses include `id`, `leadId`, `type`, `callOutcome`, `outcomeReason`, `notes`, `scheduledAt`, `status`, `isOverdue`, `employee`, `createdBy`, and `suggestMarkLost`.
 
@@ -78,7 +108,8 @@ Completion: `{ "callOutcome": "CALL_PICKUP", "notes": "Confirmed interest", "nex
 - Lead creation without an explicit assignee selects the next active employee with a non-NONE `leads:read` grant using a tenant-scoped, transaction-locked round-robin cursor. A CALL follow-up is scheduled for that employee on the creation date in `Asia/Kolkata`; when no employee qualifies, the lead remains unassigned and active organization admins receive an in-app notification.
 - Lead filters include purpose, status, source, campaign, branch, assignee, search, and pagination. Hidden `id` values return an empty list.
 - Stats share date, branch, source, and campaign filters; date ranges are limited to 366 days.
-- LOST requires a non-empty reason up to 500 characters, a second permission, and writes MARKED_LOST activity and audit data transactionally. Already LOST returns 409 `LEAD_ALREADY_LOST`.
+- Editing a lead accepts `areaName` (maximum 160 characters) and `pincode` (maximum 16); `null` or an empty value clears them. The area is stored in `Lead.city` and replaces the branch area matched when the lead was added. Neither moves the lead to another branch or counsellor. Lead detail returns `areaName`. The form sends these two only when they changed. An area typed in the Add Lead form that matches no branch area is saved as typed in `Lead.city`. CSV import and website or ad leads still do not save it.
+- LOST requires a non-empty reason up to 500 characters, a second permission, and writes MARKED_LOST activity and audit data transactionally. A lead that is already LOST can be edited: sending LOST again only corrects the reason, keeps `lostAt` and still needs `leads:mark-lost`. The form sends the status only when it or the reason changed, so other details need only `leads:update`.
 - LOST and CONVERTED leads are closed for follow-up scheduling. A lead must be assigned. Only its assigned employee or a TEAM/ALL user may schedule; others receive a non-leaking 404.
 - CALL_PICKUP moves NEW to CONTACTED. NUMBER_DOES_NOT_EXIST marks activity metadata `invalidNumber: true`. LEAD_DECLINE sets `suggestMarkLost: true` without changing status.
 - Completion time is set by the server. `nextFollowUpAt` is recalculated from pending follow-ups in the same tenant transaction as follow-up, activity, and audit writes.
@@ -97,7 +128,7 @@ Completion: `{ "callOutcome": "CALL_PICKUP", "notes": "Confirmed interest", "nex
 | `INVALID_FOLLOW_UP_DATE` | Scheduled time is invalid or not in the future. | Send a future ISO date-time. |
 | `LEAD_NOT_ASSIGNED` | A follow-up needs an assignee. | Assign the lead first. |
 | `LEAD_CLOSED` | Lead is closed, or caller lacks ALL scope to reopen LOST. | Use an open lead or an ALL-scope user. |
-| `LEAD_ALREADY_LOST` | Lead is already LOST. | No further LOST update is needed. |
+| `INVALID_REMINDER_TIME` | The reminder's date or time has passed or is not real. | Choose a later date or time (India time). |
 | `FOLLOW_UP_ALREADY_COMPLETED` | Follow-up is not pending. | Select a pending follow-up. |
 | `FOLLOW_UP_NOT_FOUND` | Follow-up is not under this visible lead. | Check lead and follow-up IDs. |
 | `IMPORT_ALREADY_RUNNING` | Organization already has an active import. | Check its existing job before retrying. |
@@ -119,14 +150,14 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Imports validate options before CSV parsing and rate-limit by organization/user.
 - Round-robin cursor reads and updates are serialized per organization and remain inside the same transaction as lead creation.
 - Manual assignment requires `leads:assign`; API validation accepts only active same-organization users whose built-in role is COUNSELLOR. Assignment changes append `LeadAssignment` history.
-- Student registration derives identity fields from the lead and is refused outside INTERNAL workspaces. SaaS password setting keeps its existing assigned-user or `students:write` authorization. Lead list and detail never contain a password; the lead detail returns only `loginStatus` and `loginExpiresAt` for its student. Only the `share` action described below returns a temporary password.
+- Student registration derives identity fields from the lead and is refused outside INTERNAL workspaces. SaaS password setting keeps its existing assigned-user or `students:write` authorization. Lead list and detail never contain a password; the lead detail returns only `loginStatus` for its student. Only the `share` action described below returns a temporary password.
 - In INTERNAL workspaces, registration and password delivery require only the active built-in COUNSELLOR role and that the lead is assigned to the caller; `students:write` is not checked, and admins and other roles receive 403. The registration control displays existing registration IDs instead of hiding registered leads.
 - Internal counsellor lead creation and import auto-assign to the creator and write assignment history. Round-robin Internal assignment selects active counsellors only; SaaS assignment selection is unchanged.
-- Internal student password delivery uses authenticated `POST /api/auth/set-password`; only the assigned active counsellor can use it. `sendByEmail: true` hashes the password, preserves first-login password change, validates the student email, and returns success only when SMTP accepts the recipient. The email contains the portal link, Login ID, and temporary password; the response returns only the Login ID. Temporary passwords follow the same rules as other passwords (at least 6 characters with uppercase, lowercase, a number and a special character) and expire after 72 hours.
-- The same route shares a saved temporary password without changing it: send `{ "leadId": "...", "share": "VIEW" | "COPY" | "WHATSAPP" | "EMAIL" }` and no `password`. Only the assigned counsellor or an Organization Admin may do this, in INTERNAL workspaces. Each access writes an `auth.student_password_accessed` audit entry with the channel, responses are `no-store`, and `EMAIL` does not return the password. With no active password (never saved, expired, or cancelled registration) it returns 409 `TEMPORARY_PASSWORD_UNAVAILABLE`.
-- `StudentTemporaryPassword` holds the password encrypted with AES-256-GCM (`MFA_ENCRYPTION_KEY`), separate from the login hash and under tenant RLS. It is deleted when the student changes or resets their password. An expired row stays encrypted and unusable until a new password replaces it. Changing the key makes saved passwords unreadable, so counsellors must set new ones.
-- `loginStatus` is `NOT_SET`, `TEMPORARY`, `EXPIRED`, `SET_BY_STUDENT` or `CANCELLED`. Temporary passwords set before 2026-12-26 were not saved and show as `NOT_SET`. WhatsApp opens a chat with the message ready; the counsellor must press Send.
-- Student login responses flag forced password change. The student must complete authenticated `POST /api/auth/change-password` before `/api/student/*` returns portal data; staff login behavior is unchanged.
+- Internal student password delivery uses authenticated `POST /api/auth/set-password`; only the assigned active counsellor can use it. `sendByEmail: true` hashes the password, validates the student email, and returns success only when SMTP accepts the recipient. The email contains the portal link, Login ID, and temporary password; the response returns only the Login ID. Temporary passwords follow the same rules as other passwords (at least 6 characters with uppercase, lowercase, a number and a special character); they do not expire.
+- The same route shares a saved temporary password without changing it: send `{ "leadId": "...", "share": "VIEW" | "COPY" | "WHATSAPP" | "EMAIL" }` and no `password`. Only the assigned counsellor or an Organization Admin may do this, in INTERNAL workspaces. Each access writes an `auth.student_password_accessed` audit entry with the channel, responses are `no-store`, and `EMAIL` does not return the password. With no saved password (never saved, changed by the student, or cancelled registration) it returns 409 `TEMPORARY_PASSWORD_UNAVAILABLE`.
+- `StudentTemporaryPassword` holds the password encrypted with AES-256-GCM (`MFA_ENCRYPTION_KEY`), separate from the login hash and under tenant RLS. It is deleted when the student changes or resets their password. Its `expiresAt` column is required by the table but no longer checked. Changing the key makes saved passwords unreadable, so counsellors must set new ones.
+- `loginStatus` is `NOT_SET`, `TEMPORARY`, `SET_BY_STUDENT` or `CANCELLED`. Temporary passwords set before 2026-12-26 were not saved and show as `NOT_SET`. WhatsApp opens a chat with the message ready; the counsellor must press Send.
+- Changing the password is optional. Students go straight to their Dashboard after sign-in, and can use Change Password there at any time (`POST /api/auth/change-password`, which needs the current password). Staff login behavior is unchanged.
 - New students receive a unique `REG-` plus eight-character uppercase alphanumeric `registrationId`; existing registration IDs are not changed. Email and WhatsApp delivery actions are available after registration, and Login ID displays the student email.
 
 ## 10. How to test
@@ -136,6 +167,15 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2026-12-29: The Add Lead form saves an area that matches no branch area, in both workspace types. No migration.
+- 2026-12-29: Fixed changing the Pincode and Area / City of a lead, which the API refused as unknown fields, in both workspace types. CSV import is unchanged. Tests: `lead-area.integration.test.ts`. No migration.
+- 2026-12-29: Reminders now also notify the assigned employee and show as a toast. No migration.
+- 2026-12-29: Added lead reminders for INTERNAL workspaces. Needs migration `20261229180000_lead_reminders`. Files: `leads/reminder-service.ts`, `leads/reminder-worker.ts`, `packages/shared/src/ist.ts`, `apps/web/src/features/leads/ReminderModal.tsx`. Tests: `reminders.integration.test.ts`.
+- 2026-12-29: Fixed editing a lead that is already Lost, in both workspace types. The form sent the unchanged status again and the API refused it. Tests: `mark-lost.integration.test.ts`.
+- 2026-12-29: Added the Upload Leads layout for INTERNAL workspaces. Web only. Files: `apps/web/src/app/leads/import/page.tsx`, `apps/web/src/features/leads/ImportReferenceTables.tsx`.
+- 2026-12-29: Added the Lead Report. Files: `apps/api/src/modules/leads/report-service.ts`, `report-export.ts`, `apps/web/src/app/leads/report/page.tsx`, `apps/web/src/features/leads/LeadReportTable.tsx`, `lead-report.ts`. Tests: `lead-report.integration.test.ts`. No migration.
+- 2026-12-29: Fixed marking a lead as Lost and the call result Lead Decline, which were refused for everyone in both workspace types. `hasLeadPermission` in `leads/auth.ts` read the organization without setting the tenant, so row-level security hid it. `leads:mark-lost` is still required. Tests: `mark-lost.integration.test.ts`.
+- 2026-12-29: INTERNAL student passwords no longer expire or have to be changed; Change Password moved to the student Dashboard as an optional popup.
 - 2026-12-28: Added Clash Leads for INTERNAL workspaces: blocked duplicates are counted and recorded, the lead becomes Hot, and users with `leads:clash-view` get a Clash Leads page and a Clash History tab. Needs migration `20261228120000_clash_leads`.
 - 2026-12-28: The activity timeline shows employee names. `fromEmployeeName` and `toEmployeeName` are looked up when read, so older entries have them too. Other internal IDs are hidden in the drawer.
 - 2026-12-26: Restored sending student login details after registration, with a resend option backed by an encrypted temporary password. Tests: `apps/api/src/modules/auth/student-login.integration.test.ts`.

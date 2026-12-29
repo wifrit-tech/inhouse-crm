@@ -9,6 +9,7 @@ import {
   EmployeePermissionsModal,
 } from "@/features/organization/OrgModals";
 import { BranchesTab } from "@/features/organization/BranchesTab";
+import { EmployeesTab } from "@/features/employees/EmployeesTab";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
@@ -43,7 +44,6 @@ const FIELD_KEYS = [
 ];
 
 const ASSIGNABLE_SAAS = ["SALES_MANAGER", "SALES_REPRESENTATIVE", "CRM_ANALYST", "SUPPORT_AGENT"];
-const ASSIGNABLE_INTERNAL = ["COUNSELLOR", "ACCOUNTS", "ADMISSION", "BATCH"];
 const SCOPES = ["ALL", "TEAM", "SELF", "NONE"] as const;
 type Scope = (typeof SCOPES)[number];
 
@@ -60,6 +60,8 @@ export default function OrganizationPage() {
   // The API accepts college changes only with organization-wide access.
   const canManageColleges = isAdmin || session?.permissions?.["colleges:manage"] === "ALL";
   const canManageLookups = can("lookups:manage");
+  // Employee Management replaces the basic list in INTERNAL workspaces. The API needs organization-wide access for it.
+  const managesEmployees = session?.workspaceType === "INTERNAL" && (isAdmin || session.permissions?.["users:manage"] === "ALL");
   const [selectedTab, setTab] = useState("branches");
   const [saving, setSaving] = useState(false);
 
@@ -80,6 +82,9 @@ export default function OrganizationPage() {
   const [assignUserId, setAssignUserId] = useState("");
   const [colleges, setColleges] = useState<CollegeRecord[]>([]);
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
+  const [employeeCount, setEmployeeCount] = useState<number>();
+  /** Goes up when a popup of this page changed an employee, so the Employees tab reads again. */
+  const [employeesVersion, setEmployeesVersion] = useState(0);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [availablePerms, setAvailablePerms] = useState<string[]>([]);
   const [selectedRole, setSelectedRole] = useState<RoleRecord | null>(null);
@@ -236,7 +241,7 @@ export default function OrganizationPage() {
   const tabs = [
     { id: "branches", label: "Branches", count: branchCount, permission: "branches:read" },
     { id: "colleges", label: "Colleges", count: colleges.length, permission: "colleges:read" },
-    { id: "employees", label: "Employees", count: employees.length, permission: "users:manage" },
+    { id: "employees", label: "Employees", count: managesEmployees ? employeeCount ?? employees.length : employees.length, permission: "users:manage" },
     { id: "roles", label: "Roles & Grants", count: roles.length, permission: "roles:manage" },
     { id: "lookups", label: "Lookups", count: lookups.length, permission: "lookups:read" },
   ].filter((item) => (item.id === "roles" ? isAdmin : hasAnyPermission(auth, [item.permission])));
@@ -269,9 +274,19 @@ export default function OrganizationPage() {
         </div>
       )}
 
-      {tab === "employees" && (
+      {tab === "employees" && managesEmployees && (
+        <EmployeesTab
+          version={employeesVersion}
+          onCount={setEmployeeCount}
+          onChanged={loadAll}
+          onAccess={isAdmin ? setPermEmployee : undefined}
+        />
+      )}
+
+      {tab === "employees" && !managesEmployees && (
         <div className="space-y-3">
-          {can("users:manage") && (
+          {/* INTERNAL employees are added in Employee Management, never by invitation. */}
+          {session?.workspaceType !== "INTERNAL" && can("users:manage") && (
             <div className="flex justify-end">
               <Button icon={<UserPlus className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>Invite Employee</Button>
             </div>
@@ -620,7 +635,7 @@ export default function OrganizationPage() {
             value={invRole}
             onChange={(e) => setInvRole(e.target.value)}
             options={[
-              ...(session?.workspaceType === "INTERNAL" ? ASSIGNABLE_INTERNAL : ASSIGNABLE_SAAS).map((r) => ({ value: `role:${r}`, label: r.replaceAll("_", " ") })),
+              ...ASSIGNABLE_SAAS.map((r) => ({ value: `role:${r}`, label: r.replaceAll("_", " ") })),
               ...roles.map((r) => ({ value: `custom:${r.id}`, label: r.name })),
             ]}
           />
@@ -765,7 +780,10 @@ export default function OrganizationPage() {
         open={Boolean(permEmployee)}
         employee={permEmployee}
         onClose={() => setPermEmployee(null)}
-        onSaved={loadAll}
+        onSaved={() => {
+          setEmployeesVersion((version) => version + 1);
+          loadAll();
+        }}
       />
     </AppShell>
   );
