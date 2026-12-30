@@ -41,6 +41,21 @@ const isAdmissionBatchApiAllowed = (method: string, path: string) => {
   return ["PUT", "DELETE"].includes(method) && /^\/api\/organization\/batches\/[^/]+$/.test(path);
 };
 
+/**
+ * The Documents module. As with batches, passing here gives no access: each route needs documents:read, and shows only
+ * students of the employee's own branches.
+ */
+const isAdmissionDocumentApiAllowed = (method: string, path: string) => {
+  const base = "/api/organization/documents";
+  if (method === "GET") return [`${base}/reference-data`, `${base}/students`, `${base}/export/students`, `${base}/reports/steps`, `${base}/reports/documents`].includes(path)
+    || /^\/api\/organization\/documents\/students\/[^/]+(\/files\/[^/]+)?$/.test(path);
+  return method === "PATCH" && /^\/api\/organization\/documents\/students\/[^/]+\/files\/[^/]+\/review$/.test(path);
+};
+
+/** The Admission Cell lists. Each route needs admission-cell:read, and shows only applications the employee can also open. */
+const isAdmissionCellApiAllowed = (method: string, path: string) =>
+  method === "GET" && ["/api/organization/admission-cell/applications", "/api/organization/admission-cell/reference-data"].includes(path);
+
 export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionRoleSecurityApiAllowed(method, path)) return true;
   if (method === "GET" && path === "/api/csrf") return true;
@@ -66,6 +81,8 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (method === "PATCH" && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket$/.test(path)) return true;
   if (isAdmissionAgentStudentApiAllowed(method, path)) return true;
   if (isAdmissionBatchApiAllowed(method, path)) return true;
+  if (isAdmissionDocumentApiAllowed(method, path)) return true;
+  if (isAdmissionCellApiAllowed(method, path)) return true;
   return ["GET", "POST"].includes(method) && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket\/file$/.test(path);
 };
 

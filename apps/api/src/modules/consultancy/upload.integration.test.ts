@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
 import { MAX_PAYMENT_PROOF_BYTES } from "../student/upload.js";
-import { call, fee, inOrg, orgA, request, students } from "./consultancy-test-setup.js";
-import { indiaToday } from "./fees.js";
+import { call, fee, inOrg, orgA, paymentBody, request, students } from "./consultancy-test-setup.js";
 
 const LIMIT = 200 * 1024;
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0]), PDF = Buffer.from("%PDF-1.4\n");
@@ -17,10 +15,7 @@ test("Consultancy payment files", async (t) => {
   assert.equal((await call("admin", "PUT", path("fee"), fee("90000", null))).status, 200);
   const pay = async (files: File[]) => {
     const { fee: totals } = (await call("admin", "GET", path("payment-form"))).json.data;
-    const form = new FormData();
-    for (const [key, value] of Object.entries({ paidOn: indiaToday(), amount: "100", ledgerId, mode: "CASH", currentDues: totals.dues, requestId: randomUUID() })) form.append(key, value);
-    for (const file of files) form.append("files", file);
-    return call("admin", "POST", path("payments"), form);
+    return call("admin", "POST", path("payments"), paymentBody({ amount: "100", ledgerId, currentDues: totals.dues }, files));
   };
 
   await t.test("a PDF, JPG or PNG above 200 KB is refused and saves nothing", async () => {

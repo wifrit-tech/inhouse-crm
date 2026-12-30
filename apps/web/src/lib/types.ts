@@ -290,7 +290,9 @@ export interface PaymentLink {
 
 export interface StudentDetail {
   paymentLink?: PaymentLink | null;
+  /** The whole registration fee is verified. */
   registrationPaid?: boolean;
+  registrationFee?: { limit: number; paid: number; pending: number; remaining: number };
   id: string;
   firstName?: string;
   middleName?: string | null;
@@ -444,6 +446,8 @@ export interface PaymentRecord {
   paidOn?: string | null;
   hasProof?: boolean;
   paidOnline?: boolean;
+  /** The receiving account of a payment from the student's Payment section. */
+  receivedIn?: string | null;
   proofUrl?: string | null;
   remarks?: string | null;
   reason?: string | null;
@@ -468,8 +472,9 @@ export interface OnlinePaymentRecord {
   method: string | null;
   razorpayPaymentId: string | null;
   razorpayLinkId: string | null;
+  razorpayOrderId: string | null;
   bankReference: string | null;
-  createdBy: string;
+  createdBy: string | null;
   razorpayReachable: boolean;
 }
 

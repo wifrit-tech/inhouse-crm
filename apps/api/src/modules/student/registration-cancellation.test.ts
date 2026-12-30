@@ -21,6 +21,8 @@ const makeTransaction = (
     paid?: boolean;
     consultancyPaid?: boolean;
     openPaymentLink?: boolean;
+    openAttempt?: boolean;
+    chequePending?: boolean;
   } = {},
 ) => {
   const state = {
@@ -51,7 +53,9 @@ const makeTransaction = (
           ? { totalFee: new Prisma.Decimal(90000), paidTotal: new Prisma.Decimal(5000), concessionTotal: new Prisma.Decimal(0) }
           : null,
     },
+    consultancyEntry: { aggregate: async () => ({ _sum: { amount: options.chequePending ? new Prisma.Decimal(4000) : null } }) },
     paymentLink: { findFirst: async () => (options.openPaymentLink ? { id: "link-a" } : null) },
+    paymentAttempt: { findFirst: async () => (options.openAttempt ? { id: "attempt-a" } : null) },
     student: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         if (
@@ -147,6 +151,24 @@ test("an active payment link blocks cancellation so the student cannot pay for a
   await assert.rejects(
     cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
     (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "PAYMENT_LINK_ACTIVE",
+  );
+  assert.equal(state.student.cancelledAt, null);
+});
+
+test("a pending consultancy cheque blocks cancellation until the bank has answered", async () => {
+  const { tx, state } = makeTransaction({ chequePending: true });
+  await assert.rejects(
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "CHEQUE_PENDING",
+  );
+  assert.equal(state.student.cancelledAt, null);
+});
+
+test("a payment in progress blocks cancellation until it is finished", async () => {
+  const { tx, state } = makeTransaction({ openAttempt: true });
+  await assert.rejects(
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "PAYMENT_IN_PROGRESS",
   );
   assert.equal(state.student.cancelledAt, null);
 });

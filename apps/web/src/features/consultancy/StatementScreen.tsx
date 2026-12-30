@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
+import { CheckCheck } from "lucide-react";
 import Link from "next/link";
 import { ArrowLeft, Eye, Loader2, Printer, Undo2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
@@ -11,15 +12,17 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { useToast } from "@/components/ui/ToastProvider";
 import { calendarDay, errorText } from "@/features/batches/types";
+import { formatDateTime } from "@/lib/cn";
 import { openBlob, unwrapData } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { canUseConsultancy, hasAnyPermission } from "@/lib/nav-access";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
+import { ChequeModal } from "./ChequeModal";
 import { text } from "./columns";
 import { printReceipt } from "./receipt";
 import { ReverseModal } from "./ReverseModal";
 import { StudentPhoto } from "./StudentPhoto";
-import { consultancyApi, PAYMENT_MODES, rupees, type Statement, type StatementLine } from "./types";
+import { CARD_TYPES, CHEQUE_STATUS, consultancyApi, PAYMENT_MODES, rupees, type Statement, type StatementLine } from "./types";
 
 const MONEY = "whitespace-nowrap tabular-nums";
 /** The list the statement was opened from. */
@@ -29,22 +32,32 @@ const LISTS = {
 };
 
 /** Fee changes and concessions are not money received, so their amount is shown under the name instead of in Dr or Cr. */
-const underParticulars = ({ type, debit, credit, amount }: StatementLine) => {
+const underParticulars = ({ type, debit, credit, amount, cheque }: StatementLine) => {
   if (debit) return "Receive";
+  // Not counted until it is cleared.
+  if (cheque) return `Cheque of ${rupees(amount)}`;
   if (credit) return null;
   if (type !== "FEE") return rupees(amount);
   return Number(amount) < 0 ? `− ${rupees(amount.replace("-", ""))}` : `+ ${rupees(amount)}`;
 };
 
 function PayModeDetails({ line }: { line: StatementLine }) {
-  if (!line.debit) return <>—</>;
+  if (line.type !== "PAYMENT" && line.type !== "REGISTRATION") return <>—</>;
   if (line.paidOnline)
     return <><span className="font-medium">Razorpay</span><span className="block text-xs text-ink-secondary">Payment ID: {text(line.utr)}</span></>;
+  const { card, cheque, senderName, receivedBy, paidAt } = line;
+  const details = [
+    senderName && `Sender: ${senderName}`,
+    card && `${CARD_TYPES[card.type] ?? card.type} ending ${card.last4} · Approval ${card.approvalNumber}`,
+    cheque && `Cheque ${cheque.number} · ${cheque.bank} · dated ${calendarDay(cheque.date)}`,
+    receivedBy && `Taken by ${receivedBy}${paidAt ? `, ${formatDateTime(paidAt)}` : ""}`,
+  ].filter((detail): detail is string => Boolean(detail));
   return (
     <>
       <span className="font-medium">{line.ledger?.name ?? "Ledger not recorded"}</span>
       {[line.ledger?.bankAccount, line.ledger?.company].filter(Boolean).map((detail, index) => <span key={index} className="block text-xs text-ink-secondary">{detail}</span>)}
       <span className="block text-xs text-ink-secondary">{[line.mode && PAYMENT_MODES[line.mode], line.utr && `UTR No. ${line.utr}`].filter(Boolean).join(" · ")}</span>
+      {details.map((detail) => <span key={detail} className="block text-xs text-ink-secondary">{detail}</span>)}
     </>
   );
 }
@@ -58,6 +71,9 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
   const [data, setData] = useState<Statement | null>(null);
   const [failure, setFailure] = useState("");
   const [reversing, setReversing] = useState<StatementLine | null>(null);
+  const canDecideCheque = from === "receivables" && canUseConsultancy(auth, "consultancy:collect");
+  const [cheque, setCheque] = useState<StatementLine | null>(null);
+  const closeCheque = useCallback(() => setCheque(null), []);
   const closeReverse = useCallback(() => setReversing(null), []);
 
   const load = useCallback(async (run: LiveRun) => {
@@ -99,6 +115,7 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
     }
   };
 
+  const isUndecided = (line: StatementLine) => canDecideCheque && !student.isCancelled && !line.reversedOn && line.cheque?.status === "PENDING";
   const columns: Column<StatementLine>[] = [
     { key: "number", header: "#", render: (_, index) => index + 1 },
     { key: "date", header: "Pay Date", className: "whitespace-nowrap", render: (line) => calendarDay(line.date) },
@@ -109,6 +126,7 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
         <>
           <span className="font-medium">{line.particulars}</span>
           <span className="block whitespace-nowrap text-xs text-ink-secondary">{underParticulars(line)}</span>
+          {line.cheque && <Badge tone={CHEQUE_STATUS[line.cheque.status].tone} className="mt-1">{CHEQUE_STATUS[line.cheque.status].label}{line.cheque.statusOn && ` ${calendarDay(line.cheque.statusOn)}`}</Badge>}
           {line.reversedOn && <Badge tone="rose" className="mt-1">Reversed {calendarDay(line.reversedOn)}</Badge>}
         </>
       ),
@@ -138,8 +156,9 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
       render: (line) => (
         <div className="flex w-fit flex-col gap-1">
           {line.debit && <Button size="sm" variant="soft" title="Print the receipt" aria-label={`Print receipt ${line.transNo ?? ""}`.trim()} icon={<Printer className="h-3.5 w-3.5" />} onClick={() => print(line)}>Print</Button>}
+          {isUndecided(line) && <Button size="sm" variant="soft" aria-label={`Set the status of cheque ${line.cheque!.number}`} icon={<CheckCheck className="h-3.5 w-3.5" />} onClick={() => setCheque(line)}>Cheque Status</Button>}
           {canReverse && line.canBeReversed && <Button size="sm" variant="danger" aria-label={`Reverse ${line.transNo ?? line.particulars}`} icon={<Undo2 className="h-3.5 w-3.5" />} onClick={() => setReversing(line)}>Reverse</Button>}
-          {!line.debit && !(canReverse && line.canBeReversed) && "—"}
+          {!line.debit && !isUndecided(line) && !(canReverse && line.canBeReversed) && "—"}
         </div>
       ),
     },
@@ -151,6 +170,7 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
     ["Balance (received)", rupees(lines.at(-1)?.balance ?? "0")],
     ["Concession", rupees(fee.concession)],
     [excess ? "Excess Received" : "Dues", rupees(excess ? fee.dues!.replace("-", "") : fee.dues)],
+    ...(Number(fee.chequesPending) > 0 ? [["Cheques waiting to be cleared", rupees(fee.chequesPending)] as const] : []),
   ] as const;
 
   return (
@@ -176,6 +196,17 @@ export function StatementScreen({ studentId, from = "receivables" }: { studentId
           ))}
         </dl>
       </Card>
+      {cheque && (
+        <ChequeModal
+          studentId={studentId}
+          line={cheque}
+          onClose={closeCheque}
+          onDone={() => {
+            closeCheque();
+            void reload();
+          }}
+        />
+      )}
       {reversing && (
         <ReverseModal
           studentId={studentId}

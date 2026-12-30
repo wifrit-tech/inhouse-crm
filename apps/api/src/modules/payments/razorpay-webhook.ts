@@ -1,13 +1,19 @@
 import type { RequestHandler } from "express";
 import Razorpay from "razorpay";
 import { z } from "zod";
+import { findOrganizationByOrder, syncOrder } from "./attempt-service.js";
 import { failureCode, findLinkByRazorpayId, syncPaymentLink } from "./link-service.js";
 
 const HANDLED_EVENTS = new Set(["payment_link.paid", "payment_link.expired", "payment_link.cancelled"]);
+const ORDER_EVENTS = new Set(["payment.authorized", "payment.captured", "payment.failed", "order.paid"]);
 
 const eventSchema = z.object({ event: z.string() });
 const linkEventSchema = z.object({
   payload: z.object({ payment_link: z.object({ entity: z.object({ id: z.string().min(1).max(100) }) }) }),
+});
+
+const orderEventSchema = z.object({
+  payload: z.object({ payment: z.object({ entity: z.object({ order_id: z.string().max(100).nullish() }) }) }),
 });
 
 const signatureIsValid = (rawBody: Buffer, signature: string | undefined, secret: string | undefined) =>
@@ -24,10 +30,12 @@ const parseJson = (rawBody: Buffer): unknown => {
 export type RazorpayWebhookOptions = {
   findLink?: (razorpayLinkId: string) => ReturnType<typeof findLinkByRazorpayId>;
   syncLink?: (organizationId: string, linkId: string) => Promise<unknown>;
+  findOrder?: (razorpayOrderId: string) => ReturnType<typeof findOrganizationByOrder>;
+  syncOrder?: (organizationId: string, razorpayOrderId: string) => Promise<unknown>;
   logCode?: (code: string) => void;
 };
 
-/** The event only says which link changed. syncPaymentLink then reads the result from Razorpay. */
+/** The event only says which link or order changed. The sync then reads the result from Razorpay, so repeats are harmless. */
 export const createRazorpayWebhookHandler = (
   secret: string | undefined,
   options: RazorpayWebhookOptions = {},
@@ -40,6 +48,19 @@ export const createRazorpayWebhookHandler = (
   }
   const body = parseJson(rawBody);
   const event = eventSchema.safeParse(body);
+  if (event.success && ORDER_EVENTS.has(event.data.event)) {
+    try {
+      // Payments of old links and of other systems have orders that are not ours. They are only acknowledged.
+      const orderId = orderEventSchema.safeParse(body).data?.payload.payment.entity.order_id;
+      const organizationId = orderId ? await (options.findOrder ?? findOrganizationByOrder)(orderId) : null;
+      if (orderId && organizationId) await (options.syncOrder ?? syncOrder)(organizationId, orderId);
+      res.status(200).json({ success: true });
+    } catch (error) {
+      logCode(`RAZORPAY_WEBHOOK_FAILED ${failureCode(error)}`);
+      res.status(503).json({ success: false });
+    }
+    return;
+  }
   if (event.success && !HANDLED_EVENTS.has(event.data.event)) {
     res.status(200).json({ success: true });
     return;

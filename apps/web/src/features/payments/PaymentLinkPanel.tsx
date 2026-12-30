@@ -1,21 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { Copy, Link2, RefreshCw, XCircle } from "lucide-react";
+import { Copy, RefreshCw, XCircle } from "lucide-react";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { studentsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/cn";
+import { money } from "./registration/registration-payment";
 import type { PaymentLink, StudentDetail } from "@/lib/types";
 
-type Action = "create" | "check" | "cancel";
+type Action = "check" | "cancel";
 
 const resultMessage: Partial<Record<PaymentLink["status"], string>> = {
   ACTIVE: "Not paid yet",
-  PAID: "Payment received. Registration is complete.",
+  PAID: "Payment received",
   EXPIRED: "This link has expired",
   CANCELLED: "Payment link cancelled",
   REVIEW: "This payment needs checking. Accounts has been told.",
@@ -23,39 +23,29 @@ const resultMessage: Partial<Record<PaymentLink["status"], string>> = {
 
 interface PaymentLinkPanelProps {
   student: StudentDetail;
-  /** Only the assigned counsellor may create, check or cancel a link. The API enforces the same rule. */
+  /** Only the assigned counsellor may check or cancel an old link. The API enforces the same rule. */
   canManage: boolean;
   onChanged: () => void;
 }
 
+/** What the student has paid, and an older payment link if there is one. Students pay in their own portal now. */
 export function PaymentLinkPanel({ student, canManage, onChanged }: PaymentLinkPanelProps) {
   const toast = useToast();
-  const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState<Action | null>(null);
-  const link = student.paymentLink;
+  const link = student.paymentLink, fee = student.registrationFee;
   const active = link?.status === "ACTIVE";
 
-  const run = async (action: Action, request: () => Promise<unknown>, successMessage?: string) => {
+  const run = async (action: Action, request: () => Promise<unknown>) => {
     setBusy(action);
     try {
       const { status } = unwrapData<PaymentLink>(await request());
-      toast.success(successMessage ?? resultMessage[status] ?? "Payment link updated");
-      setAmount("");
+      toast.success(resultMessage[status] ?? "Payment link updated");
     } catch (err) {
       toast.error("Payment link failed", err instanceof Error ? err.message : "Please try again.");
     } finally {
       setBusy(null);
       onChanged();
     }
-  };
-
-  const create = () => {
-    const value = Number(amount);
-    if (!Number.isFinite(value) || value < 1) {
-      toast.error("Enter an amount of at least ₹1");
-      return;
-    }
-    void run("create", () => studentsApi.createPaymentLink(student.id, value), "Payment link created");
   };
 
   const copy = async (url: string) => {
@@ -67,14 +57,19 @@ export function PaymentLinkPanel({ student, canManage, onChanged }: PaymentLinkP
     }
   };
 
-  // The detail request has not finished yet, or this student has nothing to show.
-  if (student.registrationPaid === undefined || (!link && !canManage && !student.registrationPaid)) return null;
+  // The detail request has not finished yet.
+  if (student.registrationPaid === undefined || !fee) return null;
 
   return (
     <div className="space-y-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">Registration Fee</h3>
       <div className="space-y-3 rounded-xl border border-borderline p-3.5">
-        {student.registrationPaid && <p className="text-sm font-medium text-emerald-700">Registration fee paid</p>}
+        <p className={`text-sm font-medium ${student.registrationPaid ? "text-emerald-700" : "text-ink"}`}>{student.registrationPaid ? "Registration complete" : "The student pays from the Payment section of the student portal."}</p>
+        <dl className="grid grid-cols-3 gap-2 text-sm">
+          {([["Paid", fee.paid], ["Pending", fee.pending], ["Remaining", fee.remaining]] as const).map(([label, value]) => (
+            <div key={label}><dt className="text-xs text-ink-secondary">{label}</dt><dd className="font-semibold tabular-nums text-ink">{money(value)}</dd></div>
+          ))}
+        </dl>
         {link && (
           <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-ink">
@@ -97,14 +92,6 @@ export function PaymentLinkPanel({ student, canManage, onChanged }: PaymentLinkP
             </Button>
             <Button size="sm" variant="danger" loading={busy === "cancel"} disabled={Boolean(busy)} icon={<XCircle className="h-3.5 w-3.5" />} onClick={() => void run("cancel", () => studentsApi.updatePaymentLink(student.id, link.id, "cancel"))}>
               Cancel Link
-            </Button>
-          </div>
-        )}
-        {canManage && !active && !student.registrationPaid && (
-          <div className="flex items-end gap-2">
-            <Input label="Amount (INR)" type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <Button loading={busy === "create"} disabled={Boolean(busy)} icon={<Link2 className="h-4 w-4" />} onClick={create}>
-              Create Link
             </Button>
           </div>
         )}

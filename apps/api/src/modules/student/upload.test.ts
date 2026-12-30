@@ -373,6 +373,9 @@ test("staff list, detail, and document endpoints enforce assigned counsellor sco
     (prisma.prisma as any).$transaction = async (callback: any) =>
       callback({
         $executeRaw: async () => {},
+        payment: { findMany: async () => [] },
+        paymentAttempt: { aggregate: async () => ({ _sum: { amount: null } }) },
+        paymentLink: { aggregate: async () => ({ _sum: { amount: null } }) },
         refreshToken: {
           findFirst: async () => ({
             id: "session",

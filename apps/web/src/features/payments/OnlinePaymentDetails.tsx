@@ -41,8 +41,10 @@ function DetailsDialog({ paymentId, onClose }: { paymentId: string; onClose: () 
         ["Payment method", details.method && (METHODS[details.method] ?? humanizeEnum(details.method))],
         ["Bank reference / UTR", details.bankReference],
         ["Razorpay payment ID", details.razorpayPaymentId],
-        ["Payment link ID", details.razorpayLinkId],
-        ["Link created by", details.createdBy],
+        // Older payments came through a link that a counsellor created.
+        ...(details.razorpayLinkId
+          ? [["Payment link ID", details.razorpayLinkId], ["Link created by", details.createdBy]] satisfies Array<[string, string | null]>
+          : [["Razorpay order ID", details.razorpayOrderId]] satisfies Array<[string, string | null]>),
       ]
     : [];
 

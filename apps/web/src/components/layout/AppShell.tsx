@@ -25,8 +25,10 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/components/AuthProvider";
+import { admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
 import { consultancyLinks } from "@/features/consultancy/nav";
+import { documentLinks } from "@/features/documents/nav";
 import { canOpenPath } from "@/lib/nav-access";
 import { Badge } from "@/components/ui/Badge";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -35,6 +37,8 @@ interface NavItem {
   label: string;
   href: string;
   icon: React.ReactNode;
+  /** Links of a group with the same section stand together under its name. */
+  section?: string;
 }
 
 interface NavGroup {
@@ -143,8 +147,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       title: "Accounts – Consultancy",
       items: consultancyLinks({ session }).map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
     };
-    const organization = navGroups.length - 1;
-    return [...navGroups.slice(0, organization), consultancyGroup, batchGroup, ...navGroups.slice(organization)]
+    const documentGroup: NavGroup = {
+      title: "Documents",
+      items: documentLinks({ session }, "/documents").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
+    };
+    const admissionCellItems: NavItem[] = admissionCellLinks({ session }, "/admission-cell").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> }));
+    const groups = navGroups.map((group) => (group.title === "Admissions" ? { ...group, items: [...group.items, ...admissionCellItems] } : group));
+    const organization = groups.length - 1;
+    return [...groups.slice(0, organization), consultancyGroup, batchGroup, documentGroup, ...groups.slice(organization)]
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),
@@ -177,14 +187,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {group.title}
             </p>
             <div className="space-y-0.5">
-              {group.items.map((item) => {
+              {group.items.map((item, index) => {
                 const active =
                   item.href === "/"
                     ? pathname === "/"
                     : pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
+                  <React.Fragment key={item.href}>
+                  {item.section && item.section !== group.items[index - 1]?.section && (
+                    <p className="px-2.5 pb-1 pt-1.5 text-xs font-medium text-ink-secondary">{item.section}</p>
+                  )}
                   <Link
-                    key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
                     className={cn(
@@ -197,6 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {item.icon}
                     <span className="truncate">{item.label}</span>
                   </Link>
+                  </React.Fragment>
                 );
               })}
             </div>

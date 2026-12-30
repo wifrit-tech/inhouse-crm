@@ -14,9 +14,9 @@ type View = "confirming" | "waiting" | "paid" | "review" | "closed";
 const messages: Record<View, { title: string; detail: string }> = {
   confirming: { title: "Confirming payment", detail: "Please wait while we check with Razorpay." },
   waiting: { title: "Payment not confirmed yet", detail: "If you have paid, do not pay again. Confirmation can take up to 10 minutes, and this page will show it." },
-  paid: { title: "Payment received", detail: "Your registration fee is paid. No receipt upload is needed." },
+  paid: { title: "Payment received", detail: "No receipt upload is needed. The payment section shows what is left to pay." },
   review: { title: "Payment is being checked", detail: "Do not pay again. The Accounts team will check this payment. Contact your counsellor if you need help." },
-  closed: { title: "This payment link is closed", detail: "No payment was recorded for it. Contact your counsellor for a new link." },
+  closed: { title: "This payment link is closed", detail: "No payment was recorded for it. You can pay in the payment section below." },
 };
 
 const viewFor = (status: PaymentLink["status"]): View =>

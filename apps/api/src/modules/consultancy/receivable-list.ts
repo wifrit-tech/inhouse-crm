@@ -44,6 +44,7 @@ const receivableFrom = (organizationId: string) => Prisma.sql`${studentMoneyFrom
     SELECT e."studentId", min(e."entryDate") AS "firstOn"
     FROM "ConsultancyEntry" e
     WHERE e."organizationId" = ${organizationId} AND e."type" = 'PAYMENT' AND e."reversedAt" IS NULL
+      AND (e."chequeStatus" IS NULL OR e."chequeStatus" = 'CLEARED')
     GROUP BY e."studentId"
   ) pay ON pay."studentId" = s."id"`;
 const REGISTRATION = Prisma.sql`coalesce(reg."amount", 0)`;

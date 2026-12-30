@@ -103,6 +103,7 @@ function VerifyPaymentDialog({
             <div className="rounded-xl border border-borderline bg-slate-50/70 p-3.5 text-xs space-y-1">
               <p><span className="text-ink-muted">Student:</span> <strong className="text-ink">{active.student?.fullName || active.student?.name || "—"}</strong></p>
               <p><span className="text-ink-muted">Stage:</span> <strong className="text-ink">{active.stage || "REGISTRATION"}</strong></p>
+              {active.receivedIn && <p><span className="text-ink-muted">Paid Into:</span> <strong className="text-ink">{active.receivedIn}</strong></p>}
               <p><span className="text-ink-muted">Declared Amount:</span> <strong className="text-ink">{formatCurrency(active.amountPaid ?? active.amount)}</strong></p>
             </div>
 

@@ -1,6 +1,6 @@
 # Project Memory
 
-**Updated:** 2026-12-29
+**Updated:** 2026-12-30
 
 ## Stack and layout
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
@@ -57,13 +57,37 @@
 ## Consultancy fees
 - INTERNAL only, in `apps/api/src/modules/consultancy`. See `docs/features/consultancy.md`. A new route must be added to the table in `module-access.integration.test.ts`. Use `consultancyUser()` in every route and `findConsultancyStudent` for every student: they keep counsellors to their own students and Admission staff out.
 - The registration fee is part of the total consultancy fee. `readFeeTotals` in `fees.ts` reads it from `Payment`; never copy it into the consultancy tables. `receivable-list.ts` has the same rule in SQL (`PAID`, `DUES`, also used by `cancelled-list.ts`), so change both together. New lists should use `readStudentPage` and, in the web app, `useConsultancyList`. Any code that changes a student's fee or payments must take `lockStudentPayments`.
-- `ConsultancyEntry` rows are never deleted, and `crm_app` can update only `reversedAt`. The partial unique index `ConsultancyEntry_active_utr_unique` is what stops the same UTR being saved twice; setting `reversedAt` frees it. Prisma's schema cannot show this index.
+- `ConsultancyEntry` rows are never deleted, and `crm_app` can update only `reversedAt` and the cheque status columns. The partial unique index `ConsultancyEntry_active_utr_unique` is what stops the same UTR being saved twice; setting `reversedAt` frees it. Prisma's schema cannot show this index.
 - Consultancy and registration payments are in two tables, so code that saves a UTR must take `lockUtr` from `consultancy/utr.ts` and check the other table. Lock order: student (`lockStudentPayments`), UTR, ledger, receipt counter.
 - `reverseEntry` in `consultancy/reversal.ts` is the only code that takes back a payment or concession: it adds a `REVERSAL` entry, sets `reversedAt` and lowers the account total. `statement.ts` calculates Dr, Cr and Balance. Test cleanup must delete `REVERSAL` entries first.
 - Fees of a cancelled student are frozen: no payment, link, fee change or reversal. Cancelled Students therefore calculates its amounts live and stores none; keep every new fee action refused for cancelled students.
 - Consultancy payment files have their own 200 KB limit (`MAX_FILE_BYTES` in `consultancy/upload.ts`), separate from `MAX_PAYMENT_PROOF_BYTES`.
 - Ledgers and bank accounts are added by the Admin and never written in code or a migration. Razorpay stays in environment settings only.
 - `20261229210000_consultancy` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on the five tables) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code. `crm_dev` also has one made-up ledger, "Razorpay Test (Sample)", which must never reach the live database.
+
+## Documents (verifying soft copies)
+- INTERNAL only, in `apps/api/src/modules/documents`. See `docs/features/documents.md`. The steps and the codes that count as verified are only in `packages/shared/src/document-steps.ts`.
+- Use `documentUser()` in every route and `reachableStudents` or `documentStudentWhere` for every student: Admin all, counsellor or SELF scope own students, everybody else their branches. The two are the same rule in Prisma and SQL, so change both together. A new route also goes into `admission-role-boundary.ts` and the table in `documents.integration.test.ts`.
+- `newestDocuments` (SQL) and `currentDocuments` (TypeScript) decide which file of a type counts. Do not write the "no file" condition with NOT IN or NOT EXISTS: with 5,000 students it ran for more than 4 seconds.
+- `documents:manage` also opens `POST /api/crm/leads/students/document`.
+- `20261230120000_documents_export_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database.
+- Hard Copy and Visa / Apostille are not built. Do not guess their pages; the owner will send screenshots.
+
+## Admission Cell (1st and 2nd College Apply)
+- INTERNAL only, read only, in `apps/api/src/modules/admission-cell`. See `docs/features/admission-cell.md`. `CollegeApplication.preference` (1 or 2) is the only thing that tells the first application from the second.
+- `admission-cell:read` opens it, never `applications:read`, which Admission staff hold by role. Use `admissionCellUser()` in every route. A new route also goes into `admission-role-boundary.ts`.
+- For Admission staff, `officerMayOpen` (SQL) is the same rule as `officerApplicationAccess` in `admissions/service.ts`, so change both together.
+- `REGISTRATION_PAID` in `batches/student-list.ts` is the SQL form of the "registration paid" test. Import it instead of writing the condition again.
+- `20261230220000_admission_cell_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database. Apply it with the code, or nobody can open the pages.
+
+## Registration payment (since 2026-12-30)
+- Students pay the ₹20,000 registration fee in parts, in Razorpay or in accounts that Accounts sets up. See `docs/features/registration-payment.md`. `Student.registrationCompletedAt` is the only test for "registration paid"; never test for a verified registration payment again.
+- `payments/registration-fee.ts` holds the fee and its totals. Every new way to pay must go through `PaymentAttempt`, which reserves the amount in the student's and the account's limits. Lock order: student (`lockStudentPayments`), accounts (`lockAccounts`), UTR (`lockUtr`), ledger, receipt counter.
+- The result of an online payment comes only from Razorpay's own order. An unconfirmed payment is `PROCESSING`, never failed.
+- New payment links are closed (410). Open links on the live database are checked and cancelled only when the user says so.
+- Consultancy payments have details per mode in `consultancy/payment-input.ts`. A cheque counts only when `CLEARED` (`countsAsPaid` in `cheques.ts`, and the same rule in the SQL lists). Never save a card number or CVV.
+- Migrations `20261230180000_registration_payment_accounts` and `20261230200000_consultancy_payment_details` are on `crm_permissions_test` and `crm_dev` only. Apply both to the live database before deploying the code.
+- Do not run `prisma format`: it re-spaces the whole schema.
 
 ## Online payments (Razorpay)
 - `syncPaymentLink` in `apps/api/src/modules/payments/link-service.ts` is the only code that settles a link; the webhook, Check status, the returning student (`checkOwnPaymentLink`), cancel and `link-worker.ts` all call it, and it always reads the result from Razorpay. `completeRegistration` in `payments/service.ts` holds the steps shared by Accounts approval and online payment.

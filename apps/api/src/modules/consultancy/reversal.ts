@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
-import { lockStudentPayments } from "../payments/link-service.js";
+import { lockStudentPayments } from "../payments/registration-fee.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
-import { indiaToday, readFeeTotals } from "./fees.js";
+import { countsAsPaid } from "./cheques.js";
+import { indiaToday, readFeeTotals, rupees } from "./fees.js";
+import { notifyPaymentChange } from "./notices.js";
 import { receiptNo } from "./payments.js";
 
 export const reversalSchema = z
@@ -26,13 +28,15 @@ export const reverseEntry = (user: ConsultancyUser, studentId: string, entryId: 
 
     const entry = await tx.consultancyEntry.findFirst({
       where: { id: entryId, studentId, organizationId, type: { in: ["PAYMENT", "CONCESSION"] } },
-      select: { type: true, amount: true, receiptNumber: true, reversedAt: true, reversal: { select: { requestId: true } } },
+      select: { type: true, amount: true, receiptNumber: true, chequeStatus: true, reversedAt: true, reversal: { select: { requestId: true } } },
     });
     if (!entry) throw new ApiError(404, "NOT_FOUND", "This entry was not found. Refresh the statement and try again.");
     if (entry.reversedAt) {
       if (entry.reversal?.requestId === requestId) return readFeeTotals(tx, organizationId, studentId);
       throw new ApiError(409, "ALREADY_REVERSED", "This entry is already reversed. Refresh the statement to see it.");
     }
+    if (entry.chequeStatus === "BOUNCED")
+      throw new ApiError(409, "CHEQUE_BOUNCED", "This cheque bounced and never counted as paid, so there is nothing to reverse.");
     if ((await findConsultancyStudent(tx, user, studentId)).cancelledAt)
       throw new ApiError(409, "REGISTRATION_CANCELLED", "This registration is cancelled, so its entries cannot be reversed.");
 
@@ -53,7 +57,8 @@ export const reverseEntry = (user: ConsultancyUser, studentId: string, entryId: 
       select: { id: true },
     });
     await tx.consultancyEntry.update({ where: { id: entryId, organizationId }, data: { reversedAt: new Date() }, select: { id: true } });
-    await tx.consultancyAccount.update({
+    const counted = countsAsPaid(entry.chequeStatus);
+    if (counted) await tx.consultancyAccount.update({
       where: { studentId_organizationId: { studentId, organizationId } },
       data: isPayment ? { paidTotal: { decrement: entry.amount } } : { concessionTotal: { decrement: entry.amount } },
     });
@@ -68,7 +73,10 @@ export const reverseEntry = (user: ConsultancyUser, studentId: string, entryId: 
         metadata: { entryId, reversalId, amount: entry.amount.toFixed(2), ...(receipt ? { receiptNo: receipt } : {}) },
       },
     });
-    return readFeeTotals(tx, organizationId, studentId);
+    const totals = await readFeeTotals(tx, organizationId, studentId);
+    const corrected = `${isPayment ? `${counted ? "payment" : "pending cheque"} ${receipt}` : "concession"} of ${rupees(entry.amount)} was reversed. Reason: ${reason} ${rupees(totals.dues!)} is due now.`;
+    await notifyPaymentChange(tx, organizationId, studentId, "consultancy.payment_reversed", { forStudent: `Your ${corrected}`, forStaff: corrected });
+    return totals;
   }).catch((error: unknown) => {
     // The lock comes first, so only a form that was already used for another entry gets here.
     if ((error as { code?: string }).code === "P2002")

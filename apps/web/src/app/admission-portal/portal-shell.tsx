@@ -6,7 +6,9 @@ import { Fragment, useEffect } from "react";
 import { FileText, GraduationCap, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
+import { documentLinks } from "@/features/documents/nav";
 import { cn } from "@/lib/cn";
 
 const portalItems = [
@@ -21,9 +23,11 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const router = useRouter();
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
-  // The Batch links appear only when an Organization Admin has allowed them.
+  // The Admission Cell, Batch and Documents links appear only when an Organization Admin has allowed them.
+  const cellItems = admissionCellLinks({ session }, "/admission-portal/admission-cell");
   const batchItems = batchLinks({ session }, "/admission-portal/batches");
-  const items = [...portalItems.slice(0, -1), ...batchItems, ...portalItems.slice(-1)];
+  const documentItems = documentLinks({ session }, "/admission-portal/documents");
+  const items = [...portalItems.slice(0, -1), ...cellItems, ...batchItems, ...documentItems, ...portalItems.slice(-1)];
   const title = items.find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href))?.label ?? "Dashboard";
 
   useEffect(() => {
@@ -45,7 +49,9 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
           {items.map(({ label, href, icon: Icon }) => {
             const active = href === "/admission-portal" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
             return <Fragment key={href}>
+              {href === cellItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">{ADMISSION_CELL}</p>}
               {href === batchItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Batch</p>}
+              {href === documentItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Documents</p>}
               <Link href={href} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
               <Icon className="h-4 w-4" /><span>{label}</span>
             </Link></Fragment>;

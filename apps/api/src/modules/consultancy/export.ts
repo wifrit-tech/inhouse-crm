@@ -23,14 +23,14 @@ const dayIn = (timeZone: string) =>
 const indiaDay = dayIn("Asia/Kolkata"),
   calendarDay = dayIn("UTC");
 
-interface ExportColumn<Row> {
+export interface ExportColumn<Row> {
   key: string;
   header: string;
   width: number;
   value: (row: Row) => string | number | null;
 }
 
-const person = {
+export const person = {
   registeredAt: {
     key: "registeredAt",
     header: "Reg. Date",
@@ -227,7 +227,7 @@ const CANCELLED_COLUMNS: ExportColumn<CancelledRow>[] = [
 ];
 
 /** Exports everything that matches the filters, not only the page on the screen. */
-const exportList = async <Row>(
+export const exportList = async <Row>(
   {
     title,
     name,

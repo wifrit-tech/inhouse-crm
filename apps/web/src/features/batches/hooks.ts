@@ -26,17 +26,25 @@ export function useBatchReference(enabled = true) {
   return { reference, reload };
 }
 
-/** Filters, sorting and pages of one server-side list. Wrap `fetchPage` in useCallback. */
-export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true) {
+/** What a list starts with, when it reopens as the user left it. */
+export interface BatchListStart {
+  filters: FilterValues;
+  sort: TableSort | null;
+  page: number;
+  pageSize: number;
+}
+
+/** Filters, sorting and pages of one server-side list. Wrap `fetchPage` in useCallback. `start` is read only once. */
+export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true, start?: BatchListStart) {
   const toast = useToast();
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilterValues] = useState<FilterValues>(EMPTY_FILTERS);
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<TableSort | null>(null);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeValue] = useState(20);
+  const [filters, setFilterValues] = useState<FilterValues>(start?.filters ?? EMPTY_FILTERS);
+  const [search, setSearch] = useState(start?.filters.search ?? "");
+  const [sort, setSort] = useState<TableSort | null>(start?.sort ?? null);
+  const [page, setPage] = useState(start?.page ?? 1);
+  const [pageSize, setPageSizeValue] = useState(start?.pageSize ?? 20);
 
   // The list waits until typing pauses, so a search does not send one request per letter.
   useEffect(() => {

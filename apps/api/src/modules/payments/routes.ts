@@ -6,6 +6,21 @@ import { sendResponse } from "../../lib/response.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { sendStoredFile } from "../student/stored-file.js";
 import { getOnlinePaymentDetails } from "./online-details.js";
+import { parseSingleFile } from "../student/upload.js";
+import { attemptQuerySchema, listPaymentAttempts } from "./attempt-list.js";
+import {
+  accountChangeSchema,
+  accountOrderSchema,
+  addReceivingAccount,
+  changeReceivingAccount,
+  findAccountQr,
+  listReceivingAccounts,
+  MAX_QR_BYTES,
+  newAccountSchema,
+  orderReceivingAccounts,
+  saveAccountQr,
+} from "./receiving-accounts.js";
+import { ApiError } from "../../lib/errors.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import {
   listAccountPayments,
@@ -52,6 +67,57 @@ paymentsRouter.get(
       await accountPaymentCounts(actor(req).organizationId),
     ),
   ),
+);
+paymentsRouter.get(
+  "/attempts",
+  withTenant(paymentReadPermissions),
+  asyncRoute(async (req, res) => {
+    const parsed = attemptQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Check the filters and try again.");
+    sendResponse(res, 200, "Payment attempts retrieved.", await listPaymentAttempts(actor(req).organizationId, parsed.data));
+  }),
+);
+
+/** Which accounts receive the registration fee. Needs payments:write, which Accounts and the Organization Admin have. */
+const ACCOUNTS_PERMISSION = "payments:write";
+const parseAccount = <T>(schema: z.ZodType<T>, body: unknown): T => {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Check the account details and try again.");
+  return parsed.data;
+};
+paymentsRouter.get(
+  "/accounts",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => sendResponse(res, 200, "Receiving accounts retrieved.", await listReceivingAccounts(actor(req)))),
+);
+paymentsRouter.post(
+  "/accounts",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => sendResponse(res, 201, "Account added.", await addReceivingAccount(actor(req), parseAccount(newAccountSchema, req.body)))),
+);
+paymentsRouter.put(
+  "/accounts/order",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => sendResponse(res, 200, "Order saved.", await orderReceivingAccounts(actor(req), parseAccount(accountOrderSchema, req.body).accountIds))),
+);
+paymentsRouter.patch(
+  "/accounts/:accountId",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => sendResponse(res, 200, "Account saved.", await changeReceivingAccount(actor(req), String(req.params.accountId), parseAccount(accountChangeSchema, req.body)))),
+);
+paymentsRouter.put(
+  "/accounts/:accountId/qr",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => {
+    const { file, mimeType } = await parseSingleFile(req, { maxBytes: MAX_QR_BYTES, paymentProof: true });
+    if (mimeType === "application/pdf") throw new ApiError(415, "INVALID_FILE_TYPE", "Upload the QR code as a JPG or PNG picture.");
+    sendResponse(res, 200, "QR code saved.", await saveAccountQr(actor(req), String(req.params.accountId), file));
+  }),
+);
+paymentsRouter.get(
+  "/accounts/:accountId/qr",
+  withTenant(ACCOUNTS_PERMISSION),
+  asyncRoute(async (req, res) => sendStoredFile(res, await findAccountQr(actor(req).organizationId, String(req.params.accountId)))),
 );
 paymentsRouter.get(
   "/:paymentId/proof",

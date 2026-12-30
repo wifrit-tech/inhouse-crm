@@ -1,5 +1,5 @@
 # Student documents
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** Student portal
 
 ## 1. What it does
 Every uploaded student file is stored in Cloudinary as a private `authenticated` asset in development and production: student documents, payment proofs, admission letters, invitation and visa files, and flight tickets. Nothing new is saved on the API server's disk. Files saved there earlier still open until they are moved with the migration command below. Student portal documents have a 200 KiB maximum, payment proofs 2 MB, and staff uploads 5 MB.
@@ -8,6 +8,8 @@ Files made on demand (registration letter PDF, lead export and import report CSV
 
 ## 2. Who can use it
 The authenticated student can upload and view their own documents. Student staff access is limited to an organization administrator or the counsellor assigned to that student. Every request is scoped to the authenticated organization.
+
+In INTERNAL workspaces, staff with `documents:read` also reach these files through the Documents module, limited to their own students or branches. See [Documents](documents.md). `documents:manage` opens both the upload in the table below and Verify in that module.
 
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |

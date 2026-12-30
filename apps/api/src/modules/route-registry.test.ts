@@ -89,6 +89,8 @@ const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
 const { batchRouter } = await import("./batches/routes.js");
 const { consultancyRouter } = await import("./consultancy/routes.js");
+const { documentRouter } = await import("./documents/routes.js");
+const { admissionCellRouter } = await import("./admission-cell/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -109,6 +111,8 @@ test("registered permission middleware is marked as using the shared resolver", 
     branchRouter,
     batchRouter,
     consultancyRouter,
+    documentRouter,
+    admissionCellRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -334,10 +338,17 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
     ),
     [
       "GET /api/organization/payments",
+      "GET /api/organization/payments/accounts",
+      "GET /api/organization/payments/accounts/:accountId/qr",
+      "GET /api/organization/payments/attempts",
       "GET /api/organization/payments/counts",
       "GET /api/organization/payments/:paymentId/online-details",
       "GET /api/organization/payments/:paymentId/proof",
       "PATCH /api/organization/payments/:paymentId/verify",
+      "PATCH /api/organization/payments/accounts/:accountId",
+      "POST /api/organization/payments/accounts",
+      "PUT /api/organization/payments/accounts/:accountId/qr",
+      "PUT /api/organization/payments/accounts/order",
     ].sort(),
   );
   assert.deepEqual(
@@ -449,6 +460,32 @@ test("the Batch module exposes only its approved routes", () => {
   );
 });
 
+test("the Documents module exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(documentRouter as unknown as RouterLike, "/api/organization/documents"),
+    [
+      "GET /api/organization/documents/export/students",
+      "GET /api/organization/documents/reference-data",
+      "GET /api/organization/documents/reports/documents",
+      "GET /api/organization/documents/reports/steps",
+      "GET /api/organization/documents/students",
+      "GET /api/organization/documents/students/:studentId",
+      "GET /api/organization/documents/students/:studentId/files/:documentId",
+      "PATCH /api/organization/documents/students/:studentId/files/:documentId/review",
+    ].sort(),
+  );
+});
+
+test("the Admission Cell exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(admissionCellRouter as unknown as RouterLike, "/api/organization/admission-cell"),
+    [
+      "GET /api/organization/admission-cell/applications",
+      "GET /api/organization/admission-cell/reference-data",
+    ].sort(),
+  );
+});
+
 test("the Consultancy module exposes only its approved routes", () => {
   assert.deepEqual(
     routeRegistry(consultancyRouter as unknown as RouterLike, "/api/organization/consultancy"),
@@ -471,6 +508,7 @@ test("the Consultancy module exposes only its approved routes", () => {
       "GET /api/organization/consultancy/students/:studentId/statement",
       "GET /api/organization/consultancy/students/summary",
       "PATCH /api/organization/consultancy/ledgers/:ledgerId",
+      "PATCH /api/organization/consultancy/students/:studentId/payments/:entryId/cheque",
       "POST /api/organization/consultancy/ledgers",
       "POST /api/organization/consultancy/students/:studentId/entries/:entryId/reversal",
       "POST /api/organization/consultancy/students/:studentId/payments",
@@ -488,6 +526,14 @@ test("students can read their updates and mark them as seen, and nothing else ab
 test("a student can check a payment link but not choose, create or cancel one", () => {
   const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
   assert.deepEqual(routes.filter((route) => route.includes("payment-link")), ["POST /api/student/me/payment-link/check"]);
+});
+
+test("a student pays the registration fee without naming an account", () => {
+  const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
+  const base = "/api/student/me/registration-payment";
+  assert.deepEqual(routes.filter((route) => route.includes("registration-payment")), [
+    `GET ${base}`, `GET ${base}/:attemptId/qr`, `POST ${base}`, `POST ${base}/:attemptId/check`, `POST ${base}/:attemptId/fail`, `POST ${base}/:attemptId/proof`, `POST ${base}/:attemptId/retry`,
+  ].sort());
 });
 
 test("notification handlers expose list and mark-as-read endpoints", () => {

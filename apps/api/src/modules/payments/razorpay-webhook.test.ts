@@ -76,6 +76,28 @@ test("other events and unknown links are acknowledged, bad payloads are refused,
   });
 });
 
+test("payment events are matched by their order, and a failed check is sent again", async () => {
+  const synced: string[] = [];
+  let broken = false;
+  await withWebhook({
+    findOrder: async (id) => (id === "order_a" ? "org-a" : null),
+    syncOrder: async (organizationId, orderId) => { if (broken) throw new Error("Razorpay unavailable"); synced.push(`${organizationId}:${orderId}`); },
+  }, async (post) => {
+    const send = (event: string, order_id: string | null) => {
+      const body = JSON.stringify({ event, payload: { payment: { entity: { id: "pay_a", order_id, status: "captured" } } } });
+      return post(body, sign(body));
+    };
+    for (const event of ["payment.failed", "payment.authorized", "payment.captured", "order.paid"]) assert.equal(await send(event, "order_a"), 200, event);
+    assert.equal(synced.length, 4);
+    assert.equal(await send("payment.captured", "order_of_something_else"), 200);
+    assert.equal(await send("payment.captured", null), 200);
+    assert.equal(await post(JSON.stringify({ event: "payment.captured" }), "bad"), 401);
+    assert.equal(synced.length, 4);
+    broken = true;
+    assert.equal(await send("payment.captured", "order_a"), 503);
+  });
+});
+
 test("only the exact webhook path and method skip the CSRF check", () => {
   assert.equal(isIntegrationWebhookCsrfExempt("POST", "/api/webhooks/razorpay"), true);
   assert.equal(isIntegrationWebhookCsrfExempt("GET", "/api/webhooks/razorpay"), false);

@@ -1,7 +1,8 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { readFeeTotals, rupees } from "../consultancy/fees.js";
-import { hasOpenPaymentLink, lockStudentPayments } from "../payments/link-service.js";
+import { hasOpenPaymentLink } from "../payments/link-service.js";
+import { hasOpenAttempt, lockStudentPayments } from "../payments/registration-fee.js";
 
 export type StudentRegistrationActor = {
   organizationId: string;
@@ -40,8 +41,12 @@ export const cancelStudentRegistrationInTransaction = async (
   await lockStudentPayments(tx, actor.organizationId, student.id);
   if (await hasOpenPaymentLink(tx, actor.organizationId, student.id))
     throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "This student has an active payment link. Cancel the link before cancelling the registration.");
+  if (await hasOpenAttempt(tx, actor.organizationId, student.id))
+    throw new ApiError(409, "PAYMENT_IN_PROGRESS", "This student has a payment in progress. Wait until it is finished, at most one hour, and try again.");
   // The verified registration fee and the consultancy payments that were not reversed.
   const fee = await readFeeTotals(tx, actor.organizationId, student.id);
+  if (fee.chequesPending.greaterThan(0))
+    throw new ApiError(409, "CHEQUE_PENDING", `A consultancy cheque of ${rupees(fee.chequesPending)} is still pending. Mark it cleared or bounced on the student's statement, then cancel the registration.`);
   const received = fee.registration.plus(fee.paid);
   if (received.greaterThan(0)) {
     if (actor.role !== "CRM_ORGANIZATION_ADMIN")

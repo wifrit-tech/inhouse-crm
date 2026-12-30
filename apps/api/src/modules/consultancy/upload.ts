@@ -7,6 +7,8 @@ import { detectStudentDocumentType } from "../student/upload.js";
 export const MAX_FILES = 5;
 /** Only for new Consultancy payment files. Registration proofs keep their own limit, and older files still open. */
 export const MAX_FILE_BYTES = 200 * 1024;
+/** The form has at most 13 fields. */
+const MAX_FIELDS = 16;
 const ALLOWED = [".pdf", ".jpg", ".png"];
 
 const parser = multer({
@@ -15,8 +17,8 @@ const parser = multer({
   limits: {
     files: MAX_FILES,
     fileSize: MAX_FILE_BYTES + 1,
-    fields: 12,
-    parts: 12 + MAX_FILES,
+    fields: MAX_FIELDS,
+    parts: MAX_FIELDS + MAX_FILES,
     fieldSize: 4096,
   },
 }).array("files", MAX_FILES);

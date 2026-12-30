@@ -56,6 +56,12 @@ const collegeFilter = (application: Prisma.Sql, agentCollege: Prisma.Sql, values
       ]
     : [];
 
+/**
+ * Consultancy starts when the registration fee is complete. Students who got a consultancy fee before that rule stay,
+ * so no saved amount disappears from the lists.
+ */
+export const IN_CONSULTANCY = Prisma.sql`(s."registrationCompletedAt" IS NOT NULL OR ca."studentId" IS NOT NULL)`;
+
 /** Every student falls into exactly one of these, so the three cards add up to the total. */
 export const FEE_STATUS = Prisma.sql`(CASE WHEN s."cancelledAt" IS NOT NULL THEN 'CANCELLED'
   WHEN ca."studentId" IS NOT NULL THEN 'ADDED' ELSE 'PENDING' END)`;

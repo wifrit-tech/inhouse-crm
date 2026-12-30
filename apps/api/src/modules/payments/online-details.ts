@@ -23,22 +23,34 @@ export const getOnlinePaymentDetails = async (organizationId: string, userId: st
       payment: { select: { amount: true, amountPaid: true, status: true, verifiedAt: true } },
     },
   });
-  if (!link?.payment) throw new ApiError(404, "NOT_FOUND", "Online payment not found.");
-  const { payment } = link;
+  const attempt = link ? null : await tenantPrisma.paymentAttempt.findFirst({
+    where: { organizationId, paymentId, razorpayOrderId: { not: null } },
+    select: {
+      razorpayOrderId: true,
+      razorpayPaymentId: true,
+      student: { select: { fullName: true, registrationId: true } },
+      payment: { select: { amount: true, amountPaid: true, status: true, verifiedAt: true } },
+    },
+  });
+  const online = link ?? attempt;
+  if (!online?.payment) throw new ApiError(404, "NOT_FOUND", "Online payment not found.");
+  const { payment } = online;
   // The saved details are still useful when Razorpay does not answer.
-  const live = link.razorpayPaymentId ? await razorpayPayments.fetch(link.razorpayPaymentId).catch(() => null) : null;
+  const live = online.razorpayPaymentId ? await razorpayPayments.fetch(online.razorpayPaymentId).catch(() => null) : null;
   const bank = live?.acquirer_data;
   return {
-    studentName: link.student.fullName,
-    registrationId: link.student.registrationId,
+    studentName: online.student.fullName,
+    registrationId: online.student.registrationId,
     amount: Number(payment.amountPaid ?? payment.amount),
     status: payment.status,
     paidAt: live?.created_at ? new Date(live.created_at * 1000) : payment.verifiedAt,
     method: live?.method ?? null,
-    razorpayPaymentId: link.razorpayPaymentId,
-    razorpayLinkId: link.razorpayLinkId,
+    razorpayPaymentId: online.razorpayPaymentId,
+    razorpayLinkId: link?.razorpayLinkId ?? null,
+    razorpayOrderId: attempt?.razorpayOrderId ?? null,
     bankReference: bank?.rrn ?? bank?.bank_transaction_id ?? bank?.upi_transaction_id ?? null,
-    createdBy: link.createdBy.name,
+    /** Who made the old payment link. Students start payments themselves now. */
+    createdBy: link?.createdBy.name ?? null,
     razorpayReachable: Boolean(live),
   };
 };

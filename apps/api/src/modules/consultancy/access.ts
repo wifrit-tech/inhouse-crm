@@ -69,7 +69,7 @@ export const findConsultancyStudent = async (tx: Prisma.TransactionClient, user:
       ...(user.ownOnly ? { lead: { assignedToId: user.userId } } : {}),
       ...(user.cancelledOnly ? { cancelledAt: { not: null } } : {}),
     },
-    select: { id: true, cancelledAt: true },
+    select: { id: true, cancelledAt: true, registrationCompletedAt: true },
   });
   if (!student) throw new ApiError(404, "NOT_FOUND", "This student was not found. Refresh the list and try again.");
   return student;

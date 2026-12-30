@@ -4,6 +4,7 @@ import { orderBy } from "../batches/filters.js";
 import type { ConsultancyUser } from "./access.js";
 import {
   FEE_STATUS,
+  IN_CONSULTANCY,
   SOURCE_KEY,
   SOURCE_NAME,
   studentWhere,
@@ -65,7 +66,7 @@ const allApplications = (organizationId: string) => Prisma.sql`
     GROUP BY a."studentId"
   ) apps ON apps."studentId" = s."id"`;
 const COUNTRY = Prisma.sql`coalesce(apps."countries", agc."country", agn."name")`;
-const COLLEGE = Prisma.sql`coalesce(apps."names", agc."name")`;
+export const COLLEGE = Prisma.sql`coalesce(apps."names", agc."name")`;
 export const FIRST_COLLEGE = Prisma.sql`coalesce(apps."byPreference"[1], agc."name")`;
 export const SECOND_COLLEGE = Prisma.sql`apps."byPreference"[2]`;
 const SORTS_WITH_COLLEGES = [
@@ -150,7 +151,10 @@ export const readStudentDetails = async (
   return row!;
 };
 
-/** Every registered student, whether they paid or not, including cancelled ones. */
+/** Every student whose registration fee is complete, including cancelled ones. */
+const listedWhere = (user: ConsultancyUser, filters: StudentFilters) =>
+  studentWhere(user, filters, FEE_STATUS, [IN_CONSULTANCY]);
+
 export const listConsultancyStudents = (
   user: ConsultancyUser,
   filters: StudentFilters,
@@ -159,7 +163,7 @@ export const listConsultancyStudents = (
   tenantTransaction(user.organizationId, (tx) =>
     readStudentPage<ConsultancyStudentRow>(tx, user, filters, slice, {
       from: STUDENT_FROM,
-      where: studentWhere(user, filters),
+      where: listedWhere(user, filters),
       sort: { college: [COLLEGE], feeStatus: [FEE_STATUS] },
       columns: Prisma.sql`${COLLEGE} AS "college", ${FEE_STATUS} AS "feeStatus", ca."totalFee",
         (SELECT count(*)::int FROM "ConsultancyRemark" r WHERE r."organizationId" = s."organizationId" AND r."studentId" = s."id") AS "remarkCount"`,
@@ -184,7 +188,7 @@ export const consultancyStudentSummary = (
         (count(*) FILTER (WHERE ${FEE_STATUS} = 'ADDED'))::int AS "added",
         (count(*) FILTER (WHERE ${FEE_STATUS} = 'PENDING'))::int AS "pending",
         (count(*) FILTER (WHERE ${FEE_STATUS} = 'CANCELLED'))::int AS "cancelled"
-      ${STUDENT_FROM} ${studentWhere(user, filters)}`;
+      ${STUDENT_FROM} ${listedWhere(user, filters)}`;
     return row!;
   });
 

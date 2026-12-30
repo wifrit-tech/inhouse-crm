@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canUserDecidePayment, hasSubmittedPaymentProof, paymentDecisionNotifications, verifyPayment } from "./service.js";
-import { paymentProofResubmissionData } from "../student/service.js";
+import { paymentProofResubmissionData } from "../student/payment-proof.js";
 
 test("approval requires UTR, positive received amount, and remarks when amounts differ", async () => {
   const base = { organizationId: "org", actorUserId: "account", paymentId: "payment", decision: "VERIFIED" as const };

@@ -17,10 +17,10 @@ import {
 import {
   cancelPaymentLink,
   checkPaymentLink,
-  createPaymentLink,
   paymentLinkSelect,
   toPublicPaymentLink,
 } from "../payments/link-service.js";
+import { readRegistrationFee, toPublicFee } from "../payments/registration-fee.js";
 import { batchAdmin } from "../batches/routes.js";
 import { setStudentBatch, studentBatchSchema } from "../batches/service.js";
 import {
@@ -89,9 +89,6 @@ const assignedCounsellor = async (req: Request) => {
     );
   return a;
 };
-const paymentLinkSchema = z
-  .object({ amount: z.number().min(1).max(9_999_999_999.99).multipleOf(0.01) })
-  .strict();
 const listQuerySchema = z
   .object({
     search: z.string().trim().max(200).optional(),
@@ -229,17 +226,10 @@ studentStaffRouter.post(
 studentStaffRouter.post(
   "/:studentId/payment-links",
   withTenant(),
-  asyncRoute(async (req, res) => {
-    const a = await assignedCounsellor(req);
-    const body = paymentLinkSchema.safeParse(req.body);
-    if (!body.success)
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "Enter an amount of at least ₹1, with no more than two decimals.",
-      );
-    const link = await createPaymentLink(a, String(req.params.studentId), body.data.amount);
-    sendResponse(res, 201, "Payment link created.", link);
+  // Kept only to answer older screens. Students now pay from the Payment section of their portal.
+  asyncRoute(async (req) => {
+    await assignedCounsellor(req);
+    throw new ApiError(410, "PAYMENT_LINKS_CLOSED", "Payment links can no longer be created. The student pays from the Payment section of the student portal.");
   }),
 );
 studentStaffRouter.post(
@@ -421,15 +411,17 @@ studentStaffRouter.get(
           },
         },
         paymentLinks: { orderBy: { createdAt: "desc" }, take: 1, select: paymentLinkSelect },
-        payments: { where: { stage: "REGISTRATION", status: "VERIFIED" }, take: 1, select: { id: true } },
+        registrationCompletedAt: true,
       },
     });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-    const { paymentLinks: [link], payments, ...detail } = student;
+    const { paymentLinks: [link], registrationCompletedAt, ...detail } = student;
+    const fee = await tenantTransaction(a.organizationId, (tx) => readRegistrationFee(tx, a.organizationId, student.id));
     sendResponse(res, 200, "Student retrieved successfully.", {
       ...detail,
       paymentLink: link ? toPublicPaymentLink(link) : null,
-      registrationPaid: payments.length > 0,
+      registrationPaid: Boolean(registrationCompletedAt),
+      registrationFee: toPublicFee(fee),
     });
   }),
 );

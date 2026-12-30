@@ -124,4 +124,5 @@ History foreign keys use `ON DELETE RESTRICT`, so deleting an application/employ
 - 2026-12-18: Routed Admission employee logins to the portal, grouped assigned applications per student, added per-application status actions, and covered login, grouping, assignment isolation, payment eligibility, and status auditing.
 - 2026-12-22: Added invitation, visa, and student flight-ticket workflows, tenant-scoped portal file access, idempotent lookup provisioning, and status/file notifications.
 - 2026-12-28: Added the Batch heading for officers with batch permissions, an entry date on the invitation, and a validity in days on the visa.
+- 2026-12-30: Added the Admission Cell pages to the portal for officers with `admission-cell:read`. See [Admission Cell](admission-cell.md).
 - 2026-12-28: Shared unassigned applications between eligible officers, showed contact details and officer names, and moved to readable addresses. Tests: `shared-applications.integration.test.ts`.

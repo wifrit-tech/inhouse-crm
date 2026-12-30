@@ -145,7 +145,7 @@ test("shared applications, batches and student updates", async (t) => {
     ] });
     for (const [id, account, paymentId] of [[one, users.studentOne, paymentOne], [two, users.studentTwo, paymentTwo]] as const) {
       await tx.student.create({ data: { id, organizationId: orgA, userId: account.id, branchId, stateId: state.id, fullName: "Same Name", phone: "9000000000", registrationNo: id, registrationId: id } });
-      await tx.payment.create({ data: { id: paymentId, organizationId: orgA, studentId: id, stage: "REGISTRATION", amount: 100, proofFileKey: `student/${orgA}/${id}/payments/proof.pdf`, attemptNo: 1, status: "PENDING" } });
+      await tx.payment.create({ data: { id: paymentId, organizationId: orgA, studentId: id, stage: "REGISTRATION", amount: 20010, proofFileKey: `student/${orgA}/${id}/payments/proof.pdf`, attemptNo: 1, status: "PENDING" } });
     }
     await tx.collegeApplication.createMany({ data: [
       { id: sharedApp, organizationId: orgA, studentId: one, collegeId: shared, preference: 1, slug: "same-name-shared-college" },
@@ -155,7 +155,7 @@ test("shared applications, batches and student updates", async (t) => {
   const canOpen = async (who: Who, id = sharedApp) => (await call(who, "GET", `${base}/applications/${id}`)).status === 200;
 
   await t.test("verifying the same payment twice, even at once, hands the student over once", async () => {
-    const verify = (paymentId: string, utr: string) => call("accounts", "PATCH", `/api/organization/payments/${paymentId}/verify`, { decision: "VERIFIED", utr, amountPaid: 90, remarks: "Internal: short by ten", reason: "Internal: short by ten" });
+    const verify = (paymentId: string, utr: string) => call("accounts", "PATCH", `/api/organization/payments/${paymentId}/verify`, { decision: "VERIFIED", utr, amountPaid: 20000, remarks: "Internal: short by ten", reason: "Internal: short by ten" });
     const attempts = await Promise.all([verify(paymentOne, "UTRONE12345"), verify(paymentOne, "UTRONE12345")]);
     assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409], JSON.stringify(attempts));
     assert.equal((await verify(paymentOne, "UTRONE12345")).status, 409);
@@ -265,10 +265,10 @@ test("shared applications, batches and student updates", async (t) => {
     assert.ok(await inOrg<number>(orgA, (tx) => tx.auditLog.count({ where: { organizationId: orgA, recordId: one, action: { startsWith: "student.batch_" } } })) >= 4);
   });
 
-  await t.test("an unpaid student cannot join a batch", async () => {
-    await inOrg(orgA, (tx) => tx.payment.update({ where: { id: paymentTwo }, data: { status: "PENDING" } }));
+  await t.test("a student who paid only a part cannot join a batch", async () => {
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: two }, data: { registrationCompletedAt: null } }));
     assert.equal((await setBatch("admin", two, second)).status, 404);
-    await inOrg(orgA, (tx) => tx.payment.update({ where: { id: paymentTwo }, data: { status: "VERIFIED" } }));
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: two }, data: { registrationCompletedAt: new Date() } }));
   });
 
   await t.test("the tracker counts an application as submitted once it was sent to the college", async () => {

@@ -148,10 +148,10 @@ test("student admission status update requires assignee or manager and verified 
   let audit: unknown;
   const tx = {
     student: {
-      findFirst: async ({ where, select }: { where: unknown; select: { payments: { where: unknown } } }) => {
+      findFirst: async ({ where, select }: { where: unknown; select: { registrationCompletedAt: boolean } }) => {
         assert.deepEqual(where, { organizationId: "org-a", agentId: { not: null }, id: "student-a" });
-        assert.deepEqual(select.payments.where, { stage: "REGISTRATION", status: "VERIFIED" });
-        return { id: "student-a", statusId: "status-old", agentAdmissionAssigneeId: "employee-a", cancelledAt: null, payments: [{ id: "payment-a" }] };
+        assert.equal(select.registrationCompletedAt, true);
+        return { id: "student-a", statusId: "status-old", agentAdmissionAssigneeId: "employee-a", cancelledAt: null, registrationCompletedAt: new Date() };
       },
       update: async ({ data }: { data: unknown }) => { studentUpdate = data; return { id: "student-a", statusId: "status-new", agentAdmissionRemarks: "Checked", status: { id: "status-new", label: "In progress", code: "IN_PROGRESS" } }; },
     },
@@ -164,7 +164,7 @@ test("student admission status update requires assignee or manager and verified 
   assert.equal(JSON.stringify(audit).includes("admission.agent_student_status_updated"), true);
 
   const unpaidTx = {
-    student: { findFirst: async () => ({ id: "student-a", statusId: null, agentAdmissionAssigneeId: "employee-a", cancelledAt: null, payments: [] }), update: async () => assert.fail("unverified student must not update") },
+    student: { findFirst: async () => ({ id: "student-a", statusId: null, agentAdmissionAssigneeId: "employee-a", cancelledAt: null, registrationCompletedAt: null }), update: async () => assert.fail("unverified student must not update") },
   } as unknown as Prisma.TransactionClient;
   await assert.rejects(updateAgentStudentStatusInTransaction(unpaidTx, { organizationId: "org-a", studentId: "student-a", userId: "employee-a", role: "ADMISSION", permissionScope: "NONE", statusId: "status-new" }), (error: unknown) => error instanceof ApiError && error.status === 409);
 });

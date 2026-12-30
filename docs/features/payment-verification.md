@@ -1,8 +1,8 @@
 # Payment verification
-**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Accounts and Student portal
+**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** Accounts and Student portal
 
 ## 1. What it does
-Students upload registration payment amount and proof through the existing private storage flow. Users with `payments:verify` review submitted proofs. Students see the status and rejection remarks and can submit a replacement after rejection.
+Students send the UTR and receipt of a registration payment from their [Payment section](registration-payment.md). Users with `payments:verify` review submitted proofs. Students see the status and rejection remarks and can submit a replacement after rejection.
 
 ## 2. Who can use it
 Students can upload and view only their own proofs. Users with `payments:read` or `payments:verify` can list, count and preview payments in their own organization; denying only `payments:read` does not remove this from a user who can verify. Active users with effective `payments:verify` can decide; organization administrators remain view-only, including with `ALL` scope.
@@ -10,7 +10,7 @@ Students can upload and view only their own proofs. Users with `payments:read` o
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |
 |---|---|---|---|---|
-| POST | `/api/student/me/payments/proof` | Student session | Yes | Upload or replace payment proof |
+| POST | `/api/student/me/payments/proof` | Student session | Yes | Upload the Remaining Fee receipt. `REGISTRATION` is refused with `USE_PAYMENT_SECTION` |
 | GET | `/api/student/me/payments/:paymentId/proof` | Student session | No | Preview own proof |
 | GET | `/api/organization/payments` | Tenant `payments:read` or `payments:verify` | No | List registration payments |
 | GET | `/api/organization/payments/counts` | Tenant `payments:read` or `payments:verify` | No | Count registration payments by status |
@@ -24,12 +24,13 @@ Upload multipart fields are `stage`, positive `amount`, `utr`, `paidOn` (not in 
 Online details return `studentName`, `registrationId`, `amount`, `status`, `paidAt`, `method`, `razorpayPaymentId`, `razorpayLinkId`, `bankReference`, `createdBy` and `razorpayReachable`. The method, exact time and bank reference are read from Razorpay each time View Details is opened and are not saved. Any of them can be null, for example a card payment without a bank reference. When Razorpay does not answer, `razorpayReachable` is false, the saved details are returned, and `paidAt` is the time the CRM confirmed the payment. Payer email, phone and card details are never returned.
 
 ## 5. Business rules & edge cases
-- Registration creates no payment. The first `POST /api/student/me/payments/proof` for a stage creates it, and needs a valid file and an amount of at least ₹0.01. Uploads by the same student are handled one at a time, so simultaneous first uploads share one payment.
+- Since 2026-12-30 each registration payment belongs to an attempt and shows the account it was paid into (`receivedIn`). Approval sets the attempt to `PAID`, and rejection to `FAILED` with the reason.
+- Registration creates no payment. For the Remaining Fee, the first `POST /api/student/me/payments/proof` for a stage creates it, and needs a valid file and an amount of at least ₹0.01. Uploads by the same student are handled one at a time, so simultaneous first uploads share one payment.
 - Registrations before 2026-12-26 left empty pending rows (zero amount, no proof). They are kept in the database, left out of every Accounts list and count and of the student portal, and cannot be decided. When that student submits proof, the same row becomes the payment.
 - The list accepts `status` as `PENDING`, `VERIFIED` or `REJECTED` only.
 - Approval requires a proof, UTR, and a received amount of at least ₹0.01. Differing amounts require remarks. Rejection requires a reason.
 - Only an active same-organization user with effective `payments:verify` can decide; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
-- Registration confirmation is returned only after a VERIFIED registration payment.
+- Registration is confirmed only when the full ₹20,000 is verified (`Student.registrationCompletedAt`).
 - A UTR that is already verified, or pending for another student or stage, is refused in any letter case. Two students submitting the same UTR at the same instant can both be pending; the unique index still stops the second approval.
 - Approval is refused with `UTR_ALREADY_USED` when the UTR is already on a [consultancy payment](consultancy.md) that was not reversed.
 - A registration proof is refused while the student has an open [payment link](razorpay-payments.md), or once registration is paid.
@@ -41,7 +42,7 @@ Online details return `studentName`, `registrationId`, `amount`, `status`, `paid
 - Payment proofs are signature-checked PDF/JPG/PNG uploads capped at 2 MB and stored privately in Cloudinary; see [Student documents](student-documents.md) for the format and for older local files. Each upload is recorded in the existing `PaymentProof` table; the same file key is kept on `Payment` for previews. The file is uploaded after the first check and removed again if the payment cannot be saved. Accounts list responses expose only `hasProof`, never the private storage key.
 - The Accounts Verify control is disabled until the reviewer opens the proof. The API independently enforces proof, active reviewer, same-tenant scope, required UTR/amount, and single pending-to-decision transition.
 - A normalized verified registration UTR is unique within an organization. The service checks before writing and migration `20261223150000_verified_registration_utr_unique` adds race-safe enforcement.
-- Approval creates a student-visible `StudentUpdate`, confirms registration, hands off eligible college applications, and notifies the student and counsellor with the decision date/time in IST. Rejection requires a reason and allows proof replacement.
+- Approval creates a student-visible `StudentUpdate`. When the fee is complete it also confirms registration, hands off eligible college applications, and notifies the student and counsellor with the decision date/time in IST. Rejection requires a reason and allows proof replacement.
 
 ## 6. Error cases
 | Code | Meaning | What to do |
@@ -63,8 +64,7 @@ Online details return `studentName`, `registrationId`, `amount`, `status`, `paid
 - `apps/api/src/modules/payments/online-details.ts`
 - `apps/web/src/features/payments/VerifyPaymentModal.tsx`, `ProofViewer.tsx`, `OnlinePaymentDetails.tsx`
 - `apps/web/src/lib/crm-workspace.ts`
-- `apps/web/src/app/student/portal/page.tsx`
-- `apps/web/src/app/dashboard/payments/page.tsx`
+- `apps/web/src/app/student-portal/page.tsx`, `apps/web/src/app/accounts-portal/payments/page.tsx`, `apps/web/src/app/payments/page.tsx`
 - `prisma/migrations/20261223150000_verified_registration_utr_unique/migration.sql`
 
 ## 8. Data / DB tables
@@ -77,6 +77,7 @@ Organization ID comes from the authenticated session. Payment queries and update
 Use the test database only (`crm_permissions_test`) after it is set up. Verify a user with `payments:verify` can decide; an organization admin, read-only user, and user from another organization cannot. In browser, upload a proof as a student; preview it as an eligible reviewer; reject with a reason; re-upload; approve with UTR and received amount; confirm the student sees confirmation and both decision parties receive notifications. Register a student and confirm no payment appears until the student submits proof.
 
 ## 11. Change history
+- 2026-12-30: Registration payments come from the Payment section and can be paid in parts. The review popup shows the account.
 - 2026-12-22: Added Step 1 payment proof display, review rules, and notifications using existing APIs and storage.
 - 2026-12-23: Added private proof metadata, proof-view gate, unique verified UTR protection, student Updates, and timestamped registration notifications. The additive UTR migration was not applied because guarded Prisma migration status failed in the schema engine.
 - 2026-12-26: Payment read routes also accept `payments:verify`, added `submittedAt`, and moved the review modal to a shared component for the [Accounts portal](accounts-portal.md). No migration.

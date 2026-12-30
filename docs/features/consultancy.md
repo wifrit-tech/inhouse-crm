@@ -1,8 +1,8 @@
 # Consultancy fees
-**Status:** Built, not live yet | **Last updated:** 2026-12-29 | **Owner area:** Accounts Department
+**Status:** Built, not live yet | **Last updated:** 2026-12-30 | **Owner area:** Accounts Department
 
 ## 1. What it does
-Tracks the consultancy fee of every registered student. The pages are under the sidebar heading "Accounts – Consultancy". Accounts users have the same links in their portal.
+Tracks the consultancy fee of every student whose registration fee is complete. The pages are under the sidebar heading "Accounts – Consultancy". Accounts users have the same links in their portal.
 
 | Page | Address | Status |
 |---|---|---|
@@ -12,11 +12,11 @@ Tracks the consultancy fee of every registered student. The pages are under the 
 | Statement, with receipt and reversal | `/consultancy/receivables/statement/<student ID>` | Built |
 | Cancelled Students | `/consultancy/cancelled` | Built |
 
-The Student Consultancy List shows every registered student, including unpaid and cancelled ones. It has filters with Apply and Reset, search, four cards, sorting, pages, column choice, and Excel, CSV and PDF export. Staff add or change the total fee and write remarks from it.
+The Student Consultancy List shows students whose registration fee is complete, including cancelled ones. Students who already had a total fee or a consultancy payment stay listed. It has filters with Apply and Reset, search, four cards, sorting, pages, column choice, and Excel, CSV and PDF export. Staff add or change the total fee and write remarks from it.
 
 Fees Receivable shows active students whose total fee was added, with what they paid and still owe. It has the same filters, tools and table, with Paid or Dues as its status. The info icon beside a name opens the student and fee details. The calendar button opens the Statement.
 
-Cons Fee opens the Fee Collection screen of one student. It shows the photo, names, admission number (the Student ID), country, colleges and fee totals, and records money that was already received: date, amount, mode, ledger, UTR, up to 5 files and a narration. "Rest Amount Concession" writes off whatever is still due after the payment. After saving, it shows the receipt number, the new dues and the files. It does not collect online payments. "Last Statement View" opens the Statement in a new tab, so nothing typed is lost.
+Cons Fee opens the Fee Collection screen of one student. It shows the photo, names, admission number (the Student ID), country, colleges and fee totals, and records money that was already received: date and time, amount, mode, ledger (the account it came into), who took the payment, a narration, up to 5 files, and the details of the mode. The CRM also saves who made the entry. "Rest Amount Concession" writes off whatever is still due after the payment. After saving, it shows the receipt number, the new dues and the files. It does not collect online payments. "Last Statement View" opens the Statement in a new tab, so nothing typed is lost.
 
 The Statement shows the student's details and photo, every line of the fee history, and the totals. Money received is in Dr, reversals are in Cr, and Balance is the money received so far, including the registration fee. Print opens the receipt of a received payment. Reverse corrects a wrong payment or concession.
 
@@ -68,6 +68,7 @@ All paths start with `/api/organization/consultancy`. The `/receivables`, `/expo
 | PATCH | `/ledgers/:ledgerId` | Manage Ledgers | Yes | Edit, deactivate or activate a ledger |
 | GET | `/students/:studentId/payment-form` | Collect Fee | No | Everything the Cons Fee screen shows |
 | GET | `/students/:studentId/photo` | Collect Fee, or View Statement and Receipt | No | The student's photo |
+| PATCH | `/students/:studentId/payments/:entryId/cheque` | Collect Fee | Yes | Mark a pending cheque as cleared or bounced |
 | POST | `/students/:studentId/payments` | Collect Fee, and Give Concession for a concession | Yes | Save a payment (multipart form) |
 | GET | `/students/:studentId/payments/:entryId/files/:index` | View Statement and Receipt | No | A file of a payment |
 | GET | `/students/:studentId/statement` | View Statement and Receipt | No | Student details, totals and every line with its balance |
@@ -89,12 +90,30 @@ Fees Receivable:
 - 1st and 2nd College are the student's active applications in order of preference.
 - The cards follow every filter except Status. The rupees under Paid are the money received from all listed students, not only from those who paid in full.
 
+Details per payment mode (`payment-input.ts`; a field of another mode is refused):
+
+| Mode | Details | File |
+|---|---|---|
+| Cash | None besides the common ones | Optional |
+| UPI | UTR | Screenshot required |
+| Bank Transfer | UTR or reference, sender's name | Receipt required |
+| Card | Card type, last 4 digits, approval number | Slip required |
+| Cheque | Number, date, bank | Photo required |
+
+- A full card number or CVV is never saved. There is no field for them, and text that looks like a card number is refused.
+- A cheque starts as Pending and lowers the dues only when someone with Collect Fee marks it Cleared on the Statement. Bounced changes no amount. Pending cheques are reserved: payment plus pending cheques cannot be above the dues.
+- The same cheque (number and bank, or number for the same student) and the same card approval (number and last 4 digits) are refused, as is a used UTR. Reversing an entry, or a bounced cheque, frees them.
+- A concession cannot be given together with a cheque. A student cannot be cancelled while a cheque is pending.
+- The student, the counsellor and Accounts are notified when a payment is saved, a cheque is decided, or an entry is reversed.
+- The total fee can be added only after the registration fee is complete. Existing fees can still be changed.
+- Entries from before 2026-12-30 have no such details and stay valid. Old cheques count as cleared.
+
 Cons Fee:
 - The payment, the concession, the receipt number, the totals and the audit entries are saved in one transaction while the student is locked (`lockStudentPayments`). Receipt numbers run from `CF-000001` without gaps.
-- A payment must be above zero and not above the dues. The date cannot be after today in India. A UTR is required unless the mode is cash. Spaces are removed from it, and capitals do not matter when comparing.
+- A payment must be above zero and not above the dues. The date and time cannot be in the future. Spaces are removed from it, and capitals do not matter when comparing.
 - The form sends the dues it showed. If they changed meanwhile, for example because a second payment was saved at the same moment, the save is refused and the screen shows the new dues. A double click saves once (`requestId`).
 - A UTR already used for a consultancy payment or a pending or verified registration payment is refused. Accounts cannot approve a registration payment with a UTR used here. Both sides take the lock in `utr.ts` first.
-- No payment can be added when the registration is cancelled, no total fee was added, nothing is due, a registration proof is waiting for review, or an online payment link is open. The screen says which.
+- No payment can be added when the registration is cancelled, no total fee was added, nothing is due, a registration payment is open or waiting for review, pending cheques cover the rest, or an older payment link is open. The screen says which.
 - Files are PDF, JPG or PNG of up to 200 KB each (`MAX_FILE_BYTES` in `upload.ts`, and the form). Registration proofs keep their own 2 MB limit, and files saved before this limit still open. They are checked by content and stored privately in Cloudinary. They are sent only through the API after checking the permission and the student, and their storage location never leaves it. Files of a payment that was not saved are removed again.
 
 Statement:
@@ -126,8 +145,8 @@ Ledgers:
 
 Rules enforced by the database:
 - Two active payments in one organization cannot have the same UTR, even when sent at the same moment. Reversing a payment sets `reversedAt`, which frees its UTR for the corrected entry.
-- Entries are never deleted, and `reversedAt` is the only column the app can change. An entry can be reversed once.
-- Every payment needs a mode and a ledger, and a UTR unless it is cash. A payment can have up to 5 files.
+- Entries are never deleted, and the app can change only `reversedAt` and the three cheque status columns. An entry can be reversed once.
+- Every payment needs a mode, a ledger and the details of its mode. Two active entries cannot have the same cheque or card approval. A payment can have up to 5 files.
 
 Rules that stay in force:
 - No bank account is written in the code or a migration.
@@ -136,13 +155,15 @@ Rules that stay in force:
 ## 5. Database
 Migration `20261229210000_consultancy` adds `ConsultancyAccount`, `ConsultancyLedger`, `ConsultancyEntry`, `ConsultancyRemark` and `ConsultancyReceiptCounter`, an index on `Student` (organization and registration date), and the Organization Admin's permissions in INTERNAL workspaces. All five tables have forced RLS. No existing row changes.
 
-On 2026-12-29 it was applied to local `crm_permissions_test` (with grants for `test`) and local `crm_dev`. It is **not** on the live database. Apply it there before deploying the code. Without it, approving registration payments and cancelling registrations would fail too, because both now read these tables.
+Migration `20261230200000_consultancy_payment_details` adds the payment details and the cheque status to `ConsultancyEntry`. On 2026-12-30 it was applied to the same two local databases, not to the live one. It needs `20261230180000_registration_payment_accounts` first.
+
+On 2026-12-29 the first one was applied to local `crm_permissions_test` (with grants for `test`) and local `crm_dev`. It is **not** on the live database. Apply it there before deploying the code. Without it, approving registration payments and cancelling registrations would fail too, because both now read these tables.
 
 ## 6. Files involved
-- `apps/api/src/modules/consultancy/`: `access.ts` (who may do what), `filters.ts`, `student-list.ts`, `receivable-list.ts`, `cancelled-list.ts`, `fees.ts` (totals, fee changes, remarks), `payments.ts` (Cons Fee), `statement.ts`, `reversal.ts`, `ledgers.ts`, `utr.ts`, `upload.ts`, `photo.ts`, `export.ts`, `routes.ts`, `payment-routes.ts`
+- `apps/api/src/modules/consultancy/`: `access.ts` (who may do what), `filters.ts`, `student-list.ts`, `receivable-list.ts`, `cancelled-list.ts`, `fees.ts` (totals, fee changes, remarks), `payments.ts` (Cons Fee), `payment-input.ts` (details per mode), `cheques.ts`, `notices.ts` (notifications), `statement.ts`, `reversal.ts`, `ledgers.ts`, `utr.ts`, `upload.ts`, `photo.ts`, `export.ts`, `routes.ts`, `payment-routes.ts`
 - `verifyPayment` in `payments/service.ts` (UTR check) and `student/registration-cancellation.ts` (who may cancel). The cancel popup is in `apps/web/src/app/students/page.tsx`
 - `apps/api/src/config/swagger-consultancy.ts`
-- `apps/web/src/features/consultancy/` and the pages in `apps/web/src/app/consultancy/`. The three lists share `useConsultancyList.ts`, `StudentFilters.tsx`, `StatusCards.tsx` and `columns.tsx`. The Cons Fee screen is `ConsFeeScreen.tsx` with `PaymentForm.tsx`, and `LedgersModal.tsx` is Manage Ledgers. The Statement is `StatementScreen.tsx` with `ReverseModal.tsx` and `receipt.ts`
+- `apps/web/src/features/consultancy/` and the pages in `apps/web/src/app/consultancy/`. The three lists share `useConsultancyList.ts`, `StudentFilters.tsx`, `StatusCards.tsx` and `columns.tsx`. The Cons Fee screen is `ConsFeeScreen.tsx` with `PaymentForm.tsx`, and `LedgersModal.tsx` is Manage Ledgers. The Statement is `StatementScreen.tsx` with `ReverseModal.tsx`, `ChequeModal.tsx` and `receipt.ts`
 - `CONSULTANCY_PERMISSIONS` in `packages/shared/src/roles.ts`
 - Shared with Batches: filter helpers in `batches/filters.ts`, `buildExport`, and `BatchTableToolbar`. Shared with the Lead Report: `printTable`, which prints the receipt
 
@@ -193,7 +214,7 @@ An Excel export of 4,000 to 5,000 rows takes about 1 second on both pages.
 Right after thousands of fee rows are inserted at once, lists can take over 5 seconds until PostgreSQL refreshes its statistics, usually within a minute. Fees are added one at a time in normal use. After a bulk load, run `ANALYZE`.
 
 ## 8. How to test
-API tests are `students`, `receivables`, `cancelled` (with the totals of all pages compared), `module-access` (every route with every permission), `ledgers`, `collect`, `upload`, `statement` and `utr-constraint` (`.integration.test.ts`) in the module folder. All but the last share `consultancy-test-setup.ts`.
+API tests are `students`, `receivables`, `cancelled` (with the totals of all pages compared), `module-access` (every route with every permission), `ledgers`, `collect`, `upload`, `payment-details`, `statement` and `utr-constraint` (`.integration.test.ts`) in the module folder. All but the last share `consultancy-test-setup.ts`.
 
 By hand, as an Organization Admin:
 1. Open Student Consultancy List. Check that the last three cards add up to the first, and that clicking a card filters the list.
@@ -221,8 +242,11 @@ By hand, as an Organization Admin:
 23. Open the Statement there and print a receipt. There is no Reverse button.
 24. Give an employee Cancelled Students and View Statement and Receipt only: they open cancelled students, and not the statement address of an active one.
 25. Restore the student on the Students page: they are back on Fees Receivable with the same amounts.
+26. Save a payment in each mode. Leave out a detail or the file: it is refused.
+27. Save a cheque: the dues stay. Mark it Cleared on the Statement: the dues go down. Do the same with Bounced: they stay.
 
 ## 9. Change history
+- 2026-12-30: Added the details per payment mode, the cheque status and notifications. The list starts after the registration fee is complete.
 - 2026-12-29: Added the tables, permissions and the Student Consultancy List.
 - 2026-12-29: Added Fees Receivable. No migration.
 - 2026-12-29: Added Manage Ledgers and the Cons Fee screen. No migration.

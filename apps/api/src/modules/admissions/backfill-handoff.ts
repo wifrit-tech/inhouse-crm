@@ -22,9 +22,7 @@ try {
       where: {
         organizationId,
         cancelledAt: null,
-        payments: {
-          some: { organizationId, stage: "REGISTRATION", status: "VERIFIED" },
-        },
+        registrationCompletedAt: { not: null },
       },
       select: {
         id: true,

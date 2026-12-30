@@ -333,7 +333,7 @@ router.post(
         id: String(req.params.studentId),
         organizationId: a.organizationId,
         cancelledAt: null,
-        payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+        registrationCompletedAt: { not: null },
         ...(isManager || a.canUpdateAssignedCollege
           ? {}
           : {
@@ -362,7 +362,7 @@ router.post(
             id: student.id,
             organizationId: a.organizationId,
             cancelledAt: null,
-            payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+            registrationCompletedAt: { not: null },
             ...(isManager || a.canUpdateAssignedCollege
               ? {}
               : {
@@ -437,7 +437,7 @@ router.get(
         id: String(req.params.studentId),
         organizationId: a.organizationId,
         cancelledAt: null,
-        payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+        registrationCompletedAt: { not: null },
         ...(isManager
           ? {}
           : {

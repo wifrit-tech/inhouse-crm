@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CONSULTANCY_PERMISSIONS } from "@crm/shared";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
-import { allow, call, fee, inOrg, orgA, request, students, users, type Who } from "./consultancy-test-setup.js";
+import { allow, call, fee, inOrg, orgA, paymentBody, request, students, users, type Who } from "./consultancy-test-setup.js";
 import { indiaToday } from "./fees.js";
 
 type Name = keyof typeof students;
@@ -27,12 +27,9 @@ test("Statement and reversal", async (t) => {
   const storage = useFakeCloudinary(t);
   const ledgerId = (await call("admin", "POST", "/ledgers", { name: "Main", bankAccount: "Test Bank 0001", company: "Test Company" })).json.data.id;
   const pay = async (name: Name, fields: Record<string, string> = {}, files = 0, who: Who = "admin") => {
-    const form = new FormData();
     const { dues } = (await call("admin", "GET", path(name, "payment-form"))).json.data.fee;
-    const values = { paidOn: today, amount: "1000", ledgerId, mode: "CASH", currentDues: dues, requestId: randomUUID(), ...fields };
-    for (const [key, value] of Object.entries(values)) form.append(key, value);
-    for (let i = 0; i < files; i += 1) form.append("files", new File([new Uint8Array(PNG)], "slip.png"));
-    return call(who, "POST", path(name, "payments"), form);
+    const slips = Array.from({ length: files }, () => new File([new Uint8Array(PNG)], "slip.png"));
+    return call(who, "POST", path(name, "payments"), paymentBody({ ledgerId, currentDues: dues, ...fields }, files ? slips : undefined));
   };
   const paid = async (...args: Parameters<typeof pay>) => {
     const { status, json } = await pay(...args);
@@ -41,7 +38,7 @@ test("Statement and reversal", async (t) => {
   };
   for (const [name, total] of [["mine", "90000"], ["others", "50000"]] as const)
     assert.equal((await call("admin", "PUT", path(name, "fee"), fee(total, null))).status, 200);
-  const first = await paid("mine", { amount: "5000.50", mode: "UPI", utr: "UTR 1", narration: "First part", paidOn: "2026-08-05" }, 2);
+  const first = await paid("mine", { amount: "5000.50", mode: "UPI", utr: "UTR 1", narration: "First part", paidAt: "2026-08-05T11:30" }, 2);
 
   await t.test("needs the page and View Statement, and reversing needs Reverse Entry too", async () => {
     const denied = async (who: Who, headers = {}) => {
@@ -85,7 +82,7 @@ test("Statement and reversal", async (t) => {
       studentId: students.mine, registrationId: `REG-${students.mine.slice(0, 8)}`, fullName: "Student mine", fatherName: "Father mine",
       country: "Kazakhstan, Russia", college: "Samara University, Kazan University", dateOfBirth: "2007-05-14T00:00:00.000Z", hasPhoto: false, isCancelled: false,
     });
-    assert.deepEqual(totals, { totalFee: "90000", registration: "10000", paid: "5000.5", concession: "0", dues: "74999.5" });
+    assert.deepEqual(totals, { totalFee: "90000", registration: "10000", paid: "5000.5", concession: "0", dues: "74999.5", chequesPending: "0" });
     // By date: the registration payment, the payment of 5 August, and the fee that was added today.
     assert.deepEqual(shown(lines), [
       ["Registration Fee", "10000", "10000", null, "10000"],
@@ -98,6 +95,7 @@ test("Statement and reversal", async (t) => {
       id: "", type: "PAYMENT", date: "2026-08-05", particulars: "Consultancy Fee", amount: "5000.5", debit: "5000.5", credit: null, balance: "15000.5",
       narration: "First part", mode: "UPI", paidOnline: false, ledger: { name: "Main", bankAccount: "Test Bank 0001", company: "Test Company" }, utr: "UTR1",
       transNo: "CF-000001", fileCount: 2, createdBy: "admin", reversedOn: null, canBeReversed: true, concession: null,
+      paidAt: "2026-08-05T06:00:00.000Z", receivedBy: "Test Cashier", senderName: null, card: null, cheque: null,
     });
     assert.deepEqual([added.date, added.canBeReversed], [today, false]);
     const reply = await (await request("admin", "GET", path("mine", "statement"))).text();
@@ -136,7 +134,7 @@ test("Statement and reversal", async (t) => {
   await t.test("reversing keeps the payment, adds a Cr line and restores the dues", async () => {
     const { status, json } = await reverse("counsellor", "mine", first, reversal("Wrong amount"));
     assert.equal(status, 201, JSON.stringify(json));
-    assert.deepEqual(json.data, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000" });
+    assert.deepEqual(json.data, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000", chequesPending: "0" });
     const { lines } = await statement("mine");
     assert.deepEqual(shown(lines).slice(1), [
       ["Consultancy Fee", "5000.5", "5000.5", null, "15000.5"],

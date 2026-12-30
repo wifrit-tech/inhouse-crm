@@ -50,7 +50,7 @@ const base = "/api/organization/consultancy", RECEIVABLES = "consultancy:receiva
 const STATEMENT_PAGES = `${RECEIVABLES}, or ${CANCELLED} for cancelled students only,`;
 
 export const consultancyPaths: Record<string, Record<string, unknown>> = {
-  [`${base}/students`]: { get: operation("Student consultancy list", "", { parameters: [...FILTERS, ...PAGE] }) },
+  [`${base}/students`]: { get: operation("Student consultancy list: students whose registration fee is complete, or who already have a consultancy fee", "", { parameters: [...FILTERS, ...PAGE] }) },
   [`${base}/students/summary`]: { get: operation("Card totals for the same filters, without feeStatus", "", { parameters: FILTERS }) },
   [`${base}/reference-data`]: { get: operation("Names for the filters", "", {}, {}, "consultancy:students, consultancy:receivables or consultancy:cancelled") },
   [`${base}/export/students`]: {
@@ -87,7 +87,7 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
           requestId: { type: "string", format: "uuid", description: "One per opened form. Sending it again saves nothing new." },
         },
       }, { totalFee: "90000.00", currentTotalFee: null, requestId: "2f1c1f0e-5d0c-4c39-9a53-0f6f1f3f7d11" }),
-    }, { ...NOT_FOUND, "409": { description: "The student is cancelled, the fee changed meanwhile, or it is below the amount already received." } }),
+    }, { ...NOT_FOUND, "409": { description: "The student is cancelled, the fee changed meanwhile, it is below the amount already received or on pending cheques, or the registration fee is not complete." } }),
   },
   [`${base}/ledgers`]: {
     get: operation("Every ledger, with the number of its payments", "consultancy:manage-ledgers", {}, {}, RECEIVABLES),
@@ -111,26 +111,43 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
       requestBody: { required: true, content: { "multipart/form-data": { schema: {
         type: "object",
         additionalProperties: false,
-        required: ["paidOn", "amount", "ledgerId", "mode", "currentDues", "requestId"],
+        required: ["paidAt", "amount", "ledgerId", "mode", "receivedBy", "narration", "currentDues", "requestId"],
         properties: {
-          paidOn: { type: "string", format: "date", description: "Today in India or earlier." },
+          paidAt: { type: "string", example: "2026-12-30T15:45", description: "Date and time in India, not in the future." },
           amount: { type: "string", description: "Not more than the dues." },
           restAsConcession: { type: "string", enum: ["true", "false"], default: "false" },
           ledgerId: { type: "string", description: "An active ledger." },
           mode: { type: "string", enum: ["CASH", "UPI", "BANK_TRANSFER", "CHEQUE", "CARD"] },
-          utr: { type: "string", maxLength: 100, description: "Required unless the mode is CASH. Can be used once." },
+          receivedBy: { type: "string", maxLength: 120, description: "Who took the payment. The signed-in user is saved as well." },
           narration: { type: "string", maxLength: 500 },
+          utr: { type: "string", maxLength: 100, description: "UPI and BANK_TRANSFER only, required there. Can be used once." },
+          senderName: { type: "string", maxLength: 120, description: "BANK_TRANSFER only, required there." },
+          cardType: { type: "string", enum: ["CREDIT", "DEBIT", "OTHER"], description: "CARD only, required there, as are the next two." },
+          cardLast4: { type: "string", pattern: "^\\d{4}$", description: "Only the last 4 digits. A full card number is refused." },
+          approvalNumber: { type: "string", maxLength: 12 },
+          chequeNumber: { type: "string", description: "CHEQUE only, required there, as are the next two." },
+          chequeDate: { type: "string", format: "date" },
+          chequeBank: { type: "string", maxLength: 120 },
           currentDues: { type: "string", description: "The dues the form showed." },
           requestId: { type: "string", format: "uuid", description: "One per opened form. Sending it again saves nothing new." },
-          files: { type: "array", maxItems: 5, description: "PDF, JPG or PNG, up to 200 KB each. Stored privately.", items: { type: "string", format: "binary" } },
+          files: { type: "array", maxItems: 5, description: "PDF, JPG or PNG, up to 200 KB each. At least one unless the mode is CASH. Stored privately.", items: { type: "string", format: "binary" } },
         },
       } } } },
     }, {
       ...NOT_FOUND,
-      "201": reply("Payment saved, with its receipt number."),
-      "409": { description: "The amount is above the dues, the dues changed, the UTR was used, the ledger is not active, or the student cannot take a payment now." },
+      "201": reply("Payment saved, with its receipt number. A cheque lowers the dues only after it is cleared."),
+      "409": { description: "The amount is above the dues, the dues changed, the UTR, cheque or card approval was used, the ledger is not active, or the student cannot take a payment now." },
       "413": { description: "A file is larger than 200 KB." },
       "415": { description: "A file is not a PDF, JPG or PNG." },
+    }, RECEIVABLES),
+  },
+  [`${base}/students/{studentId}/payments/{entryId}/cheque`]: {
+    patch: operation("Mark a pending cheque as cleared or bounced", "consultancy:collect", {
+      parameters: [studentId, path("entryId", "Payment ID.")],
+      requestBody: body({ required: ["status"], properties: { status: { type: "string", enum: ["CLEARED", "BOUNCED"] } } }, { status: "CLEARED" }),
+    }, {
+      "404": { description: "The student or cheque was not found." },
+      "409": { description: "The cheque was already decided or reversed, the registration is cancelled, or less is due than the cheque." },
     }, RECEIVABLES),
   },
   [`${base}/students/{studentId}/statement`]: {
@@ -146,7 +163,7 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
     }, {
       "201": reply("Entry reversed. Returns the new fee totals."),
       "404": { description: "The student or entry was not found, or the entry cannot be reversed." },
-      "409": { description: "The entry is already reversed, or the registration is cancelled." },
+      "409": { description: "The entry is already reversed, is a bounced cheque, or the registration is cancelled." },
     }, RECEIVABLES),
   },
   [`${base}/students/{studentId}/payments/{entryId}/files/{index}`]: {

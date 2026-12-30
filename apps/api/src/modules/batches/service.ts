@@ -405,7 +405,7 @@ const findStudents = (
       id: { in: [...studentIds] },
       organizationId,
       cancelledAt: null,
-      payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+      registrationCompletedAt: { not: null },
     },
     select: {
       id: true,

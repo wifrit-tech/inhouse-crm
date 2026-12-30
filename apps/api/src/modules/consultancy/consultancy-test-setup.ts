@@ -7,7 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { CONSULTANCY_PERMISSIONS } from "@crm/shared";
 import { PrismaClient } from "../../generated/prisma/client.js";
 
-/** Shared by the tests of the Consultancy pages. Each test file runs in its own process and gets its own organizations. */
+/** Shared by the tests of the Consultancy, Documents and Admission Cell pages. Each test file runs in its own process and gets its own organizations. */
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(
   databaseUrl?.includes("/crm_permissions_test"),
@@ -20,6 +20,8 @@ const [
   { errorHandler },
   { prisma },
   { studentStaffRouter },
+  { documentRouter },
+  { admissionCellRouter },
 ] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../middleware/admission-role-boundary.js"),
@@ -27,6 +29,8 @@ const [
   import("../../lib/errors.js"),
   import("../../lib/prisma.js"),
   import("../student/staff-routes.js"),
+  import("../documents/routes.js"),
+  import("../admission-cell/routes.js"),
 ]);
 const client = new PrismaClient({
   adapter: new PrismaPg({ connectionString: databaseUrl }),
@@ -49,7 +53,7 @@ export const users = {
 };
 export type Who = keyof typeof users;
 const tokens = new Map<Who, string>();
-/** mine: assigned to the counsellor, registration paid. cancelled: also theirs. others: another counsellor's. direct: no lead. */
+/** All have completed their registration. mine: assigned to the counsellor. cancelled: also theirs. others: another counsellor's. direct: no lead. */
 export const students = {
   mine: randomUUID(),
   cancelled: randomUUID(),
@@ -89,6 +93,8 @@ app.use(cookieParser());
 app.use("/api", admissionRoleApiBoundary);
 app.use("/api/organization/consultancy", consultancyRouter);
 app.use("/api/organization/students", studentStaffRouter);
+app.use("/api/organization/documents", documentRouter);
+app.use("/api/organization/admission-cell", admissionCellRouter);
 app.use(errorHandler);
 const server = app.listen(0);
 const address = server.address();
@@ -147,6 +153,27 @@ export const fee = (
   currentTotalFee: string | null,
   extra: Record<string, unknown> = {},
 ) => ({ totalFee, currentTotalFee, requestId: randomUUID(), ...extra });
+const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("test image")]);
+const DETAILS: Record<string, () => Record<string, string>> = {
+  UPI: () => ({ utr: randomUUID() }),
+  BANK_TRANSFER: () => ({ utr: randomUUID(), senderName: "Test Sender" }),
+  CARD: () => ({ cardType: "DEBIT", cardLast4: "4242", approvalNumber: randomUUID().slice(0, 8) }),
+  CHEQUE: () => ({ chequeNumber: String(100_000 + Math.floor(Math.random() * 900_000)), chequeDate: "2026-12-01", chequeBank: "Test Bank" }),
+};
+/**
+ * The Cons Fee form as the screen sends it, with the details its mode needs. A field that is undefined is left out.
+ * Without `files`, every mode but cash gets one.
+ */
+export const paymentBody = (fields: Record<string, string | undefined>, files?: File[]) => {
+  const mode = fields.mode ?? "CASH", form = new FormData();
+  const values = {
+    paidAt: new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 16), amount: "1000", mode, requestId: randomUUID(),
+    receivedBy: "Test Cashier", narration: "Fee part", ...DETAILS[mode]?.(), ...fields,
+  };
+  for (const [key, value] of Object.entries(values)) if (value !== undefined) form.append(key, value);
+  for (const item of files ?? (mode === "CASH" ? [] : [new File([new Uint8Array(PNG)], "slip.png")])) form.append("files", item);
+  return form;
+};
 before(async () => {
   await client.country.create({
     data: {
@@ -284,6 +311,7 @@ before(async () => {
           registrationNo: id,
           registrationId: `REG-${id.slice(0, 8)}`,
           createdAt: new Date(createdAt),
+          registrationCompletedAt: new Date(createdAt),
           ...extra,
         },
       });
@@ -367,12 +395,15 @@ after(async () => {
       await tx.consultancyEntry.deleteMany({ where: { ...where, type: "REVERSAL" } });
       for (const model of [
         "auditLog",
+        "notification",
         "consultancyEntry",
         "consultancyLedger",
         "consultancyRemark",
         "consultancyAccount",
         "consultancyReceiptCounter",
         "paymentLink",
+        "paymentAttempt",
+        "paymentReceivingAccount",
         "payment",
         "studentDocument",
         "lookupValue",

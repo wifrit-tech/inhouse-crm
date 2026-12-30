@@ -118,9 +118,8 @@ const STUDENT_SORT: Record<string, Prisma.Sql[]> = {
   ticket: [TICKET_COMPLETED, Prisma.sql`s."departureAt"`],
 };
 
-const REGISTRATION_PAID = Prisma.sql`EXISTS (
-  SELECT 1 FROM "Payment" p WHERE p."studentId" = s."id" AND p."organizationId" = s."organizationId"
-    AND p."stage" = 'REGISTRATION' AND p."status" = 'VERIFIED')`;
+/** The only test for a complete registration fee, for SQL with "Student" as `s`. */
+export const REGISTRATION_PAID = Prisma.sql`s."registrationCompletedAt" IS NOT NULL`;
 const READY_FOR_BATCH = Prisma.sql`(${REGISTRATION_PAID} AND ${hasApplication(Prisma.sql`true`)})`;
 
 const listCondition = (list: StudentList) => {

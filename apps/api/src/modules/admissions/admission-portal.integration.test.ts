@@ -116,7 +116,7 @@ test("Admission portal: open steps for Admission only, letter isolation, and stu
       const branchId = randomUUID();
       await tx.branch.create({ data: { id: branchId, organizationId, stateId: state.id, branchName: "Test", branchCode: `T-${branchId.slice(0, 6)}`, branchNumber: 1 } });
       for (const [id, user, name] of [[two, users.studentTwo, "Two Colleges"], [one, users.studentOne, "One College"]] as const) {
-        await tx.student.create({ data: { id, organizationId, userId: user.id, branchId, stateId: state.id, fullName: name, phone: "9000000000", registrationNo: id, registrationId: id } });
+        await tx.student.create({ data: { id, organizationId, userId: user.id, branchId, stateId: state.id, fullName: name, phone: "9000000000", registrationNo: id, registrationId: id, registrationCompletedAt: new Date() } });
         await tx.payment.create({ data: { organizationId, studentId: id, stage: "REGISTRATION", amount: 1, proofFileKey: "none", attemptNo: 1, status: "VERIFIED" } });
       }
       const createdAt = new Date(Date.now() - 86_400_000);

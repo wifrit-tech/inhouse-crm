@@ -28,6 +28,7 @@ const ROUTES: Record<string, Permission[][]> = {
   "PATCH /ledgers/:ledgerId": [[DUES, "consultancy:manage-ledgers"]],
   "GET /students/:studentId/payment-form": [[DUES, "consultancy:collect"]],
   "POST /students/:studentId/payments": [[DUES, "consultancy:collect"]],
+  "PATCH /students/:studentId/payments/:entryId/cheque": [[DUES, "consultancy:collect"]],
   "GET /students/:studentId/photo": [[DUES, "consultancy:collect"], [DUES, "consultancy:statement"], [GONE, "consultancy:statement"]],
   "GET /students/:studentId/statement": [[DUES, "consultancy:statement"], [GONE, "consultancy:statement"]],
   "GET /students/:studentId/payments/:entryId/files/:index": [[DUES, "consultancy:statement"], [GONE, "consultancy:statement"]],

@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { ChangePasswordModal } from "@/features/auth/ChangePasswordModal";
 import { OnlinePaymentStatus } from "@/features/payments/OnlinePaymentStatus";
+import { RegistrationPayment } from "@/features/payments/registration/RegistrationPayment";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/cn";
@@ -26,7 +27,6 @@ export default function StudentDashboardPage() {
   const [amount, setAmount] = useState("");
   const [utr, setUtr] = useState("");
   const [paidOn, setPaidOn] = useState("");
-  const [stage, setStage] = useState("REGISTRATION");
   const toast = useToast();
   const load = useCallback(async (run: LiveRun) => {
     try {
@@ -45,7 +45,7 @@ export default function StudentDashboardPage() {
     if (!paymentFile || !amount || !utr.trim() || !paidOn) { toast.error("Receipt file, amount, UTR and payment date are required"); return; }
     setBusy(true);
     try {
-      await studentsApi.uploadPaymentProof(paymentFile, { amount, stage, utr: utr.trim(), paidOn });
+      await studentsApi.uploadPaymentProof(paymentFile, { amount, stage: "REMAINING", utr: utr.trim(), paidOn });
       toast.success("Payment proof submitted", "It will be reviewed by the Accounts team.");
       setPaymentOpen(false); setPaymentFile(null); setAmount(""); setUtr(""); setPaidOn(""); await reload();
     } catch (error) { toast.error("Upload failed", error instanceof Error ? error.message : "Please try again."); }
@@ -65,6 +65,7 @@ export default function StudentDashboardPage() {
         </div>)}
       </div>
     </Card>
+    <RegistrationPayment onChanged={reload} />
     <div className="grid gap-5 lg:grid-cols-2">
       <Card className="p-5 sm:p-6"><h2 className="flex items-center gap-2 text-lg font-semibold text-ink"><UserRound className="h-5 w-5" />Student Profile</h2>
         <dl className="mt-4 divide-y divide-borderline">
@@ -76,7 +77,7 @@ export default function StudentDashboardPage() {
           <div className="mt-3 h-2 rounded-full bg-slate-200"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${progress}%` }} /></div>
           <div className="mt-4 space-y-3">{stages.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 text-sm"><span className="text-ink">{item.label}</span><span className={`rounded-full px-2.5 py-1 text-xs ${item.status === "Completed" ? "bg-emerald-50 text-emerald-700" : ["Rejected", "Failed"].includes(item.status) ? "bg-rose-50 text-rose-700" : item.status === "In progress" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>{item.status}</span></div>)}</div>
         </Card>
-        <Card className="p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-ink">Payment Proofs</h2><Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPaymentOpen(true)}>Upload Receipt</Button></div>
+        <Card className="p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-ink">Payment Receipts</h2><Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPaymentOpen(true)}>Remaining Fee Receipt</Button></div>
           {paymentLink?.shortUrl && <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-borderline bg-brand-soft/40 p-4">
             <div><p className="text-sm font-medium text-ink">Registration fee: {formatCurrency(paymentLink.amount)}</p><p className="mt-0.5 text-xs text-ink-secondary">Pay online by {formatDate(paymentLink.expiresAt)}. No receipt upload is needed.</p></div>
             <a href={paymentLink.shortUrl} className="shrink-0 rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white">Pay online</a>
@@ -86,8 +87,8 @@ export default function StudentDashboardPage() {
       </div>
     </div>
     <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
-    <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Upload Payment Receipt" subtitle="Accepted formats: PDF, JPG, PNG (max 2 MB)." size="sm" footer={<><Button variant="secondary" onClick={() => setPaymentOpen(false)}>Cancel</Button><Button loading={busy} onClick={submitPayment}>Submit Receipt</Button></>}>
-      <div className="space-y-3"><label className="block text-xs font-medium text-ink">Payment stage<select className="mt-1 h-9 w-full rounded-lg border border-borderline bg-white px-3 text-sm" value={stage} onChange={(event) => setStage(event.target.value)}><option value="REGISTRATION">Registration Fee</option><option value="REMAINING">Remaining Fee</option></select></label><Input label="Amount Paid (INR)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Input label="UTR / Transaction Ref" required maxLength={100} value={utr} onChange={(event) => setUtr(event.target.value)} /><Input label="Payment Date" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /><label className="block text-xs font-medium text-ink">Receipt file<input className="mt-1 block w-full text-xs" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setPaymentFile(event.target.files?.[0] || null)} /></label></div>
+    <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Upload Remaining Fee Receipt" subtitle="Pay the registration fee in the payment section. Accepted formats: PDF, JPG, PNG (max 2 MB)." size="sm" footer={<><Button variant="secondary" onClick={() => setPaymentOpen(false)}>Cancel</Button><Button loading={busy} onClick={submitPayment}>Submit Receipt</Button></>}>
+      <div className="space-y-3"><Input label="Amount Paid (INR)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Input label="UTR / Transaction Ref" required maxLength={100} value={utr} onChange={(event) => setUtr(event.target.value)} /><Input label="Payment Date" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /><label className="block text-xs font-medium text-ink">Receipt file<input className="mt-1 block w-full text-xs" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setPaymentFile(event.target.files?.[0] || null)} /></label></div>
     </Modal>
   </div>;
 }

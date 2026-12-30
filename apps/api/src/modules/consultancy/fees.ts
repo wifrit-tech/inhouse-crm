@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
-import { lockStudentPayments } from "../payments/link-service.js";
+import { lockStudentPayments } from "../payments/registration-fee.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
 
 type Tx = Prisma.TransactionClient;
@@ -63,6 +63,10 @@ export const readFeeTotals = async (
   );
   const paid = account?.paidTotal ?? ZERO,
     concession = account?.concessionTotal ?? ZERO;
+  const cheques = await tx.consultancyEntry.aggregate({
+    where: { organizationId, studentId, chequeStatus: "PENDING", reversedAt: null },
+    _sum: { amount: true },
+  });
   return {
     totalFee: account?.totalFee ?? null,
     registration,
@@ -71,6 +75,8 @@ export const readFeeTotals = async (
     dues: account
       ? account.totalFee.minus(registration).minus(paid).minus(concession)
       : null,
+    /** Received but not cleared. Still part of the dues, and nobody may collect it a second time. */
+    chequesPending: cheques._sum.amount ?? ZERO,
   };
 };
 
@@ -105,13 +111,20 @@ export const setTotalFee = (
         "This form was already used. Close it, open it again and save.",
       );
 
-    if ((await findConsultancyStudent(tx, user, studentId)).cancelledAt)
+    const student = await findConsultancyStudent(tx, user, studentId);
+    if (student.cancelledAt)
       throw new ApiError(
         409,
         "REGISTRATION_CANCELLED",
         "This registration is cancelled, so its fee cannot be changed.",
       );
     const before = await readFeeTotals(tx, organizationId, studentId);
+    if (before.totalFee === null && !student.registrationCompletedAt)
+      throw new ApiError(
+        409,
+        "REGISTRATION_NOT_COMPLETE",
+        "This student's registration fee is not complete yet. Add the total fee after it is paid in full.",
+      );
     const known =
       input.currentTotalFee === null
         ? null
@@ -135,12 +148,13 @@ export const setTotalFee = (
       );
     const settled = before.registration
       .plus(before.paid)
-      .plus(before.concession);
+      .plus(before.concession)
+      .plus(before.chequesPending);
     if (totalFee.lessThan(settled))
       throw new ApiError(
         409,
         "FEE_BELOW_RECEIVED",
-        `The total fee cannot be less than ${rupees(settled)}, which is already received or given as concession.`,
+        `The total fee cannot be less than ${rupees(settled)}, which is already received, given as concession or waiting as a cheque.`,
       );
 
     await tx.consultancyAccount.upsert({

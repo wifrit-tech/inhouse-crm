@@ -36,6 +36,11 @@ function FeeDetails({ fee }: { fee: PaymentFormData["fee"] }) {
         <tr className="font-semibold text-ink">
           <td /><td className="py-2 pr-2">Total Due Balance</td><td className="whitespace-nowrap py-2 text-right tabular-nums">{rupees(fee.dues)}</td>
         </tr>
+        {Number(fee.chequesPending) > 0 && (
+          <tr className="text-xs text-amber-700">
+            <td /><td className="pb-2 pr-2">Of this, cheques waiting to be cleared</td><td className="whitespace-nowrap pb-2 text-right tabular-nums">{rupees(fee.chequesPending)}</td>
+          </tr>
+        )}
       </tbody>
     </table>
   );
@@ -109,7 +114,8 @@ export function ConsFeeScreen({ studentId }: { studentId: string }) {
           </div>
           {saved ? (
             <div className="space-y-4 p-5" role="status">
-              <p className="flex items-center gap-2 text-base font-semibold text-emerald-700"><CircleCheck className="h-5 w-5" />Payment saved</p>
+              <p className="flex items-center gap-2 text-base font-semibold text-emerald-700"><CircleCheck className="h-5 w-5" />{saved.chequeStatus ? "Cheque saved" : "Payment saved"}</p>
+              {saved.chequeStatus === "PENDING" && <p className="text-sm text-amber-700">The dues go down after the cheque is cleared. Mark it cleared or bounced on the statement.</p>}
               <dl className="grid grid-cols-2 gap-3 rounded-lg bg-subtle p-3 text-sm sm:grid-cols-4">
                 {([["Receipt No", saved.receiptNo], ["Received", rupees(saved.amount)], ["Concession", rupees(saved.concession ?? "0")], ["Dues now", rupees(saved.dues)]] as const).map(([label, value]) => (
                   <div key={label}><dt className="text-xs text-ink-muted">{label}</dt><dd className="font-semibold tabular-nums text-ink">{value}</dd></div>

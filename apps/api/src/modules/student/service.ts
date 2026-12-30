@@ -4,16 +4,12 @@ import { ApiError } from "../../lib/errors.js";
 import { assignApplicationSlugs } from "../admissions/application-slug.js";
 import { officerIdsForStudent, studentAdmissionUpdates } from "../admissions/service.js";
 import {
-  hasOpenPaymentLink,
-  lockStudentPayments,
   paymentLinkSelect,
   toPublicPaymentLink,
 } from "../payments/link-service.js";
 import {
   handoffToAdmission,
   isListedPayment,
-  MIN_PAYMENT_AMOUNT,
-  notifyRole,
 } from "../payments/service.js";
 import {
   destroyCloudinaryStudentDocument,
@@ -21,8 +17,7 @@ import {
   uploadStudentDocumentToCloudinary,
   type CloudinaryDocumentMetadata,
 } from "./cloudinary-storage.js";
-import { removeStoredFile, storeStudentFile } from "./stored-file.js";
-import { MAX_PAYMENT_PROOF_BYTES, type ParsedUpload } from "./upload.js";
+import type { ParsedUpload } from "./upload.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -124,6 +119,20 @@ const documentsForStudent = (
     },
   });
 
+export const studentPaymentSelect = {
+  id: true,
+  stage: true,
+  amount: true,
+  amountPaid: true,
+  paidOn: true,
+  utr: true,
+  attemptNo: true,
+  status: true,
+  remarks: true,
+  verifiedAt: true,
+  createdAt: true,
+  proofFileKey: true,
+} as const;
 const paymentsForStudent = (
   tx: Tx,
   organizationId: string,
@@ -132,20 +141,7 @@ const paymentsForStudent = (
   tx.payment.findMany({
     where: { organizationId, studentId },
     orderBy: [{ stage: "asc" }, { attemptNo: "desc" }],
-    select: {
-      id: true,
-      stage: true,
-      amount: true,
-      amountPaid: true,
-      paidOn: true,
-      utr: true,
-      attemptNo: true,
-      status: true,
-      remarks: true,
-      verifiedAt: true,
-      createdAt: true,
-      proofFileKey: true,
-    },
+    select: studentPaymentSelect,
   });
 
 const mapDocument = (
@@ -170,7 +166,7 @@ const mapDocument = (
   fileUrl: `/api/student/me/documents/${document.id}/file`,
 });
 
-const mapPayment = (
+export const mapPayment = (
   payment: Awaited<ReturnType<typeof paymentsForStudent>>[number],
 ) => ({
   id: payment.id,
@@ -189,21 +185,6 @@ const mapPayment = (
   proofUrl: payment.proofFileKey
     ? `/api/student/me/payments/${payment.id}/proof`
     : null,
-});
-
-export const paymentProofResubmissionData = (input: {
-  amount: number;
-  paidOn: Date;
-  utr: string | null;
-  proofFileKey: string;
-}) => ({
-  ...input,
-  status: "PENDING" as const,
-  remarks: null,
-  rejectionReason: null,
-  amountPaid: null,
-  verifiedById: null,
-  verifiedAt: null,
 });
 
 export const getStudentPortal = (organizationId: string, userId: string) =>
@@ -266,6 +247,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         hsMarks: true,
         neetScore: true,
         declarationAcceptedAt: true,
+        registrationCompletedAt: true,
         email: true,
         phone: true,
         address: true,
@@ -389,7 +371,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       documents: documents.map((document) => mapDocument(document, internal)),
       payments: payments.filter(isListedPayment).map(mapPayment),
       paymentLink: paymentLink ? toPublicPaymentLink(paymentLink) : null,
-      registrationConfirmed: payments.some((payment) => payment.stage === "REGISTRATION" && payment.status === "VERIFIED"),
+      registrationConfirmed: Boolean(profile.registrationCompletedAt),
       updates: internal ? updates : [],
     };
   });
@@ -403,8 +385,8 @@ const saveCollegeChoice = async (
 ) => {
   const changed = await reconcileStudentCollegeApplications(tx, organizationId, student.id, collegeIds);
   if (!changed) return;
-  const paid = await tx.payment.findFirst({
-    where: { organizationId, studentId: student.id, stage: "REGISTRATION", status: "VERIFIED" },
+  const paid = await tx.student.findFirst({
+    where: { id: student.id, organizationId, registrationCompletedAt: { not: null } },
     select: { id: true },
   });
   if (paid)
@@ -831,151 +813,6 @@ export const addStudentDocument = (
     throw error;
   });
 };
-
-const requireProofReference = (fields: ParsedUpload["fields"]) => {
-  const utr = fields.utr?.trim();
-  if (!utr || utr.length > 100)
-    throw new ApiError(400, "VALIDATION_ERROR", "Enter the UTR or transaction reference from your payment.");
-  const paidOn = new Date(fields.paidOn ?? "");
-  // One day of tolerance: the date is sent without a time zone.
-  if (Number.isNaN(paidOn.getTime()) || paidOn.getTime() > Date.now() + 24 * 60 * 60 * 1000)
-    throw new ApiError(400, "VALIDATION_ERROR", "Enter the date you paid. It cannot be in the future.");
-  return { utr, paidOn };
-};
-
-const assertProofAllowed = async (tx: Tx, organizationId: string, studentId: string, stage: "REGISTRATION" | "REMAINING", utr: string) => {
-  if (stage === "REGISTRATION" && (await hasOpenPaymentLink(tx, organizationId, studentId)))
-    throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "You have an online payment link. Pay with it, or ask your counsellor to cancel it before uploading a proof.");
-  if (stage === "REGISTRATION" && (await tx.payment.findFirst({ where: { organizationId, studentId, stage, status: "VERIFIED" }, select: { id: true } })))
-    throw new ApiError(409, "REGISTRATION_ALREADY_PAID", "Your registration fee is already paid.");
-  const used = await tx.payment.findFirst({
-    where: {
-      organizationId,
-      utr: { equals: utr, mode: "insensitive" },
-      // Students may resubmit their own proof for the same payment.
-      OR: [{ status: "VERIFIED" }, { status: "PENDING", NOT: { studentId, stage } }],
-    },
-    select: { id: true },
-  });
-  if (used)
-    throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been submitted. Check the number and try again.");
-};
-
-export const addPaymentProof = async (
-  organizationId: string,
-  userId: string,
-  upload: ParsedUpload,
-) => {
-  // Refuse a bad request before uploading. The upload itself runs outside a transaction because it can be slow.
-  const proof = await tenantTransaction(organizationId, async (tx) => {
-    const student = await requireStudent(tx, organizationId, userId);
-    const stage =
-      upload.fields.stage === "REMAINING" ? "REMAINING" : "REGISTRATION";
-    const amount = Number(upload.fields.amount);
-    if (!Number.isFinite(amount) || amount < MIN_PAYMENT_AMOUNT)
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "Enter the amount paid on the payment proof. It must be at least ₹0.01.",
-      );
-    if (!upload.file.length)
-      throw new ApiError(400, "FILE_REQUIRED", "Choose a file to upload.");
-    const { utr, paidOn } = requireProofReference(upload.fields);
-
-    await assertProofAllowed(tx, organizationId, student.id, stage, utr);
-    return { student, stage, amount, utr, paidOn } as const;
-  });
-  const { fileKey } = await storeStudentFile({
-    organizationId,
-    studentId: proof.student.id,
-    file: upload.file,
-    maxBytes: MAX_PAYMENT_PROOF_BYTES,
-  });
-  return savePaymentProof(organizationId, userId, upload, { ...proof, fileKey }).catch(async (error: unknown) => {
-    await removeStoredFile(fileKey);
-    throw error;
-  });
-};
-
-const savePaymentProof = (
-  organizationId: string,
-  userId: string,
-  upload: ParsedUpload,
-  { student, stage, amount, utr, paidOn, fileKey }: {
-    student: { id: string };
-    stage: "REGISTRATION" | "REMAINING";
-    amount: number;
-    utr: string;
-    paidOn: Date;
-    fileKey: string;
-  },
-) =>
-  tenantTransaction(organizationId, async (tx) => {
-    // Two uploads at once must not both create the first payment for this stage.
-    await lockStudentPayments(tx, organizationId, student.id);
-    await assertProofAllowed(tx, organizationId, student.id, stage, utr);
-    const existing = await tx.payment.findFirst({
-      where: { organizationId, studentId: student.id, stage },
-      orderBy: { attemptNo: "desc" },
-      select: { id: true, attemptNo: true, status: true },
-    });
-    const data = paymentProofResubmissionData({
-      amount,
-      paidOn,
-      utr,
-      proofFileKey: fileKey,
-    });
-    const payment =
-      existing && existing.status !== "VERIFIED"
-        ? await tx.payment.update({
-            where: { id: existing.id },
-            data,
-            select: {
-              id: true,
-              stage: true,
-              amount: true,
-              amountPaid: true,
-              paidOn: true,
-              utr: true,
-              attemptNo: true,
-              status: true,
-              remarks: true,
-              verifiedAt: true,
-              createdAt: true,
-              proofFileKey: true,
-            },
-          })
-        : await tx.payment.create({
-            data: {
-              organizationId,
-              studentId: student.id,
-              stage,
-              attemptNo: (existing?.attemptNo ?? 0) + 1,
-              ...data,
-            },
-            select: {
-              id: true,
-              stage: true,
-              amount: true,
-              amountPaid: true,
-              paidOn: true,
-              utr: true,
-              attemptNo: true,
-              status: true,
-              remarks: true,
-              verifiedAt: true,
-              createdAt: true,
-              proofFileKey: true,
-            },
-          });
-    await tx.paymentProof.create({ data: { organizationId, paymentId: payment.id, storageKey: fileKey, fileName: upload.fileName, mimeType: upload.mimeType, sizeBytes: upload.file.length, uploadedById: userId } });
-    await notifyRole(tx, organizationId, "ACCOUNTS", "payment.registration_proof_uploaded", {
-      paymentId: payment.id,
-      studentId: student.id,
-      message: "A student uploaded a payment proof. Open Payments to review it.",
-    });
-    return mapPayment(payment);
-  });
 
 export const getStudentFile = (
   organizationId: string,

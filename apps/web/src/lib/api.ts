@@ -467,11 +467,6 @@ export const studentsApi = {
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),
   getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
-  createPaymentLink: (studentId: string, amount: number) =>
-    apiRequest(`/api/organization/students/${studentId}/payment-links`, {
-      method: "POST",
-      body: { amount },
-    }),
   updatePaymentLink: (studentId: string, linkId: string, action: "check" | "cancel") =>
     apiRequest(`/api/organization/students/${studentId}/payment-links/${linkId}/${action}`, {
       method: "POST",

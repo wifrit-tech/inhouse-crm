@@ -81,6 +81,19 @@ const STAFF_PAGES: Record<string, PageRule> = {
     allPermissions: ["consultancy:cancelled", "consultancy:statement"],
     internalOnly: true,
   },
+  "/documents": {
+    allPermissions: ["documents:read"],
+    internalOnly: true,
+  },
+  // The Admission portal is open here otherwise, but these two pages need the permission.
+  "/admission-cell": {
+    allPermissions: ["admission-cell:read"],
+    internalOnly: true,
+  },
+  "/admission-portal/admission-cell": {
+    allPermissions: ["admission-cell:read"],
+    internalOnly: true,
+  },
   "/payments": {
     permissions: ["payments:read", "payments:verify"],
     internalOnly: true,
@@ -194,9 +207,34 @@ export function canUseConsultancy(
   );
 }
 
+/** Any role with the permission, Admission staff too. The API decides whose students each person sees. */
+export function canUseDocuments(
+  { session }: Pick<Access, "session">,
+  ...permissions: string[]
+): boolean {
+  if (session?.workspaceType !== "INTERNAL") return false;
+  return (
+    isOrgAdmin(session) ||
+    ["documents:read", ...permissions].every(
+      (permission) => (session.permissions[permission] ?? "NONE") !== "NONE",
+    )
+  );
+}
+
+/** Any role with the permission, Admission staff too. The API decides whose applications each person sees. */
+export function canUseAdmissionCell({ session }: Pick<Access, "session">): boolean {
+  if (session?.workspaceType !== "INTERNAL") return false;
+  return (
+    isOrgAdmin(session) ||
+    (session.permissions["admission-cell:read"] ?? "NONE") !== "NONE"
+  );
+}
+
 /** The name shown on the roles screens. Other permissions are shown by their code. */
 export function permissionLabel(permission: string): string {
   if (permission === "leads:clash-view") return "Clash Leads: View";
+  if (permission === "documents:export") return "Documents: Export";
+  if (permission === "admission-cell:read") return "Admission Cell: View";
   const consultancyLabel = CONSULTANCY_PERMISSION_LABELS[permission];
   if (consultancyLabel) return `Consultancy: ${consultancyLabel}`;
   const batchLabel = BATCH_PERMISSION_LABELS[permission];

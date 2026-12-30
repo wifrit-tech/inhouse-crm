@@ -1,7 +1,10 @@
 import { PASSWORD_MIN_LENGTH } from "@crm/shared";
 import swaggerJSDoc, { type Options } from "swagger-jsdoc";
+import { admissionCellPaths } from "./swagger-admission-cell.js";
 import { batchPaths } from "./swagger-batches.js";
 import { consultancyPaths } from "./swagger-consultancy.js";
+import { documentPaths } from "./swagger-documents.js";
+import { paymentPaths } from "./swagger-payments.js";
 
 type Schema = Record<string, unknown>;
 type Responses = Record<string, unknown>;
@@ -4673,11 +4676,14 @@ apiDoc.paths["/api/organization/colleges/{id}/employees/{employeeId}"] = {
   }),
 };
 
-Object.assign(apiDoc.paths, batchPaths, consultancyPaths);
+Object.assign(apiDoc.paths, admissionCellPaths, batchPaths, consultancyPaths, documentPaths, paymentPaths);
 
 const tagForPath = (path: string) => {
   if (path.startsWith("/api/organization/batches")) return "Batches";
   if (path.startsWith("/api/organization/consultancy")) return "Consultancy";
+  if (path.startsWith("/api/organization/documents")) return "Documents";
+  if (path.startsWith("/api/organization/admission-cell")) return "Admission Cell";
+  if (path.startsWith("/api/organization/payments") || path.includes("registration-payment") || path.includes("payment-links")) return "Payments";
   if (path.startsWith("/api/organization/colleges")) return "Colleges";
   if (path.startsWith("/api/webhooks/")) return "Webhooks";
   if (path.startsWith("/api/platform/auth")) return "Platform Authentication";

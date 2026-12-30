@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CONSULTANCY_PERMISSIONS } from "@crm/shared";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
-import { allow, call, fee, inOrg, orgA, request, students, users, type Who } from "./consultancy-test-setup.js";
+import { allow, call, fee, inOrg, orgA, paymentBody, request, students, users, type Who } from "./consultancy-test-setup.js";
 import { indiaToday } from "./fees.js";
 import { lockUtr } from "./utr.js";
 
@@ -21,14 +21,8 @@ test("Cons Fee", async (t) => {
   const storage = useFakeCloudinary(t);
   const ledgerId = (await call("admin", "POST", "/ledgers", { name: "Main", bankAccount: "Test Bank 0001" })).json.data.id;
   const otherLedgerId = (await call("admin", "POST", "/ledgers", { name: "Second" })).json.data.id;
-  /** Sends the form as the screen does. A field that is undefined is left out. */
-  const pay = async (who: Who, name: Name, fields: Record<string, string | undefined> = {}, files: File[] = []) => {
-    const form = new FormData();
-    const values = { paidOn: indiaToday(), amount: "1000", ledgerId, mode: "CASH", currentDues: fields.currentDues ?? String(await dues(name)), requestId: randomUUID(), ...fields };
-    for (const [key, value] of Object.entries(values)) if (value !== undefined) form.append(key, value);
-    for (const item of files) form.append("files", item);
-    return call(who, "POST", path(name, "payments"), form);
-  };
+  const pay = async (who: Who, name: Name, fields: Record<string, string | undefined> = {}, files?: File[]) =>
+    call(who, "POST", path(name, "payments"), paymentBody({ ledgerId, currentDues: fields.currentDues ?? String(await dues(name)), ...fields }, files));
   const refused = async (result: ReturnType<typeof pay>, status: number, code: string) => {
     const { status: actual, json } = await result;
     assert.deepEqual([actual, json?.error], [status, code], JSON.stringify(json));
@@ -66,8 +60,8 @@ test("Cons Fee", async (t) => {
       studentId: students.mine, registrationId: `REG-${students.mine.slice(0, 8)}`, fullName: "Student mine", fatherName: "Father mine",
       country: "Kazakhstan, Russia", college: "Samara University, Kazan University", hasPhoto: false,
     });
-    assert.deepEqual(form.fee, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000" });
-    assert.deepEqual([form.feeName, form.blocked, form.today], ["Consultancy Fee", null, indiaToday()]);
+    assert.deepEqual(form.fee, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000", chequesPending: "0" });
+    assert.deepEqual([form.feeName, form.blocked, form.today, form.now.slice(0, 10), form.receivedBy], ["Consultancy Fee", null, indiaToday(), indiaToday(), "admin"]);
     assert.deepEqual(form.ledgers, [{ id: ledgerId, name: "Main", bankAccount: "Test Bank 0001", company: null }]);
   });
 
@@ -82,13 +76,14 @@ test("Cons Fee", async (t) => {
   });
 
   await t.test("saves the payment with its receipt number, and reduces the dues", async () => {
-    const { status, json } = await pay("counsellor", "mine", { amount: "1000.50", mode: "UPI", utr: " UTR 1001 ", narration: "First part", paidOn: "2026-08-05" }, [file(), file(PNG, "Second.PNG")]);
+    const { status, json } = await pay("counsellor", "mine", { amount: "1000.50", mode: "UPI", utr: " UTR 1001 ", narration: "First part", paidAt: "2026-08-05T00:15", receivedBy: " Front Desk " }, [file(), file(PNG, "Second.PNG")]);
     assert.equal(status, 201, JSON.stringify(json));
-    assert.deepEqual({ ...json.data, entryId: "" }, { entryId: "", receiptNo: "CF-000001", amount: "1000.5", concession: null, fileCount: 2, dues: "78999.5" });
+    assert.deepEqual({ ...json.data, entryId: "" }, { entryId: "", receiptNo: "CF-000001", amount: "1000.5", concession: null, fileCount: 2, chequeStatus: null, dues: "78999.5" });
     const [saved] = await entries("mine");
     assert.deepEqual(
-      [saved.id, saved.entryDate.toISOString().slice(0, 10), saved.particulars, saved.mode, saved.utr, saved.narration, saved.ledgerId, saved.createdById],
-      [json.data.entryId, "2026-08-05", "Consultancy Fee", "UPI", "UTR1001", "First part", ledgerId, users.counsellor.id],
+      [saved.id, saved.entryDate.toISOString().slice(0, 10), saved.particulars, saved.mode, saved.utr, saved.narration, saved.ledgerId, saved.createdById, saved.receivedBy, saved.paidAt.toISOString()],
+      // Just after midnight in India is still the day before in UTC.
+      [json.data.entryId, "2026-08-05", "Consultancy Fee", "UPI", "UTR1001", "First part", ledgerId, users.counsellor.id, "Front Desk", "2026-08-04T18:45:00.000Z"],
     );
     const receivable = (await call("admin", "GET", "/receivables")).json.data.find(({ studentId }: any) => studentId === students.mine);
     assert.deepEqual([receivable.paid, receivable.dues], ["11000.5", "78999.5"]);
@@ -133,13 +128,13 @@ test("Cons Fee", async (t) => {
 
   await t.test("a double click saves one payment and keeps one set of files", async () => {
     const before = storage.files.size, requestId = randomUUID();
-    const results = await Promise.all([1, 2, 3].map(() => pay("admin", "mine", { requestId, currentDues: "78999.5", amount: "999.50", mode: "CARD", utr: "CARD-1" }, [file()])));
+    const results = await Promise.all([1, 2, 3].map(() => pay("admin", "mine", { requestId, currentDues: "78999.5", amount: "999.50", mode: "CARD", approvalNumber: "CARD1" }, [file()])));
     assert.deepEqual(results.map(({ status }) => status), [201, 201, 201], JSON.stringify(results));
     assert.deepEqual([...new Set(results.map(({ json }) => json.data.receiptNo))], ["CF-000002"]);
     assert.equal(await dues("mine"), "78000");
     assert.equal(storage.files.size, before + 1);
     // Sent once more later, for example after a lost connection.
-    assert.equal((await pay("admin", "mine", { requestId, currentDues: "78999.5", amount: "999.50", mode: "CARD", utr: "CARD-1" })).json.data.receiptNo, "CF-000002");
+    assert.equal((await pay("admin", "mine", { requestId, currentDues: "78999.5", amount: "999.50", mode: "CARD", approvalNumber: "CARD1" })).json.data.receiptNo, "CF-000002");
     assert.equal((await entries("mine")).length, 2);
     await refused(pay("admin", "others", { requestId }), 409, "REQUEST_ALREADY_USED");
   });
@@ -222,10 +217,11 @@ test("Cons Fee", async (t) => {
   await t.test("wrong input is refused with a message", async () => {
     const tomorrow = new Date(new Date(indiaToday()).getTime() + 86_400_000).toISOString().slice(0, 10);
     const cases: Array<[Record<string, string | undefined>, RegExp]> = [
-      [{ paidOn: tomorrow }, /future/], [{ paidOn: "2026-02-30" }, /date/], [{ paidOn: undefined }, /date/],
+      [{ paidAt: `${tomorrow}T00:00` }, /future/], [{ paidAt: "2026-02-30T10:00" }, /date/], [{ paidAt: "2026-02-20" }, /time/], [{ paidAt: undefined }, /date/],
       [{ amount: "0" }, /amount/], [{ amount: "-5" }, /amount/], [{ amount: "1.234" }, /amount/], [{ amount: "1e3" }, /amount/], [{ amount: undefined }, /amount/],
-      [{ mode: "ONLINE" }, /mode/], [{ mode: "RAZORPAY" }, /mode/], [{ ledgerId: undefined }, /ledger/],
-      ...["UPI", "BANK_TRANSFER", "CHEQUE", "CARD"].map((mode): [Record<string, string>, RegExp] => [{ mode, utr: "  " }, /UTR/]),
+      [{ mode: "ONLINE" }, /mode/], [{ mode: "RAZORPAY" }, /mode/], [{ ledgerId: undefined }, /account/],
+      [{ receivedBy: " " }, /who took/], [{ narration: undefined }, /narration/],
+      ...["UPI", "BANK_TRANSFER"].map((mode): [Record<string, string>, RegExp] => [{ mode, utr: "  " }, /UTR/]),
       [{ narration: "x".repeat(501) }, /500/], [{ requestId: "1" }, /Refresh/], [{ organizationId: orgA }, /Check the form/],
     ];
     for (const [fields, message] of cases) assert.match(await refused(pay("admin", "others", fields), 400, "VALIDATION_ERROR"), message, JSON.stringify(fields));

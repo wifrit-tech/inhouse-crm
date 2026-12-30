@@ -69,10 +69,21 @@ export interface CancelledStudent extends ConsultancyPerson {
 export interface CancelledSummary { total: number; paid: number; unpaid: number; receivedAmount: string; duesAmount: string }
 export interface ReceivableSummary { total: number; paid: number; dues: number; totalFees: string; receivedAmount: string; duesAmount: string }
 export interface StudentSummary { total: number; added: number; pending: number; cancelled: number }
-export interface FeeTotals { totalFee: string | null; registration: string; paid: string; concession: string; dues: string | null }
+export interface FeeTotals { totalFee: string | null; registration: string; paid: string; concession: string; dues: string | null;
+  /** Received as cheques that are not cleared. Still part of the dues. */
+  chequesPending: string;
+}
 export interface Ledger { id: string; name: string; bankAccount: string | null; company: string | null }
 export interface ManagedLedger extends Ledger { isActive: boolean; paymentCount: number }
 export const PAYMENT_MODES = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", CHEQUE: "Cheque", CARD: "Card" };
+export type PaymentMode = keyof typeof PAYMENT_MODES;
+export const CARD_TYPES: Record<string, string> = { DEBIT: "Debit Card", CREDIT: "Credit Card", OTHER: "Other Card" };
+export type ChequeStatus = "PENDING" | "CLEARED" | "BOUNCED";
+export const CHEQUE_STATUS: Record<ChequeStatus, { label: string; tone: "amber" | "emerald" | "rose" }> = {
+  PENDING: { label: "Cheque pending", tone: "amber" },
+  CLEARED: { label: "Cheque cleared", tone: "emerald" },
+  BOUNCED: { label: "Cheque bounced", tone: "rose" },
+};
 /** What the Cons Fee screen shows. */
 export interface PaymentFormData {
   student: Pick<ConsultancyPerson, "studentId" | "registrationId" | "fullName" | "fatherName" | "country"> & { college: string | null; hasPhoto: boolean };
@@ -84,8 +95,12 @@ export interface PaymentFormData {
   ledgers: Ledger[];
   /** Today in India. */
   today: string;
+  /** The date and time in India, as a datetime-local field writes it. */
+  now: string;
+  /** The signed-in user, who usually took the payment too. */
+  receivedBy: string;
 }
-export interface SavedPayment { entryId: string; receiptNo: string; amount: string; concession: string | null; fileCount: number; dues: string | null }
+export interface SavedPayment { entryId: string; receiptNo: string; amount: string; concession: string | null; fileCount: number; chequeStatus: ChequeStatus | null; dues: string | null }
 export interface StatementLine {
   id: string;
   type: "REGISTRATION" | "FEE" | "PAYMENT" | "CONCESSION" | "REVERSAL";
@@ -100,7 +115,7 @@ export interface StatementLine {
   /** The money received up to this line. */
   balance: string;
   narration: string | null;
-  mode: keyof typeof PAYMENT_MODES | null;
+  mode: PaymentMode | null;
   paidOnline: boolean;
   ledger: Omit<Ledger, "id"> | null;
   utr: string | null;
@@ -111,6 +126,12 @@ export interface StatementLine {
   canBeReversed: boolean;
   /** Given together with this payment, and not reversed. */
   concession: string | null;
+  /** Empty on payments saved before these details existed. */
+  paidAt: string | null;
+  receivedBy: string | null;
+  senderName: string | null;
+  card: { type: string; last4: string; approvalNumber: string } | null;
+  cheque: { number: string; date: string; bank: string; status: ChequeStatus; statusOn: string | null } | null;
 }
 export interface Statement {
   student: PaymentFormData["student"] & { dateOfBirth: string | null; isCancelled: boolean };
@@ -176,6 +197,8 @@ export const consultancyApi = {
   statement: (studentId: string) => apiRequest(`${BASE}/students/${studentId}/statement`),
   reverse: (studentId: string, entryId: string, body: { reason: string; requestId: string }) =>
     apiRequest(`${BASE}/students/${studentId}/entries/${entryId}/reversal`, { method: "POST", body }),
+  setCheque: (studentId: string, entryId: string, status: "CLEARED" | "BOUNCED") =>
+    apiRequest(`${BASE}/students/${studentId}/payments/${entryId}/cheque`, { method: "PATCH", body: { status } }),
   /** For apiBlob and openBlob. */
   photoPath: (studentId: string) => `${BASE}/students/${studentId}/photo`,
   paymentFilePath: (studentId: string, entryId: string, index: number) => `${BASE}/students/${studentId}/payments/${entryId}/files/${index}`,

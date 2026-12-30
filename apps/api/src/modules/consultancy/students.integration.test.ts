@@ -103,7 +103,7 @@ test("the Student Consultancy List", async (t) => {
 
   await t.test("the verified registration payment is part of the total and is counted once", async () => {
     const { data } = (await call("admin", "GET", `/students/${students.mine}/fee`)).json;
-    assert.deepEqual(data, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000" });
+    assert.deepEqual(data, { totalFee: "90000", registration: "10000", paid: "0", concession: "0", dues: "80000", chequesPending: "0" });
     assert.equal((await call("admin", "PUT", `/students/${students.mine}/fee`, fee("9999.99", "90000"))).status, 409, "below the money received");
     assert.equal((await call("admin", "PUT", `/students/${students.mine}/fee`, fee("85000.50", "80000"))).status, 409, "someone else changed it");
     const lowered = await call("admin", "PUT", `/students/${students.mine}/fee`, fee("85000.50", "90000"));

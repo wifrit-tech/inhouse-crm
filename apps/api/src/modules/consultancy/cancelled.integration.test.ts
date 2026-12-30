@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CONSULTANCY_PERMISSIONS } from "@crm/shared";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
-import { allow, branches, call, fee, ids, inOrg, listed, orgA, orgB, request, students, users, type Who } from "./consultancy-test-setup.js";
-import { indiaToday } from "./fees.js";
+import { allow, branches, call, fee, ids, inOrg, listed, orgA, orgB, paymentBody, request, students, users, type Who } from "./consultancy-test-setup.js";
 
 type Name = keyof typeof students;
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("test image")]);
@@ -26,10 +25,8 @@ test("Cancelled Students", async (t) => {
   const ledgerId = (await call("admin", "POST", "/ledgers", { name: "Main" })).json.data.id;
   const pay = async (name: Name, amount: string, restAsConcession = false, files = 0) => {
     const { dues } = (await data(path(name, "payment-form"))).fee;
-    const form = new FormData();
-    for (const [key, value] of Object.entries({ paidOn: indiaToday(), amount, ledgerId, mode: "CASH", currentDues: dues ?? "0", requestId: randomUUID(), restAsConcession: String(restAsConcession) })) form.append(key, value);
-    for (let i = 0; i < files; i += 1) form.append("files", new File([new Uint8Array(PNG)], "slip.png"));
-    return call("admin", "POST", path(name, "payments"), form);
+    const slips = Array.from({ length: files }, () => new File([new Uint8Array(PNG)], "slip.png"));
+    return call("admin", "POST", path(name, "payments"), paymentBody({ amount, ledgerId, currentDues: dues ?? "0", restAsConcession: String(restAsConcession) }, slips));
   };
   // mine: 90,000 in total, 10,000 registration and 30,000 paid. others: 50,000, of which 20,000 paid and 30,000 conceded.
   for (const [name, total] of [["mine", "90000"], ["others", "50000"]] as const) assert.equal((await call("admin", "PUT", path(name, "fee"), fee(total, null))).status, 200);
@@ -123,7 +120,7 @@ test("Cancelled Students", async (t) => {
     refused(await pay("mine", "1000"), 409, "REGISTRATION_CANCELLED");
     refused(await call("admin", "PUT", path("mine", "fee"), fee("95000", "90000")), 409, "REGISTRATION_CANCELLED");
     refused(await call("admin", "POST", path("mine", `entries/${payment.json.data.entryId}/reversal`), { reason: "x", requestId: randomUUID() }), 409, "REGISTRATION_CANCELLED");
-    refused(await call("counsellor", "POST", `/api/organization/students/${students.mine}/payment-links`, { amount: 5000 }), 409, "REGISTRATION_CANCELLED");
+    refused(await call("counsellor", "POST", `/api/organization/students/${students.mine}/payment-links`, { amount: 5000 }), 410, "PAYMENT_LINKS_CLOSED");
     const { student, lines } = await data(path("mine", "statement"));
     assert.equal(student.isCancelled, true);
     assert.deepEqual(lines.filter(({ debit }: any) => debit).map(({ debit, transNo }: any) => [debit, transNo]), [["10000", null], ["30000", payment.json.data.receiptNo]]);

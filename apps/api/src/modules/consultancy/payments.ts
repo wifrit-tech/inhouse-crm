@@ -1,42 +1,24 @@
-import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
-import { hasOpenPaymentLink, lockStudentPayments } from "../payments/link-service.js";
+import { hasOpenPaymentLink } from "../payments/link-service.js";
+import { hasOpenAttempt, lockStudentPayments } from "../payments/registration-fee.js";
 import { hasSubmittedPaymentProof } from "../payments/service.js";
 import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
-import { amount, indiaToday, readFeeTotals, rupees } from "./fees.js";
+import { isChequeUsed } from "./cheques.js";
+import { indiaToday, readFeeTotals, rupees } from "./fees.js";
 import { activeLedgers } from "./ledgers.js";
+import { notifyPaymentChange } from "./notices.js";
+import { detailColumns, indiaNow, type PaymentInput } from "./payment-input.js";
 import { findStudentPhoto } from "./photo.js";
 import { readStudentDetails } from "./student-list.js";
 import { MAX_FILE_BYTES } from "./upload.js";
-import { cleanUtr, isUtrInConsultancy, isUtrInRegistration, lockUtr } from "./utr.js";
+import { isUtrInConsultancy, isUtrInRegistration, lockUtr } from "./utr.js";
 
 type Tx = Prisma.TransactionClient;
 export const FEE_NAME = "Consultancy Fee";
-
-const stale = "The form could not be read. Refresh the page and try again.";
-/** The fields of the Cons Fee form. They arrive as text beside the files, and the messages are shown to the user. */
-export const paymentSchema = z
-  .object({
-    paidOn: z.string("Choose the payment date.").date("Choose the payment date.").refine((day) => day <= indiaToday(), "The payment date cannot be in the future."),
-    amount: z.string("Enter the pay amount.").trim()
-      .refine((value) => amount.safeParse(value).success && Number(value) > 0, "Enter a pay amount above zero, with at most 8 digits and 2 decimals."),
-    /** Gives whatever is still due after this payment as a concession. */
-    restAsConcession: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-    ledgerId: z.string("Choose a ledger.").min(1, "Choose a ledger.").max(64),
-    mode: z.enum(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE", "CARD"], "Choose the payment mode."),
-    utr: z.string().max(100, "The UTR can have up to 100 characters.").default("").transform(cleanUtr),
-    narration: z.string().trim().max(500, "The narration can have up to 500 characters.").default(""),
-    /** The dues the form showed. If they changed meanwhile, the user must look again. */
-    currentDues: z.string(stale).refine((value) => amount.safeParse(value).success, stale),
-    /** Created once per opened form, so a double click is saved only once. */
-    requestId: z.string(stale).uuid(stale),
-  })
-  .strict()
-  .refine(({ mode, utr }) => mode === "CASH" || utr, { message: "Enter the UTR number. Only cash payments can be saved without it.", path: ["utr"] });
-export type PaymentInput = z.infer<typeof paymentSchema>;
+const PROOF_NAMES = { UPI: "the screenshot of the UPI payment", BANK_TRANSFER: "the bank receipt", CARD: "the card slip", CHEQUE: "a photo of the cheque" } as const;
 
 export const receiptNo = (receiptNumber: number) => `CF-${String(receiptNumber).padStart(6, "0")}`;
 
@@ -47,18 +29,23 @@ export const receiptNo = (receiptNumber: number) => `CF-${String(receiptNumber).
  */
 const readPaymentState = async (tx: Tx, organizationId: string, student: { id: string; cancelledAt: Date | null }) => {
   const linkOpen = await hasOpenPaymentLink(tx, organizationId, student.id);
+  const attemptOpen = await hasOpenAttempt(tx, organizationId, student.id);
   const waiting = await tx.payment.findMany({
     where: { organizationId, studentId: student.id, stage: "REGISTRATION", status: "PENDING" },
     select: { amount: true, proofFileKey: true },
   });
   const fee = await readFeeTotals(tx, organizationId, student.id);
+  /** What may still be collected. Pending cheques are left out, so their money is not collected twice. */
+  const collectable = fee.dues?.minus(fee.chequesPending) ?? null;
   const blocked = student.cancelledAt ? { code: "REGISTRATION_CANCELLED", message: "This registration is cancelled, so payments cannot be added." }
     : !fee.dues ? { code: "FEE_NOT_ADDED", message: "Add this student's total fee on the Student Consultancy List first." }
     : linkOpen ? { code: "PAYMENT_LINK_ACTIVE", message: "This student has an open online link for the registration fee. Wait until it is paid, or ask the counsellor to cancel it." }
+    : attemptOpen ? { code: "PAYMENT_IN_PROGRESS", message: "This student is paying the registration fee online right now. Wait until that payment is finished, at most one hour." }
     : waiting.some(hasSubmittedPaymentProof) ? { code: "PAYMENT_PROOF_UNDER_REVIEW", message: "This student's registration payment is waiting for review. Accounts must approve or reject it first, because it changes the dues." }
     : !fee.dues.greaterThan(0) ? { code: "NOTHING_DUE", message: "Nothing is due. This student's fee is settled." }
+    : !collectable!.greaterThan(0) ? { code: "CHEQUES_PENDING", message: "Pending cheques already cover the dues. Mark them cleared or bounced on the statement first." }
     : null;
-  return { fee, blocked };
+  return { fee, collectable, blocked };
 };
 
 /** Everything the Cons Fee screen shows. */
@@ -72,6 +59,9 @@ export const paymentForm = (user: ConsultancyUser, studentId: string) =>
       ...(await readPaymentState(tx, organizationId, student)),
       ledgers: await activeLedgers(tx, organizationId),
       today: indiaToday(),
+      now: indiaNow(),
+      /** Most payments are entered by the person who took them. */
+      receivedBy: (await tx.user.findFirst({ where: { id: user.userId, organizationId }, select: { name: true } }))?.name ?? "",
     };
   });
 
@@ -79,7 +69,7 @@ export const paymentForm = (user: ConsultancyUser, studentId: string) =>
 const findSaved = async (tx: Tx, organizationId: string, studentId: string, requestId: string) => {
   const entry = await tx.consultancyEntry.findFirst({
     where: { organizationId, requestId, type: "PAYMENT" },
-    select: { id: true, studentId: true, receiptNumber: true, amount: true, fileKeys: true },
+    select: { id: true, studentId: true, receiptNumber: true, amount: true, fileKeys: true, chequeStatus: true },
   });
   if (!entry) return null;
   if (entry.studentId !== studentId) throw new ApiError(409, "REQUEST_ALREADY_USED", "This form was already used. Close it, open it again and save.");
@@ -90,6 +80,7 @@ const findSaved = async (tx: Tx, organizationId: string, studentId: string, requ
     amount: entry.amount,
     concession: concession?.amount ?? null,
     fileCount: entry.fileKeys.length,
+    chequeStatus: entry.chequeStatus,
     dues: (await readFeeTotals(tx, organizationId, studentId)).dues,
   };
 };
@@ -98,27 +89,36 @@ const findSaved = async (tx: Tx, organizationId: string, studentId: string, requ
 const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, input: PaymentInput) => {
   const { organizationId } = user;
   const student = await findConsultancyStudent(tx, user, studentId);
-  const { fee, blocked } = await readPaymentState(tx, organizationId, student);
+  const { fee, collectable, blocked } = await readPaymentState(tx, organizationId, student);
   if (blocked) throw new ApiError(409, blocked.code, blocked.message);
 
-  const dues = fee.dues!, paid = new Prisma.Decimal(input.amount);
+  const dues = fee.dues!, open = collectable!, paid = new Prisma.Decimal(input.amount);
   if (!dues.equals(input.currentDues))
     throw new ApiError(409, "DUES_CHANGED", `The dues changed while this form was open. ${rupees(dues)} is due now. Check the amount and save again.`);
-  if (paid.greaterThan(dues))
-    throw new ApiError(409, "AMOUNT_ABOVE_DUES", `The pay amount cannot be more than the dues of ${rupees(dues)}.`);
+  if (paid.greaterThan(open))
+    throw new ApiError(409, "AMOUNT_ABOVE_DUES", fee.chequesPending.greaterThan(0)
+      ? `The pay amount cannot be more than ${rupees(open)}, because cheques of ${rupees(fee.chequesPending)} are still pending.`
+      : `The pay amount cannot be more than the dues of ${rupees(dues)}.`);
 
   // Holding the row stops the ledger from being deactivated until this payment is saved.
   const ledger = await tx.$queryRaw<unknown[]>`
     SELECT 1 FROM "ConsultancyLedger" WHERE "id" = ${input.ledgerId} AND "organizationId" = ${organizationId} AND "isActive" FOR SHARE`;
   if (!ledger.length) throw new ApiError(409, "LEDGER_NOT_ACTIVE", "This ledger is not active. Choose another one.");
 
-  if (input.utr) {
+  if (input.mode === "CHEQUE" && (await isChequeUsed(tx, organizationId, studentId, input.chequeNumber, input.chequeBank)))
+    throw new ApiError(409, "CHEQUE_ALREADY_USED", "This cheque is already saved. Check the cheque number and the bank.");
+  if (input.mode === "CARD" && (await tx.consultancyEntry.findFirst({
+    where: { organizationId, type: "PAYMENT", reversedAt: null, cardLast4: input.cardLast4, approvalNumber: { equals: input.approvalNumber, mode: "insensitive" } },
+    select: { id: true },
+  })))
+    throw new ApiError(409, "APPROVAL_ALREADY_USED", "This card payment is already saved. Check the approval number and the last 4 digits.");
+  if ("utr" in input) {
     if (await isUtrInConsultancy(tx, organizationId, input.utr))
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR is already used for another consultancy payment. Check the number.");
     if (await isUtrInRegistration(tx, organizationId, input.utr))
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR is already used for a registration payment. Check the number.");
   }
-  return input.restAsConcession ? dues.minus(paid) : new Prisma.Decimal(0);
+  return input.restAsConcession ? open.minus(paid) : new Prisma.Decimal(0);
 };
 
 /** The number is taken in the payment's own transaction, so a refused payment leaves no gap. */
@@ -134,30 +134,28 @@ const savePayment = (user: ConsultancyUser, studentId: string, input: PaymentInp
   tenantTransaction(user.organizationId, async (tx) => {
     const { organizationId, userId } = user;
     await lockStudentPayments(tx, organizationId, studentId);
-    const saved = await findSaved(tx, organizationId, studentId, input.requestId);
-    if (saved) return { saved, isNew: false };
-    if (input.utr) await lockUtr(tx, organizationId, input.utr);
+    const earlier = await findSaved(tx, organizationId, studentId, input.requestId);
+    if (earlier) return { saved: earlier, isNew: false };
+    if ("utr" in input) await lockUtr(tx, organizationId, input.utr);
     const concession = await checkPayment(tx, user, studentId, input);
 
     const receiptNumber = await nextReceiptNumber(tx, organizationId);
     const entry = {
       organizationId,
       studentId,
-      entryDate: new Date(input.paidOn),
       requestId: input.requestId,
       createdById: userId,
     };
+    const details = detailColumns(input), isCheque = input.mode === "CHEQUE";
     const payment = await tx.consultancyEntry.create({
       data: {
         ...entry,
+        ...details,
         type: "PAYMENT",
         particulars: FEE_NAME,
         amount: input.amount,
-        narration: input.narration || null,
         receiptNumber,
-        mode: input.mode,
         ledgerId: input.ledgerId,
-        utr: input.utr || null,
         fileKeys,
       },
       select: { id: true },
@@ -168,22 +166,30 @@ const savePayment = (user: ConsultancyUser, studentId: string, input: PaymentInp
     });
     if (concession.greaterThan(0)) {
       const { id } = await tx.consultancyEntry.create({
-        data: { ...entry, type: "CONCESSION", particulars: "Concession", amount: concession, narration: `Rest amount concession with ${receiptNo(receiptNumber)}` },
+        data: { ...entry, entryDate: details.entryDate, type: "CONCESSION", particulars: "Concession", amount: concession, narration: `Rest amount concession with ${receiptNo(receiptNumber)}` },
         select: { id: true },
       });
       await tx.auditLog.create({
         data: { ...audit, action: "consultancy.concession_given", metadata: { entryId: id, receiptNo: receiptNo(receiptNumber), amount: concession.toFixed(2) } },
       });
     }
-    await tx.consultancyAccount.update({
-      where: { studentId_organizationId: { studentId, organizationId } },
-      data: { paidTotal: { increment: input.amount }, concessionTotal: { increment: concession } },
-    });
-    return { saved: (await findSaved(tx, organizationId, studentId, input.requestId))!, isNew: true };
+    // A cheque is money only after the bank has cleared it.
+    if (!isCheque)
+      await tx.consultancyAccount.update({
+        where: { studentId_organizationId: { studentId, organizationId } },
+        data: { paidTotal: { increment: input.amount }, concessionTotal: { increment: concession } },
+      });
+    const saved = (await findSaved(tx, organizationId, studentId, input.requestId))!;
+    const received = isCheque
+      ? `cheque ${input.chequeNumber} of ${rupees(saved.amount)} received (${saved.receiptNo}). It counts as paid after the bank clears it.`
+      : `consultancy payment of ${rupees(saved.amount)} received (${saved.receiptNo}).${concession.greaterThan(0) ? ` Concession ${rupees(concession)}.` : ""} ${rupees(saved.dues!)} is due now.`;
+    await notifyPaymentChange(tx, organizationId, studentId, isCheque ? "consultancy.cheque_received" : "consultancy.payment_added",
+      { forStudent: `Your ${received}`, forStaff: received });
+    return { saved, isNew: true };
   }).catch((error: unknown) => {
     // The lock and the check come first, so this is only the last line of defence.
     if ((error as { code?: string }).code === "P2002")
-      throw new ApiError(409, "UTR_ALREADY_USED", "This UTR or form was already used. Refresh the page and check the student's dues.");
+      throw new ApiError(409, "PAYMENT_ALREADY_SAVED", "This UTR, cheque, card payment or form was already used. Refresh the page and check the student's statement.");
     throw error;
   });
 
@@ -194,7 +200,11 @@ export const collectPayment = async (user: ConsultancyUser, studentId: string, i
   const earlier = await tenantTransaction(organizationId, async (tx) => {
     await findConsultancyStudent(tx, user, studentId);
     const saved = await findSaved(tx, organizationId, studentId, input.requestId);
-    if (!saved) await checkPayment(tx, user, studentId, input);
+    if (!saved) {
+      await checkPayment(tx, user, studentId, input);
+      if (input.mode !== "CASH" && !files.length)
+        throw new ApiError(400, "FILE_REQUIRED", `Add ${PROOF_NAMES[input.mode]}. Only cash can be saved without a file.`);
+    }
     return saved;
   });
   if (earlier) return earlier;

@@ -6,7 +6,9 @@ import { asyncRoute } from "../admissions/route-support.js";
 import { sendStoredFile } from "../student/stored-file.js";
 import { consultancyUser, consultancyUserWithAny, STATEMENT_ACCESS } from "./access.js";
 import { addLedger, changeLedger, ledgerChangeSchema, listLedgers, newLedgerSchema } from "./ledgers.js";
-import { collectPayment, findPaymentFile, paymentForm, paymentSchema } from "./payments.js";
+import { chequeStatusSchema, setChequeStatus } from "./cheques.js";
+import { collectPayment, findPaymentFile, paymentForm } from "./payments.js";
+import { paymentSchema } from "./payment-input.js";
 import { sendStudentPhoto } from "./photo.js";
 import { reversalSchema, reverseEntry } from "./reversal.js";
 import { getStatement } from "./statement.js";
@@ -98,6 +100,17 @@ export const addPaymentRoutes = (router: Router) => {
       const parsed = reversalSchema.safeParse(req.body);
       if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Write a reason of up to 500 characters.");
       sendResponse(res, 201, "Entry reversed.", await reverseEntry(user, String(req.params.studentId), String(req.params.entryId), parsed.data));
+    }),
+  );
+
+  router.patch(
+    "/students/:studentId/payments/:entryId/cheque",
+    withTenant(PAGE),
+    asyncRoute(async (req, res) => {
+      const user = await consultancyUser(req, "consultancy:collect");
+      const parsed = chequeStatusSchema.safeParse(req.body);
+      if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Choose Cleared or Bounced.");
+      sendResponse(res, 200, "Cheque saved.", await setChequeStatus(user, String(req.params.studentId), String(req.params.entryId), parsed.data.status));
     }),
   );
 

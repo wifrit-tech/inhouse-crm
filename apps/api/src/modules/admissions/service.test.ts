@@ -48,7 +48,7 @@ test("admission employee query is tenant-scoped, college-scoped, and payment-ver
   const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false, search: "REG-1" }) as any;
   assert.equal(where.organizationId, "org-a");
   assert.deepEqual(where.AND, [officerAccess("employee-a")], "searching keeps the access rule");
-  assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
+  assert.deepEqual(where.student.registrationCompletedAt, { not: null });
   assert.equal(where.OR[0]?.student?.OR[1]?.registrationId?.contains, "REG-1");
   assert.deepEqual(where.OR[1], { college: { name: { contains: "REG-1", mode: "insensitive" } } });
   assert.equal(JSON.stringify(where).includes("org-b"), false);
@@ -58,7 +58,7 @@ test("admission overview covers the officer's own and unassigned applications at
   const where = buildAdmissionOverviewWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
   assert.equal(where.organizationId, "org-a");
   assert.deepEqual(where.AND, [officerAccess("employee-a")]);
-  assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
+  assert.deepEqual(where.student.registrationCompletedAt, { not: null });
 });
 
 test("users with organization-wide assignment permission can see unassigned applications and their assigned applications", () => {
@@ -110,19 +110,9 @@ test("update lookup requires the AdmissionApplication ID and rejects a Student I
   assert.equal(where.studentId, undefined);
 });
 
-test("unverified-payment students are excluded from employee admission queries", () => {
+test("students whose registration fee is not complete are excluded from employee admission queries", () => {
   const where = buildAdmissionApplicationWhere({ organizationId: "org-a", userId: "employee-a", isAdmin: false }) as any;
-  assert.deepEqual(where.student.payments, { some: { stage: "REGISTRATION", status: "VERIFIED" } });
-  const paymentRule = where.student.payments.some;
-  const students = [
-    { id: "verified-student", payments: [{ stage: "REGISTRATION", status: "VERIFIED" }] },
-    { id: "pending-student", payments: [{ stage: "REGISTRATION", status: "PENDING" }] },
-    { id: "other-stage-student", payments: [{ stage: "TUITION", status: "VERIFIED" }] },
-  ];
-  const visibleStudentIds = students
-    .filter((student) => student.payments.some((payment) => payment.stage === paymentRule.stage && payment.status === paymentRule.status))
-    .map(({ id }) => id);
-  assert.deepEqual(visibleStudentIds, ["verified-student"]);
+  assert.deepEqual(where.student.registrationCompletedAt, { not: null });
 });
 
 test("an employee's college list is organization-scoped and returns only current access rows", () => {
