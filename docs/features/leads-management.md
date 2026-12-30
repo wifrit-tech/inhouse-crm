@@ -1,6 +1,39 @@
 # Lead Management
 **Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** leads
 
+### Lead Dashboard and call responses (2026-12-28)
+- The Lead Manager's home page (`/`) reads `GET /api/crm/leads/dashboard` (`reports:read`, record scope applied; filters: dates up to 366 days, branch, source, campaign). It is separate from `/stats`, which is unchanged and still counts days in UTC.
+- The dashboard screen has no filters (removed 2026-12-29) and calls the API without any; the API still accepts them, and the Leads page keeps its own.
+- Leads by Status is a column chart (`StatusChart`) with one fixed colour per status; a new status needs a colour in `STATUS_COLORS`.
+- Leads by Source is a ring chart (`SourceChart`) with fixed colours in `SOURCE_COLORS`; leads without a source are grey and have no link.
+- `leadViewWhere` in `service.ts` defines every list. The dashboard counts and `GET /api/crm/leads?view=` both use it, so numbers and lists match. All counts are leads, not follow-ups.
+
+| View | Rule |
+|---|---|
+| `UNTOUCHED` | Status NEW, no call result, no note |
+| `NOT_PICKED` | Open lead whose latest call result is Switch Off, Not Reachable, Not Answering or Incoming Not Available |
+| `INTERESTED` / `NOT_SURE` | Status QUALIFIED / NOT_SURE |
+| `NOT_INTERESTED` | Status LOST or INVALID |
+| `REMINDER_TODAY` | Pending follow-up later today, India time |
+| `OVERDUE` | Open lead with a past PENDING or MISSED follow-up and no later pending one |
+| `REGISTERED` / `CANCELLED` | Active student registration / only cancelled registrations |
+| `REFERRAL` | Source REFERRAL. Who referred the lead is not stored |
+
+- Registering a student does not change the lead's status, so use `REGISTERED`, not CONVERTED, for registrations.
+- Completing a follow-up with `CALL_PICKUP` accepts `leadResponse`: `INTERESTED` sets QUALIFIED, `NOT_SURE` sets NOT_SURE, `NOT_INTERESTED` sets LOST (needs `lostReason` and `leads:mark-lost`), `CALL_LATER` sets FOLLOW_UP (needs `nextScheduledAt`). The web forms require a response; the API leaves it optional for older clients. An unanswered call keeps QUALIFIED and NOT_SURE.
+- Only PENDING follow-ups can be completed. A MISSED one must be rescheduled first.
+
+### Flexible CSV import (2026-12-28)
+This applies to the import page (`/import/analyze` and `/import/drafts/*`) and replaces the older required-column rules below for it. The single-step `POST /api/crm/leads/import` still requires Phone, Lead Source and Branch.
+- Name, Phone and Source (`LEAD_IMPORT_MANDATORY_FIELDS`) are required in every row and cannot be turned off. An Internal user with `lookups:manage` may add more `requiredFields` through the API.
+- Phone must be a ten-digit Indian mobile number starting with 6 to 9, optionally prefixed by 0 or +91. Email may be blank, but an invalid one fails its row. One message lists every missing, phone and email problem in the row.
+- The page checks all rows right after the upload when the three columns are matched by name. Preview returns the first 50 failed rows as `errorRows`.
+- Preview and confirm return 400 `MAPPING_REQUIRED` when a required field is not mapped.
+- A value that matches nothing, such as an unknown source, state or branch, still fails its row.
+- The lead's source category is taken from the source code when it is one of `LEAD_SOURCE_VALUES`, otherwise `OTHER`.
+- Rows that end early are filled with blanks, and fully blank rows are dropped. Rows with extra cells are still refused.
+- Default lead sources come from `apps/api/src/modules/leads/source-seed.ts`, run when an organization is created. There is no screen to manage them.
+
 ### CSV import format (2026-12-12)
 CSV accepts current template and legacy field headers in any order, normalizes names case-insensitively, and rejects unknown or duplicate field mappings. Phone, Lead Source, and Branch headers and values are required; State is optional and resolves through the existing State relation when supplied, or from an unambiguous Branch. Source, state, and branch cells accept current tenant IDs or names. Active reference rules, branch/state consistency, tenant scoping, and caller branch access continue to apply. Invalid supplied values fail only their row with a field-level error. Error CSV preserves row values and neutralizes formula cells. The 5 MB / 5000-row limits, duplicate modes, and partial success remain unchanged. The lead's separate category field remains the existing `LeadSourceKind` enum and is set to `OTHER` when importing a dynamic source record.
 
@@ -28,7 +61,7 @@ When someone tries to add a lead whose phone or email already exists, no second 
 
 SAAS workspaces keep the plain duplicate check: nothing is recorded, responses have no clash fields, the permission is not offered, and the clash routes return 403.
 
-**Known problem, not caused by Clash Leads:** CSV import refuses every row in both workspace types. The wizard fails with `Unrecognized keys: "areaName", "pincode"` because `createInternalImportLeadSchema` does not list them, and `POST /import` fails with `Unrecognized key: "countryId"` because `createCrmLeadSchema` does not list it. `clash-leads.integration.test.ts` works around the first one.
+**Known problem, not caused by Clash Leads:** the single-step `POST /import` refuses every row with `Unrecognized key: "countryId"`, because `createCrmLeadSchema` does not list it. The import page is not affected.
 
 ### Upload Leads page (2026-12-29, INTERNAL workspaces only)
 `/leads/import` shows an Upload Leads card with Select File, Import and Download Excel Format, and three read-only tables: Lead Source, Branch List and State List. This is a layout change only; the import API and its rules are unchanged.
@@ -39,7 +72,7 @@ SAAS workspaces keep the plain duplicate check: nothing is recorded, responses h
 
 ### Lead Report (2026-12-29, INTERNAL workspaces only)
 `/leads/report` lists leads with filters (source, branch, counsellor, state, status, upload date), a search box, column sorting and pages. All of it runs on the server.
-- Every lead is in exactly one card. Registration Done: an active (not cancelled) student registration, or status CONVERTED. Otherwise Un-Touched: NEW. In Follow-up: CONTACTED, QUALIFIED or FOLLOW_UP. Cancel: LOST or INVALID. Registering a student does not change the lead's own status, so the registration is checked first.
+- Every lead is in exactly one card. Registration Done: an active (not cancelled) student registration, or status CONVERTED. Otherwise Un-Touched: NEW. In Follow-up: CONTACTED, QUALIFIED, NOT_SURE or FOLLOW_UP. Cancel: LOST or INVALID. Registering a student does not change the lead's own status, so the registration is checked first.
 - The cards use the same filters and search as the list. Filters start with Apply; the search starts when typing pauses.
 - Opening it needs `leads:read` and `reports:read`. Which leads are shown follows `leads:read`, so counsellors see only their own. Copy, CSV (Page), Print and Export All need `leads:export`; exports are limited to leads allowed by both permissions. Counsellors have neither `reports:read` nor `leads:export` until an admin gives it.
 - Copy and Print use the rows on the screen. Export All holds every matching lead, up to 50,000 in Excel and 200,000 in CSV.
@@ -67,6 +100,7 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | GET | `/api/crm/leads/:id` | Cookie + `leads:read` | No | Read one visible lead with counsellor, assignment history, and follow-ups. |
 | GET | `/api/crm/leads/assignable-counsellors` | Cookie + `leads:assign` | No | List active counsellors within assignment scope. |
 | GET | `/api/crm/leads/export` | Cookie + `leads:export` | No | Download scoped, formula-sanitized CSV; accepts list filters. |
+| GET | `/api/crm/leads/dashboard` | Cookie + `reports:read` | No | Lead Dashboard counts. |
 | GET | `/api/crm/leads/stats` | Cookie + `leads:read` | No | Summary, status, source, and counsellor statistics. |
 | PATCH | `/api/crm/leads/:id` | Cookie + `leads:update`; LOST also `leads:mark-lost` | Yes | Update fields/status, including LOST with `lostReason`. |
 | PATCH | `/api/crm/leads/bulk/assign` | Cookie + `leads:assign` | Yes | Assign or reassign up to 100 leads. |

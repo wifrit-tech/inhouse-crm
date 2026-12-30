@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -29,8 +29,26 @@ import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
 import { LeadModal } from "@/features/leads/LeadModal";
 import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
+import { LEAD_SOURCES, LEAD_VIEWS, dateRangeQuery, type LeadDashboard } from "@/features/leads/leadViews";
 import type { LeadRecord } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
+
+const filterClass = "h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none";
+
+function FilterSelect({ label, value, onChange, options }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<[string, string]>;
+}) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={filterClass}>
+      {options.map(([id, text]) => (
+        <option key={id} value={id}>{text}</option>
+      ))}
+    </select>
+  );
+}
 
 function LeadsContent() {
   const toast = useToast();
@@ -44,9 +62,23 @@ function LeadsContent() {
   const [stats, setStats] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(params.get("search") || "");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [filters, setFilters] = useState({
+    status: params.get("status") || "",
+    view: params.get("view") || "",
+    source: params.get("source") || "",
+    branchId: params.get("branchId") || "",
+    assignedToId: params.get("assignedToId") || "",
+    from: params.get("from") || "",
+    to: params.get("to") || "",
+  });
+  const [filterOptions, setFilterOptions] = useState<Pick<LeadDashboard, "branches" | "byCounsellor">>({ branches: [], byCounsellor: [] });
+  const canFilterTeam = can("reports:read");
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [total, setTotal] = useState(0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const rangeStart = leads.length ? (page - 1) * pageSize + 1 : 0;
+  const rangeEnd = leads.length ? rangeStart + leads.length - 1 : 0;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -61,22 +93,40 @@ function LeadsContent() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  const listQuery = useMemo(() => {
+    const { from, to, ...rest } = filters;
+    const query = { ...rest, search: search.trim(), ...dateRangeQuery(from, to) };
+    return Object.fromEntries(Object.entries(query).filter(([, value]) => value));
+  }, [filters, search]);
+
+  // Branch and counsellor names come with the dashboard numbers, already limited to visible leads.
+  useEffect(() => {
+    if (!canFilterTeam) return;
+    leadsApi
+      .dashboard()
+      .then((res) => setFilterOptions(unwrapData<LeadDashboard>(res)))
+      .catch(() => {});
+  }, [canFilterTeam]);
+
   const load = useCallback(async (run: LiveRun) => {
     if (run.kind === "load") setLoading(true);
     try {
       const [listRes, statsRes] = await Promise.all([
         leadsApi.list({
           page,
-          limit: 20,
-          search: search.trim() || undefined,
-          status: statusFilter || undefined,
+          limit: pageSize,
+          ...listQuery,
         }),
         leadsApi.stats().catch(() => null),
       ]);
       if (!run.isCurrent()) return;
       const parsed = unwrapList<LeadRecord>(listRes);
       setLeads(parsed.items);
-      setTotalPages(Number(parsed.meta?.totalPages ?? 1));
+      const count = Number(parsed.meta?.total ?? 0);
+      setTotal(count);
+      // Bulk changes can shrink the list, so never stay on an empty last page.
+      const lastPage = Math.max(1, Math.ceil(count / pageSize));
+      if (page > lastPage) setPage(lastPage);
       if (statsRes) {
         const s = unwrapData<Record<string, unknown>>(statsRes) || {};
         setStats((s.summary as Record<string, number>) || (s as Record<string, number>));
@@ -87,7 +137,18 @@ function LeadsContent() {
     } finally {
       if (run.isCurrent()) setLoading(false);
     }
-  }, [page, search, statusFilter, toast]);
+  }, [page, pageSize, listQuery, toast]);
+
+  // The checkboxes only cover the rows on screen, so a new page starts with none selected.
+  const goToPage = (next: number) => {
+    setSelectedIds([]);
+    setPage(next);
+  };
+
+  const changeFilter = (patch: Partial<typeof filters>) => {
+    setFilters((current) => ({ ...current, ...patch }));
+    goToPage(1);
+  };
 
   const reload = useLiveData(load);
 
@@ -148,9 +209,7 @@ function LeadsContent() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter) qs.set("status", statusFilter);
+      const qs = new URLSearchParams(listQuery);
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       await saveBlob(`/api/crm/leads/export${suffix}`, "leads.csv");
       toast.success("Leads exported");
@@ -240,27 +299,63 @@ function LeadsContent() {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setPage(1);
+                goToPage(1);
               }}
               className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/15"
             />
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm text-ink focus:border-brand focus:outline-none"
-          >
-            <option value="">All Statuses</option>
-            <option value="NEW">New</option>
-            <option value="CONTACTED">Contacted</option>
-            <option value="QUALIFIED">Qualified</option>
-            <option value="FOLLOW_UP">Follow-up</option>
-            <option value="CONVERTED">Converted</option>
-            <option value="LOST">Lost</option>
-          </select>
+          <FilterSelect
+            label="List"
+            value={filters.view}
+            onChange={(view) => changeFilter({ view })}
+            options={[["", "All Leads"], ...Object.entries(LEAD_VIEWS)]}
+          />
+          <FilterSelect
+            label="Status"
+            value={filters.status}
+            onChange={(status) => changeFilter({ status })}
+            options={[
+              ["", "All Statuses"],
+              ["NEW", "New"],
+              ["CONTACTED", "Contacted"],
+              ["QUALIFIED", "Qualified"],
+              ["NOT_SURE", "Not Sure"],
+              ["FOLLOW_UP", "Follow-up"],
+              ["CONVERTED", "Converted"],
+              ["LOST", "Lost"],
+              ["INVALID", "Invalid"],
+            ]}
+          />
+          <FilterSelect
+            label="Source"
+            value={filters.source}
+            onChange={(source) => changeFilter({ source })}
+            options={[["", "All Sources"], ...LEAD_SOURCES.map((s): [string, string] => [s.value, s.label])]}
+          />
+          {canFilterTeam && (
+            <>
+              <FilterSelect
+                label="Branch"
+                value={filters.branchId}
+                onChange={(branchId) => changeFilter({ branchId })}
+                options={[["", "All Branches"], ...filterOptions.branches.map((b): [string, string] => [b.id, b.name])]}
+              />
+              <FilterSelect
+                label="Counsellor"
+                value={filters.assignedToId}
+                onChange={(assignedToId) => changeFilter({ assignedToId })}
+                options={[["", "All Counsellors"], ...filterOptions.byCounsellor.flatMap((c): Array<[string, string]> => (c.id ? [[c.id, c.name ?? "Unknown"]] : []))]}
+              />
+            </>
+          )}
+          <label className="flex items-center gap-1.5 text-xs text-ink-secondary">
+            From
+            <input type="date" max={filters.to || undefined} value={filters.from} onChange={(e) => changeFilter({ from: e.target.value })} className={filterClass} />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-ink-secondary">
+            To
+            <input type="date" min={filters.from || undefined} value={filters.to} onChange={(e) => changeFilter({ to: e.target.value })} className={filterClass} />
+          </label>
         </div>
 
         {selectedIds.length > 0 && (
@@ -294,18 +389,38 @@ function LeadsContent() {
         onRowClick={(row) => setActiveLead(row)}
       />
 
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <span className="text-xs text-ink-secondary">
-            Page {page} of {totalPages}
-          </span>
-          <Button variant="secondary" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-            Next
-          </Button>
-        </div>
+      {total > 0 && (
+        <nav aria-label="Lead pagination" className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+            <span>Showing {rangeStart}–{rangeEnd} of {total} leads</span>
+            <label className="flex items-center gap-2">
+              Rows per page
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  goToPage(1);
+                }}
+                className="h-8 rounded-lg border border-borderline bg-white px-2 text-xs text-ink focus:border-brand focus:outline-none"
+              >
+                {[10, 20, 50, 100].map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={loading || page <= 1} onClick={() => goToPage(page - 1)}>
+              Previous
+            </Button>
+            <span aria-live="polite" className="text-xs text-ink-secondary">
+              Page {page} of {totalPages}
+            </span>
+            <Button variant="secondary" size="sm" disabled={loading || page >= totalPages} onClick={() => goToPage(page + 1)}>
+              Next
+            </Button>
+          </div>
+        </nav>
       )}
 
       <LeadModal
@@ -373,6 +488,7 @@ function LeadsContent() {
               { value: "NEW", label: "New" },
               { value: "CONTACTED", label: "Contacted" },
               { value: "QUALIFIED", label: "Qualified" },
+              { value: "NOT_SURE", label: "Not Sure" },
               { value: "FOLLOW_UP", label: "Follow-up" },
               { value: "CONVERTED", label: "Converted" },
             ]}
@@ -383,10 +499,15 @@ function LeadsContent() {
   );
 }
 
+/** A new link, such as a dashboard card, starts the page again with its own filters. */
+function LeadsForUrl() {
+  return <LeadsContent key={useSearchParams().toString()} />;
+}
+
 export default function LeadsPage() {
   return (
     <Suspense>
-      <LeadsContent />
+      <LeadsForUrl />
     </Suspense>
   );
 }

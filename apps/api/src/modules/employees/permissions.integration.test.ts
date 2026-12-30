@@ -198,14 +198,16 @@ test("user permissions API, role grant cleanup, and RLS integration", async (t) 
   await t.test("department removal deletes only current-department selections and re-add does not restore", async () => {
     const customRoleResponse = await request(ids.admin, `/api/roles/${customRoleId}/users/${ids.customEmployee}`, "PUT", {});
     assert.equal(customRoleResponse.status, 200);
+    const shown = await request(ids.admin, `/api/organization/employees/${ids.customEmployee}/permissions`);
+    const effective = (await shown.json() as { data: { permissions: Array<{ permission: string; effective: boolean }> } }).data.permissions.filter((item) => item.effective).map((item) => item.permission);
+    assert.deepEqual(effective.sort(), ["leads:read", "users:manage"]);
     assert.equal((await request(ids.admin, `/api/organization/employees/${ids.customEmployee}/permissions`, "PUT", { enabled: [] })).status, 200);
     const grants = [{ permission: "users:manage", scope: "ALL" }];
     assert.equal((await request(ids.admin, "/api/roles/ADMISSION/grants", "PUT", { grants })).status, 200);
     const deleted = await runWithTenant(orgA, async () => await tenantPrisma.userPermission.findMany({ where: { organizationId: orgA, userId: ids.employee } }));
     assert.deepEqual(deleted, []);
     const unaffected = await runWithTenant(orgA, async () => await tenantPrisma.userPermission.findMany({ where: { organizationId: orgA, userId: ids.customEmployee } }));
-    assert.deepEqual(unaffected.map((row) => row.permissionId), ["leads:read"]);
-    assert.equal(unaffected[0]?.effect, "DENY");
+    assert.deepEqual(unaffected.map((row) => `${row.permissionId}:${row.effect}`).sort(), ["leads:read:DENY", "users:manage:DENY"]);
     assert.equal((await request(ids.customEmployee, "/api/test/leads")).status, 403);
     assert.equal((await request(ids.admin, "/api/roles/ADMISSION/grants", "PUT", { grants: [{ permission: "users:manage", scope: "ALL" }, { permission: "leads:read", scope: "SELF" }] })).status, 200);
     assert.equal((await request(ids.customEmployee, "/api/test/leads")).status, 403);
@@ -228,7 +230,7 @@ test("user permissions API, role grant cleanup, and RLS integration", async (t) 
     assert.equal((await request(ids.admin, `/api/roles/${customRoleId}`, "PATCH", { active: false })).status, 200);
     assert.equal((await request(ids.employee, "/api/test/users")).status, 403);
     assert.equal((await request(ids.admin, `/api/roles/${customRoleId}`, "PATCH", { active: true })).status, 200);
-    assert.equal((await request(ids.employee, "/api/test/users")).status, 200);
+    assert.equal((await request(ids.employee, "/api/test/users")).status, 403);
     const override = await runWithTenant(orgA, async () => await tenantPrisma.userPermission.findFirst({ where: { organizationId: orgA, userId: ids.employee, permissionId: "leads:read" } }));
     assert.equal(override?.effect, "DENY");
   });

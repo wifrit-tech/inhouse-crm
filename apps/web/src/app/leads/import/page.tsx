@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Download, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -15,6 +15,60 @@ import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { cn, formatDateTime } from "@/lib/cn";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
+
+const ACTIVE_JOB_STATUSES = ["QUEUED", "PROCESSING"];
+
+// Matches LEAD_IMPORT_MANDATORY_FIELDS in packages/shared/src/leads.ts.
+const MANDATORY_FIELDS = [
+  { value: "name", label: "Full Name" },
+  { value: "phone", label: "Phone" },
+  { value: "source", label: "Source" },
+];
+
+const missingMandatory = (targets: string[]) =>
+  MANDATORY_FIELDS.filter((field) => !targets.includes(field.value)).map((field) => field.label);
+
+// Branch is blank, so these rows import in any workspace.
+const SAMPLE_CSV = [
+  "Name,Phone,Email,State,Source,Branch,Course",
+  "Sample Lead One,9000000901,sample.one@example.com,Delhi,Website,,MBBS",
+  "Sample Lead Two,9000000902,,,Referral,,",
+].join("\r\n");
+
+function downloadSampleCsv() {
+  const url = URL.createObjectURL(new Blob([SAMPLE_CSV], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lead-import-sample.csv";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+interface PreviewSummary {
+  totalRows: number;
+  valid: number;
+  errors: number;
+  errorRows: Array<{ rowNumber: number; message: string }>;
+}
+
+function RowErrors({ summary }: { summary: PreviewSummary }) {
+  if (!summary.errors) return null;
+  return (
+    <div className="rounded-xl border border-rose-200 p-4">
+      <p className="text-xs font-semibold text-rose-700">
+        {summary.valid ? "Rows with errors will be left out:" : "No row can be imported. Fix the file and upload it again."}
+      </p>
+      <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto text-xs text-ink-secondary">
+        {summary.errorRows.map((row) => (
+          <li key={row.rowNumber}>Row {row.rowNumber}: {row.message}</li>
+        ))}
+      </ul>
+      {summary.errors > summary.errorRows.length && (
+        <p className="mt-2 text-xs text-ink-muted">Showing the first {summary.errorRows.length} of {summary.errors} rows with errors.</p>
+      )}
+    </div>
+  );
+}
 
 const STEPS = [
   "1. Upload CSV",
@@ -76,10 +130,11 @@ export default function LeadImportPage() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [headerCols, setHeaderCols] = useState<Array<{ index: number; label: string }>>([]);
   const [matchByTarget, setMatchByTarget] = useState<Record<string, string>>({});
-  const [importDefaults, setImportDefaults] = useState<{ requiredFields?: string[]; phoneValidation?: string; duplicateMode?: string }>({});
+  const [importDefaults, setImportDefaults] = useState<{ duplicateMode?: string }>({});
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const headers = headerCols.map((h) => h.label);
-  const [previewSummary, setPreviewSummary] = useState<Record<string, unknown> | null>(null);
+  const missingFields = missingMandatory(Object.values(mapping));
+  const [previewSummary, setPreviewSummary] = useState<PreviewSummary | null>(null);
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const [busy, setBusy] = useState(false);
 
@@ -91,6 +146,13 @@ export default function LeadImportPage() {
       // ignore
     }
   }, []));
+
+  // Keep the history up to date while an import is running.
+  useEffect(() => {
+    if (!jobs.some((job) => ACTIVE_JOB_STATUSES.includes(String(job.status)))) return;
+    const timer = setTimeout(reloadJobs, 3000);
+    return () => clearTimeout(timer);
+  }, [jobs, reloadJobs]);
 
   const handleAnalyze = async () => {
     if (!file) {
@@ -120,8 +182,22 @@ export default function LeadImportPage() {
       });
       setMatchByTarget(matchMap);
       setMapping(autoMap);
+      setPreviewSummary(null);
       setStep(1);
-      toast.success("CSV analyzed", `Found ${cols.length} column(s).`);
+      if (missingMandatory(Object.values(autoMap)).length) {
+        toast.warning("Some columns need matching", "Name, Phone and Source are required.");
+        return;
+      }
+      // Check every row straight after the upload, using the columns matched by name.
+      const uploadedJobId = String(data.jobId || data.id || "");
+      const body = Object.fromEntries(
+        Object.entries(suggested).map(([target, entry]) => [target, { column: entry.column, match: entry.match || "name" }]),
+      );
+      await leadsApi.saveImportMapping(uploadedJobId, { mapping: body });
+      const checked = unwrapData<PreviewSummary>(await leadsApi.previewImport(uploadedJobId));
+      setPreviewSummary(checked);
+      if (checked.errors) toast.warning("Some rows have errors", `${checked.errors} of ${checked.totalRows} rows need fixing.`);
+      else toast.success("File checked", `All ${checked.totalRows} rows are ready to import.`);
     } catch (err) {
       toast.error("Analysis failed", err instanceof Error ? err.message : "Error");
     } finally {
@@ -143,8 +219,6 @@ export default function LeadImportPage() {
     });
     return {
       mapping: mappingBody,
-      ...(importDefaults.requiredFields ? { requiredFields: importDefaults.requiredFields } : {}),
-      ...(importDefaults.phoneValidation ? { phoneValidation: importDefaults.phoneValidation } : {}),
       ...(importDefaults.duplicateMode ? { duplicateMode: importDefaults.duplicateMode } : {}),
     };
   };
@@ -166,13 +240,17 @@ export default function LeadImportPage() {
 
   const handlePreview = async () => {
     if (!jobId) return;
+    if (missingFields.length) {
+      toast.error("Required columns missing", `Match a column to: ${missingFields.join(", ")}.`);
+      return;
+    }
     const body = buildMappingBody();
     if (!body) return;
     setBusy(true);
     try {
       await leadsApi.saveImportMapping(jobId, body);
       const res = await leadsApi.previewImport(jobId);
-      setPreviewSummary(unwrapData<Record<string, unknown>>(res));
+      setPreviewSummary(unwrapData<PreviewSummary>(res));
       setStep(2);
     } catch (err) {
       toast.error("Preview failed", err instanceof Error ? err.message : "Error");
@@ -200,15 +278,21 @@ export default function LeadImportPage() {
     { key: "id", header: "Job ID", render: (r) => <span className="font-mono text-xs">{String(r.id || "").slice(0, 10)}</span> },
     { key: "file", header: "File", render: (r) => String(r.sourceFileName || r.fileName || r.originalName || "leads.csv") },
     { key: "status", header: "Status", render: (r) => <StatusBadge status={String(r.status || "PENDING")} /> },
-    ...(isInternal
-      ? [
-          { key: "added", header: "Added", render: (r: Record<string, unknown>) => Number(r.created ?? 0) },
-          { key: "clashed", header: "Clashed", render: (r: Record<string, unknown>) => Number(r.clashed ?? 0) },
-          { key: "failed", header: "Failed", render: (r: Record<string, unknown>) => Number(r.failed ?? 0) },
-          // Rows repeated inside the file itself.
-          { key: "skipped", header: "Repeated in file", render: (r: Record<string, unknown>) => Math.max(0, Number(r.skipped ?? 0) - Number(r.clashed ?? 0)) },
-        ]
-      : []),
+    {
+      key: "result",
+      header: "Result",
+      render: (r) => {
+        const skipped = Number(r.skipped ?? 0);
+        const clashed = Number(r.clashed ?? 0);
+        return (
+          <span className="text-xs text-ink-secondary">
+            {Number(r.created ?? 0)} added · {Number(r.updated ?? 0)} updated ·{" "}
+            {/* Skipped rows include clashes; the rest are rows repeated inside the file itself. */}
+            {isInternal ? `${clashed} clashed · ${Math.max(0, skipped - clashed)} repeated in file` : `${skipped} skipped`} · {Number(r.failed ?? 0)} failed
+          </span>
+        );
+      },
+    },
     { key: "created", header: "Created", render: (r) => formatDateTime(String(r.createdAt || "")) },
     {
       key: "report",
@@ -292,7 +376,14 @@ export default function LeadImportPage() {
         <PageHeader
           title="CSV Lead Import Wizard"
           subtitle="Upload your CSV, map columns to CRM fields, preview validation, and confirm import."
-          actions={referenceButton}
+          actions={
+            <>
+              <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={downloadSampleCsv}>
+                Sample CSV
+              </Button>
+              {referenceButton}
+            </>
+          }
         />
       )}
 
@@ -325,7 +416,10 @@ export default function LeadImportPage() {
             </div>
             <p className="text-sm font-semibold text-ink">Select a CSV file (max 5 MB)</p>
             <p className="mt-1 text-xs text-ink-secondary">
-              Include headers like Name, Phone, Email, State, Source, Branch.
+              Name, Phone and Source are required for every lead. Other columns such as Email, State and Branch can be blank.
+            </p>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Start from the Sample CSV. The Reference CSV only lists the names allowed for Source, State and Branch; do not upload it.
             </p>
             <input
               type="file"
@@ -354,18 +448,34 @@ export default function LeadImportPage() {
                   </div>
                   <select
                     value={mapping[h] || ""}
-                    onChange={(e) => setMapping((prev) => ({ ...prev, [h]: e.target.value }))}
+                    onChange={(e) => {
+                      setMapping((prev) => ({ ...prev, [h]: e.target.value }));
+                      setPreviewSummary(null);
+                    }}
                     className="h-9 w-full rounded-lg border border-borderline bg-white px-3 text-sm sm:w-56"
                   >
                     {CRM_FIELDS.map((f) => (
                       <option key={f.value} value={f.value}>
-                        {f.label}
+                        {f.label}{MANDATORY_FIELDS.some((field) => field.value === f.value) ? " *" : ""}
                       </option>
                     ))}
                   </select>
                 </div>
               ))}
             </div>
+            {missingFields.length > 0 && (
+              <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                Match a column to: {missingFields.join(", ")}. If your file does not have these columns, go back and use the Sample CSV format.
+              </p>
+            )}
+            {previewSummary && (
+              <div className="space-y-3">
+                <p className="text-xs font-semibold text-ink">
+                  File check: {previewSummary.valid} of {previewSummary.totalRows} rows are ready to import.
+                </p>
+                <RowErrors summary={previewSummary} />
+              </div>
+            )}
             <div className="flex flex-wrap justify-between gap-2 pt-2">
               <Button variant="secondary" onClick={() => setStep(0)}>
                 Back
@@ -389,25 +499,26 @@ export default function LeadImportPage() {
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                 <p className="text-xs font-medium text-emerald-700">Ready to Import</p>
                 <p className="mt-1 text-2xl font-bold text-emerald-800">
-                  {String((previewSummary as Record<string, unknown>)?.valid ?? (previewSummary as Record<string, unknown>)?.validRows ?? (previewSummary as Record<string, unknown>)?.readyCount ?? "—")}
+                  {previewSummary?.valid ?? "—"}
                 </p>
               </div>
               <div className="rounded-xl border border-rose-200 bg-rose-50 p-4">
                 <p className="text-xs font-medium text-rose-700">Invalid Rows</p>
                 <p className="mt-1 text-2xl font-bold text-rose-800">
-                  {String((previewSummary as Record<string, unknown>)?.errors ?? (previewSummary as Record<string, unknown>)?.invalidRows ?? (previewSummary as Record<string, unknown>)?.errorCount ?? 0)}
+                  {previewSummary?.errors ?? 0}
                 </p>
               </div>
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="text-xs font-medium text-amber-700">Total Rows</p>
                 <p className="mt-1 text-2xl font-bold text-amber-800">
-                  {String((previewSummary as Record<string, unknown>)?.totalRows ?? (previewSummary as Record<string, unknown>)?.duplicateRows ?? 0)}
+                  {previewSummary?.totalRows ?? 0}
                 </p>
               </div>
             </div>
+            {previewSummary && <RowErrors summary={previewSummary} />}
             <div className="flex justify-between pt-2">
               <Button variant="secondary" onClick={() => setStep(1)}>Back</Button>
-              <Button loading={busy} onClick={handleConfirm}>Confirm Import</Button>
+              <Button loading={busy} disabled={!previewSummary?.valid} onClick={handleConfirm}>Confirm Import</Button>
             </div>
           </div>
         )}

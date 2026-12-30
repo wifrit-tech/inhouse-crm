@@ -12,7 +12,7 @@ import type { EmployeeSummary, ManagedEmployee } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 import { errorText, userTypeName } from "./employee-labels";
 
-const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "FOLLOW_UP", "CONVERTED", "LOST", "INVALID"];
+const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "NOT_SURE", "FOLLOW_UP", "CONVERTED", "LOST", "INVALID"];
 
 /** A read-only summary. It never signs in as the employee. */
 export function EmployeeDashboardDrawer({ employee, onClose }: { employee: ManagedEmployee; onClose: () => void }) {

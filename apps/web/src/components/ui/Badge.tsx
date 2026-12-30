@@ -56,7 +56,11 @@ export function statusTone(status?: StatusRef): BadgeTone {
     s.includes("SUSPEND") ||
     s.includes("INACTIVE") ||
     s.includes("WITHDRAW") ||
-    s.includes("DEACTIVATED")
+    s.includes("DEACTIVATED") ||
+    s.includes("MISSED") ||
+    s.includes("OVERDUE") ||
+    s === "LOST" ||
+    s === "INVALID"
   ) {
     return "rose";
   }
@@ -65,6 +69,7 @@ export function statusTone(status?: StatusRef): BadgeTone {
     s.includes("REVIEW") ||
     s.includes("REUPLOAD") ||
     s.includes("HOLD") ||
+    s.includes("NOT_SURE") ||
     s.includes("DUPLICATE")
   ) {
     return "amber";

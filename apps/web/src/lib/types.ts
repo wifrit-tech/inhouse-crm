@@ -71,7 +71,20 @@ export interface LeadRecord {
   campaign?: string | null;
   branchId?: string | null;
   areaName?: string | null;
+  branchName?: string | null;
+  youTuberName?: string | null;
+  city?: string | null;
   pincode?: string | null;
+  alternatePhone?: string | null;
+  parentName?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  neetScore?: number | null;
+  hsScore?: number | string | null;
+  hsPassYear?: number | null;
+  priority?: string | null;
+  enquiryDate?: string | null;
   purpose?: string | null;
   purposeNote?: string | null;
   notes?: string | Array<{ content?: string }> | null;
@@ -79,10 +92,17 @@ export interface LeadRecord {
   assignedTo?: { id: string; name: string; email?: string } | null;
   /** Only in the lead detail, not in lists. */
   studentProfiles?: LeadStudent[];
+  assignments?: Array<{
+    id: string;
+    createdAt?: string;
+    fromEmployee?: { name?: string } | null;
+    toEmployee?: { name?: string } | null;
+    assigner?: { name?: string } | null;
+    reason?: string | null;
+  }>;
   nextFollowUpAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
-  priority?: string;
   /** Only in INTERNAL workspaces, and only for users who may view clashes. */
   clashCount?: number;
   lastClashAt?: string | null;
@@ -163,6 +183,7 @@ export interface FollowUpRecord {
   status?: string;
   callOutcome?: string | null;
   outcomeReason?: string | null;
+  leadResponse?: string | null;
   notes?: string | null;
   scheduledAt?: string;
   isOverdue?: boolean;

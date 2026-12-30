@@ -2,8 +2,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   createCrmLeadSchema,
   createInternalImportLeadSchema,
+  LEAD_SOURCE_VALUES,
   LEAD_STATUS_VALUES,
   LEAD_PURPOSE_VALUES,
+  LEAD_IMPORT_MANDATORY_FIELDS,
   LEAD_IMPORT_TARGET_FIELDS,
   leadImportDraftOptionsSchema,
   leadImportDynamicConfigSchema,
@@ -557,7 +559,7 @@ export const createDynamicLeadImportDraft = async (input: {
       headers: input.headers,
       rows: input.rows,
       mapping: null,
-      requiredFields: ["phone", "source", "branch"],
+      requiredFields: [...LEAD_IMPORT_MANDATORY_FIELDS],
       phoneValidation: "INDIAN_STANDARD",
       duplicateMode: "SKIP",
       dryRun: false,
@@ -583,7 +585,7 @@ export const createDynamicLeadImportDraft = async (input: {
       suggestedMapping: suggestDynamicMapping(input.headers),
       referenceOptions: await dynamicReferenceOptions(tx, input.actor),
       defaults: {
-        requiredFields: ["phone", "source", "branch"],
+        requiredFields: [...LEAD_IMPORT_MANDATORY_FIELDS],
         phoneValidation: "INDIAN_STANDARD",
         duplicateMode: "SKIP",
         dryRun: false,
@@ -820,6 +822,107 @@ type DynamicResolved = {
   warnings: string[];
 };
 
+/** Moves the mapped CSV cells of a draft row onto their lead fields. */
+export const applyImportMapping = (
+  staged: ParsedLeadImportRow,
+  mapping: DynamicOptions["mapping"],
+) => {
+  const values = Object.fromEntries(
+    Object.entries(mapping).flatMap(([field, entry]) => {
+      if (!entry) return [];
+      const key = dynamicValueKeys[field as LeadImportTargetField];
+      const value = staged.values[String(entry.column)] ?? "";
+      return [[key, value], [String(entry.column), value]];
+    }),
+  );
+  return toDynamicStoredRow({ rowNumber: staged.rowNumber, values });
+};
+
+const importFieldLabels: Partial<Record<LeadImportTargetField, string>> = {
+  name: "Name",
+  phone: "Phone",
+  source: "Source",
+  branch: "Branch",
+  state: "State",
+  email: "Email",
+};
+const fieldLabels = (fields: readonly LeadImportTargetField[]) =>
+  fields.map((field) => importFieldLabels[field] ?? field).join(", ");
+
+export const withMandatoryFields = (fields: readonly LeadImportTargetField[]) => [
+  ...new Set<LeadImportTargetField>([...LEAD_IMPORT_MANDATORY_FIELDS, ...fields]),
+];
+
+/** Returns the stored form (91 and ten digits), or null when it is not an Indian mobile number. */
+export const parseImportMobile = (value: string, strict = false) => {
+  // Queued rows store "+91..." as "'+91..." (see sanitizeImportText).
+  const compact = value.replace(/^'(?=\+)/, "").replace(/[\s()\-]/g, "");
+  if (!(strict ? /^\d{10}$/ : /^(?:\+?91|0)?\d{10}$/).test(compact)) return null;
+  const digits = compact.slice(-10);
+  return /^[6-9]/.test(digits) ? `91${digits}` : null;
+};
+
+export const parseImportEmail = (value: string) => {
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 &&
+    /^[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email)
+    ? email
+    : null;
+};
+
+/** Checks the mandatory, phone and email cells together, so one upload shows every problem in a row. */
+export const checkImportContact = (
+  valueFor: (field: LeadImportTargetField) => string,
+  requiredFields: readonly LeadImportTargetField[],
+  strictPhone = false,
+) => {
+  const problems: Array<{ code: string; field: LeadImportTargetField; message: string }> = [];
+  const missing = withMandatoryFields(requiredFields).filter((field) => !valueFor(field));
+  if (missing.length)
+    problems.push({
+      code: "REQUIRED_FIELD_MISSING",
+      field: missing[0]!,
+      message: `${fieldLabels(missing)} cannot be blank`,
+    });
+  const phoneRaw = valueFor("phone");
+  const phone = phoneRaw ? parseImportMobile(phoneRaw, strictPhone) : null;
+  if (phoneRaw && !phone)
+    problems.push({
+      code: "PHONE_VALIDATION_FAILED",
+      field: "phone",
+      message: strictPhone
+        ? `Phone '${phoneRaw}' must be exactly 10 digits and start with 6, 7, 8 or 9`
+        : `Phone '${phoneRaw}' must be a 10-digit Indian mobile number starting with 6, 7, 8 or 9 (0 or +91 in front is allowed)`,
+    });
+  const emailRaw = valueFor("email");
+  const email = emailRaw ? parseImportEmail(emailRaw) : null;
+  if (emailRaw && !email)
+    problems.push({
+      code: "EMAIL_VALIDATION_FAILED",
+      field: "email",
+      message: `Email '${emailRaw}' is not valid. Use a format like name@example.com`,
+    });
+  return { phone, email, problems };
+};
+
+/** Stops a file that cannot create any lead before its rows are checked or queued. */
+export const assertImportMappingUsable = (
+  mapping: DynamicOptions["mapping"],
+  requiredFields: readonly LeadImportTargetField[],
+) => {
+  const missing = withMandatoryFields(requiredFields).filter((field) => !mapping[field]);
+  if (missing.length)
+    throw new LeadApiError(
+      400,
+      "MAPPING_REQUIRED",
+      `Match a column to: ${fieldLabels(missing)}. If your file does not have these columns, download the Sample CSV to see the correct format.`,
+    );
+};
+
+/** The source shown in the leads list and used by its filter. */
+export const importLeadSourceKind = (code: string | undefined) =>
+  LEAD_SOURCE_VALUES.find((value) => value === code) ?? "OTHER";
+
 const validateDynamicRow = async (
   tx: PrismaTypes.TransactionClient,
   actor: RequestActor,
@@ -831,61 +934,25 @@ const validateDynamicRow = async (
   const valueFor = (field: LeadImportTargetField) =>
     options.mapping[field] ? values[dynamicValueKeys[field]]?.trim() ?? "" : "";
 
-  const missing = options.requiredFields.filter((field) => !valueFor(field));
-  if (missing.length)
-    throw new ImportRowError(
-      "REQUIRED_FIELD_MISSING",
-      `Required field${missing.length > 1 ? "s" : ""} missing: ${missing.join(", ")}`,
-      dynamicValueKeys[missing[0]],
-    );
-
   const warnings: string[] = [];
-  const phoneRaw = valueFor("phone");
-  let normalizedPhone: string | null = null;
-  if (phoneRaw) {
-    if (options.phoneValidation === "INDIAN_STRICT") {
-      const compact = phoneRaw.replace(/[\s()\-]/g, "");
-      if (!/^\d{10}$/.test(compact))
-        throw new ImportRowError(
-          "PHONE_VALIDATION_FAILED",
-          "Phone must be exactly 10 Indian digits in strict mode",
-          "phone",
-        );
-      normalizedPhone = `91${compact}`;
-    } else {
-      normalizedPhone = normalizeImportPhone(phoneRaw);
-      if (!normalizedPhone)
-        throw new ImportRowError(
-          "PHONE_VALIDATION_FAILED",
-          "Phone must be a valid Indian number, optionally prefixed by 0 or +91",
-          "phone",
-        );
-    }
-  }
-
-  const emailRaw = valueFor("email");
-  let email: string | null = null;
-  if (emailRaw) {
-    if (emailRaw.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw))
-      email = emailRaw.toLowerCase();
-    else warnings.push("Email: invalid email address; ignored");
-  }
-  if (!normalizedPhone && !email)
+  const { phone: normalizedPhone, email, problems } = checkImportContact(
+    valueFor,
+    options.requiredFields,
+    options.phoneValidation === "INDIAN_STRICT",
+  );
+  if (problems.length)
     throw new ImportRowError(
-      "REQUIRED_FIELD_MISSING",
-      "Provide a phone number or email",
-      "phone",
+      problems[0]!.code,
+      problems.map(({ message }) => message).join(". "),
+      dynamicValueKeys[problems[0]!.field],
     );
 
-  const sourceValue = valueFor("source");
-  const sourceRecord = sourceValue || options.mapping.source
-    ? resolveImportLeadSource(
-        sourceValue,
-        row.rowNumber,
-        actor.organizationId,
-        references.sources,
-      )
-    : undefined;
+  const sourceRecord = resolveImportLeadSource(
+    valueFor("source"),
+    row.rowNumber,
+    actor.organizationId,
+    references.sources,
+  );
   const stateRecord = resolveDynamicReference({
     kind: "State",
     code: "STATE_NOT_FOUND",
@@ -1104,9 +1171,10 @@ export const updateDynamicLeadImportMapping = async (
           );
       }
     } else {
-      finalConfig.requiredFields = ["phone", "source", "branch"];
+      finalConfig.requiredFields = [];
       finalConfig.phoneValidation = "INDIAN_STANDARD";
     }
+    finalConfig.requiredFields = withMandatoryFields(finalConfig.requiredFields);
 
     for (const entry of Object.values(finalConfig.mapping)) {
       if (entry && entry.column >= options.headers.length)
@@ -1176,12 +1244,14 @@ export const previewDynamicLeadImport = async (
     const mapping = options.mapping;
     if (!mapping || !Object.keys(mapping).length)
       throw new LeadApiError(400, "MAPPING_REQUIRED", "Map at least one column before previewing");
+    assertImportMappingUsable(mapping, options.requiredFields);
     const references = await loadDynamicReferences(tx, actor);
     const rows: Array<Record<string, unknown>> = [];
+    const errorRows: Array<{ rowNumber: number; message: string }> = [];
     let valid = 0;
     let errors = 0;
     for (const staged of options.rows) {
-      const row = toDynamicStoredRow(staged);
+      const row = applyImportMapping(staged, mapping);
       try {
         const resolved = await validateDynamicRow(
           tx,
@@ -1213,11 +1283,13 @@ export const previewDynamicLeadImport = async (
           });
       } catch (error) {
         errors += 1;
+        const issue =
+          error instanceof ImportRowError
+            ? { code: error.code, field: error.field, message: error.message }
+            : { code: "ROW_VALIDATION_FAILED", field: "row", message: "Row could not be imported" };
+        if (errorRows.length < 50)
+          errorRows.push({ rowNumber: row.rowNumber, message: issue.message });
         if (rows.length < limit) {
-          const issue =
-            error instanceof ImportRowError
-              ? { code: error.code, field: error.field, message: error.message }
-              : { code: "ROW_VALIDATION_FAILED", field: "row", message: "Row could not be imported" };
           rows.push({
             rowNumber: row.rowNumber,
             status: "ERROR",
@@ -1239,6 +1311,7 @@ export const previewDynamicLeadImport = async (
       errors,
       fields: LEAD_IMPORT_TARGET_FIELDS.filter((field) => mapping[field]),
       rows,
+      errorRows,
     };
   });
 
@@ -1249,6 +1322,7 @@ export const confirmDynamicLeadImport = async (actor: RequestActor, jobId: strin
     const mapping = options.mapping;
     if (!mapping || !Object.keys(mapping).length)
       throw new LeadApiError(400, "MAPPING_REQUIRED", "Map at least one column before confirming");
+    assertImportMappingUsable(mapping, options.requiredFields);
 
     const importScope = await permissionScope(tx, actor, "leads:import");
     const createScope = await permissionScope(tx, actor, "leads:create");
@@ -1289,17 +1363,7 @@ export const confirmDynamicLeadImport = async (actor: RequestActor, jobId: strin
         "An import is already running for your organization",
       );
 
-    const rows = options.rows.map((staged) => {
-      const values = Object.fromEntries(
-        Object.entries(mapping).flatMap(([field, entry]) => {
-          if (!entry) return [];
-          const key = dynamicValueKeys[field as LeadImportTargetField];
-          const value = staged.values[String(entry.column)] ?? "";
-          return [[key, value], [String(entry.column), value]];
-        }),
-      );
-      return toDynamicStoredRow({ rowNumber: staged.rowNumber, values });
-    });
+    const rows = options.rows.map((staged) => applyImportMapping(staged, mapping));
     const queuedOptions = { ...options, stage: "queued" as const, rows: [] };
     await tx.leadImportJob.update({
       where: { id: jobId },
@@ -2554,20 +2618,21 @@ const processDynamicImportRow = async (
         nextFollowUpAt: resolved.nextFollowUpAt ?? null,
       },
     );
-    const rowUpdates: PrismaTypes.LeadUncheckedUpdateInput = {};
+    const rowUpdates: PrismaTypes.LeadUncheckedUpdateInput = {
+      source: importLeadSourceKind(resolved.sourceRecord?.code),
+    };
     if (resolved.statusRecord) rowUpdates.statusId = resolved.statusRecord.id;
     if (resolved.youTuberRecord) rowUpdates.youTuberId = resolved.youTuberRecord.id;
     if (resolved.stateRecord) {
       rowUpdates.stateId = resolved.stateRecord.id;
       rowUpdates.countryId = resolved.stateRecord.countryId;
     }
-    if (Object.keys(rowUpdates).length)
-      await tx.lead.update({
-        where: {
-          id_organizationId: { id: created.id, organizationId: actor.organizationId },
-        },
-        data: rowUpdates,
-      });
+    await tx.lead.update({
+      where: {
+        id_organizationId: { id: created.id, organizationId: actor.organizationId },
+      },
+      data: rowUpdates,
+    });
   }
   return { counter: dryRun ? ("validated" as const) : ("created" as const), warnings: resolved.warnings };
 };

@@ -11,6 +11,8 @@
         "test:tenant-db": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && node --env-file=../../.env.test --import=./scripts/test-env-preload.mjs --test src/lib/tenant-relationships.integration.test.mjs",
         "seed:admission-lookups:test": "node --env-file=../../.env.test scripts/assert-test-database.mjs ../../.env.test && npm run build && node --env-file=../../.env.test dist/modules/admissions/seed-payment-lookups-test.js",
         "seed:admission-lookups:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/admissions/seed-existing-lookups.js",
+        "seed:lead-manager-role:local": "npm run build && node --env-file=../../apps/api/.env dist/lib/access/seed-existing-lead-manager-role.js",
+        "seed:lead-sources:local": "npm run build && node --env-file=../../apps/api/.env dist/modules/leads/seed-existing-sources.js",
         "backfill:admission-handoff": "npm run build && node dist/modules/admissions/backfill-handoff.js",
         "migrate:local-files": "npm run build && node dist/modules/student/migrate-local-files.js"
     },

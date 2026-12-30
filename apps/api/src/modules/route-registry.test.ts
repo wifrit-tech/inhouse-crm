@@ -159,6 +159,7 @@ test("leads routers expose the registered CRM handlers", () => {
       "GET /api/crm/leads/report",
       "GET /api/crm/leads/report/options",
       "GET /api/crm/leads/report/export",
+      "GET /api/crm/leads/dashboard",
       "GET /api/crm/leads/:id",
       "GET /api/crm/leads/clashes",
       "GET /api/crm/leads/:id/clashes",

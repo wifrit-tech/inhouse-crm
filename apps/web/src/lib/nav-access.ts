@@ -114,6 +114,13 @@ export function canUseSecurity(
   return session?.user.role.toUpperCase() === "ADMISSION" || can(permission);
 }
 
+/** The home dashboard depends on the role; every other page depends on permissions. */
+const LEAD_MANAGER = "lead_manager";
+
+export function isLeadManager(session: SessionInfo | null): boolean {
+  return session?.user.customRole?.code === LEAD_MANAGER;
+}
+
 export function hasAnyPermission(
   { can }: Pick<Access, "can">,
   permissions: readonly string[],

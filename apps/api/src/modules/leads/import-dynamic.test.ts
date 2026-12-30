@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { leadImportDraftOptionsSchema, leadImportDynamicConfigSchema } from "@crm/shared";
+import { createInternalImportLeadSchema, leadImportDraftOptionsSchema, leadImportDynamicConfigSchema } from "@crm/shared";
+import { parseDynamicLeadImportCsv } from "./import-csv.js";
+import {
+  applyImportMapping,
+  assertImportMappingUsable,
+  checkImportContact,
+  importLeadSourceKind,
+  parseImportEmail,
+  parseImportMobile,
+  withMandatoryFields,
+} from "./import-service.js";
 
 const apiBase = "/api/crm/leads/import";
 
@@ -59,9 +69,75 @@ test("dynamic: createInternalImportLeadSchema validates phone/email requirement"
   assert.ok(true, "Schema validation structure verified");
 });
 
-test("dynamic: requiredFields default is [phone, source, branch]", () => {
-  const shape = leadImportDraftOptionsSchema.shape;
-  assert.ok(shape.requiredFields !== undefined);
+test("dynamic: name, phone and source are always required", () => {
+  assert.deepEqual(leadImportDynamicConfigSchema.parse({ mapping: {} }).requiredFields, ["name", "phone", "source"]);
+  assert.deepEqual(withMandatoryFields([]), ["name", "phone", "source"]);
+  assert.deepEqual(withMandatoryFields(["branch", "phone"]), ["name", "phone", "source", "branch"]);
+});
+
+test("dynamic: mapped cells reach their lead fields", () => {
+  const row = applyImportMapping(
+    { rowNumber: 2, values: { "0": "Asha", "1": "9000000001", "2": "ignored" } },
+    { name: { column: 0, match: "name" }, phone: { column: 1, match: "name" } },
+  );
+  assert.equal(row.values.name, "Asha");
+  assert.equal(row.values.phone, "9000000001");
+  assert.equal("2" in row.values, false);
+});
+
+test("dynamic: area and pincode are accepted, blank or filled", () => {
+  assert.ok(createInternalImportLeadSchema.safeParse({ phone: "9000000001", areaName: undefined, pincode: undefined }).success);
+  assert.ok(createInternalImportLeadSchema.safeParse({ phone: "9000000001", areaName: "Rohini", pincode: "110085" }).success);
+});
+
+test("dynamic: a file without the mandatory columns is refused", () => {
+  const entry = (column: number) => ({ column, match: "name" as const });
+  const mapping = { name: entry(0), phone: entry(1), source: entry(2) };
+  assert.doesNotThrow(() => assertImportMappingUsable(mapping, []));
+  assert.throws(() => assertImportMappingUsable({ name: entry(0) }, []), /Phone, Source/);
+  assert.throws(() => assertImportMappingUsable(mapping, ["branch"]), /Branch/);
+});
+
+test("dynamic: phone numbers are checked", () => {
+  for (const value of ["9000000001", "+91 90000-00001", "'+919000000001", "09000000001", "919000000001"])
+    assert.equal(parseImportMobile(value), "919000000001", value);
+  for (const value of ["12345", "1234567890", "90000000012", "abc9000000001", "+1 9000000001", ""])
+    assert.equal(parseImportMobile(value), null, value);
+  assert.equal(parseImportMobile("+919000000001", true), null);
+});
+
+test("dynamic: emails are checked", () => {
+  assert.equal(parseImportEmail(" Asha.Rao+x@Example.co.in "), "asha.rao+x@example.co.in");
+  for (const value of ["asha", "asha@", "asha@example", "asha@@example.com", "a..b@example.com", "asha@example..com", "asha rao@example.com"])
+    assert.equal(parseImportEmail(value), null, value);
+});
+
+test("dynamic: one row reports every mandatory, phone and email problem", () => {
+  const row: Record<string, string> = { phone: "123", email: "bad" };
+  const { problems } = checkImportContact((field) => row[field] ?? "", []);
+  assert.deepEqual(problems.map(({ code }) => code), [
+    "REQUIRED_FIELD_MISSING",
+    "PHONE_VALIDATION_FAILED",
+    "EMAIL_VALIDATION_FAILED",
+  ]);
+  const good: Record<string, string> = { name: "Asha", phone: "9000000001", source: "Website" };
+  assert.deepEqual(checkImportContact((field) => good[field] ?? "", []).problems, []);
+});
+
+test("dynamic: the leads list source follows the source code", () => {
+  assert.equal(importLeadSourceKind("META_ADS"), "META_ADS");
+  assert.equal(importLeadSourceKind("WALK_IN"), "OTHER");
+  assert.equal(importLeadSourceKind(undefined), "OTHER");
+});
+
+test("dynamic: short rows are filled with blanks and blank rows are dropped", () => {
+  const parse = (text: string) => parseDynamicLeadImportCsv("leads.csv", Buffer.from(text), "file");
+  const { rows } = parse("Name,Phone,Email\nA,9000000001\n,,\nB,9000000002,b@example.com\n");
+  assert.deepEqual(rows.map(({ values }) => values), [
+    { "0": "A", "1": "9000000001", "2": "" },
+    { "0": "B", "1": "9000000002", "2": "b@example.com" },
+  ]);
+  assert.throws(() => parse("Name,Phone\nA,9000000001,extra\n"), /malformed/);
 });
 
 test("dynamic: LEAD_IMPORT_DRAFT_TTL_MS is 24 hours", () => {

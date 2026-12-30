@@ -17,12 +17,14 @@ import { Card, KpiCard } from "@/components/ui/Card";
 import { useAuth } from "@/components/AuthProvider";
 import { admissionsApi, leadsApi, paymentsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
-import { canOpenPath, hasAnyPermission } from "@/lib/nav-access";
+import { LeadDashboardScreen } from "@/features/leads/LeadDashboardScreen";
+import { canOpenPath, hasAnyPermission, isLeadManager } from "@/lib/nav-access";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function DashboardPage() {
   const auth = useAuth();
   const { session } = auth;
+  const opensLeadDashboard = isLeadManager(session) && hasAnyPermission(auth, ["reports:read"]);
   const showLeadStats = hasAnyPermission(auth, ["reports:read"]);
   const showApplications = canOpenPath(auth, "/admissions");
   const showPayments = canOpenPath(auth, "/payments");
@@ -59,7 +61,7 @@ export default function DashboardPage() {
         .catch(() => {}));
     }
     await Promise.all(loads);
-  }, [showApplications, showLeadStats, showPayments]), Boolean(session));
+  }, [showApplications, showLeadStats, showPayments]), Boolean(session) && !opensLeadDashboard);
 
   const modules = [
     {
@@ -105,6 +107,8 @@ export default function DashboardPage() {
       bg: "bg-indigo-50",
     },
   ].filter((m) => canOpenPath(auth, m.href));
+
+  if (opensLeadDashboard) return <LeadDashboardScreen />;
 
   return (
     <AppShell>

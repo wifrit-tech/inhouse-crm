@@ -121,6 +121,8 @@ const readImportCsv = (
   fileName: string,
   data: Buffer,
   actualFieldName?: string,
+  /** Accept rows that end early and drop fully blank rows. */
+  allowShortRows = false,
 ): ReadCsvResult => {
   if (!/\.csv$/i.test(fileName))
     throw new LeadApiError(
@@ -179,6 +181,8 @@ const readImportCsv = (
       info: true,
       skip_empty_lines: true,
       relax_column_count: false,
+      relax_column_count_less: allowShortRows,
+      skip_records_with_empty_values: allowShortRows,
       max_record_size: 64 * 1024,
     }) as unknown as CsvRecord[];
   } catch {
@@ -320,7 +324,7 @@ export const parseDynamicLeadImportCsv = (
   data: Buffer,
   actualFieldName?: string,
 ): ParsedDynamicLeadImportCsv => {
-  const { headers, records } = readImportCsv(fileName, data, actualFieldName);
+  const { headers, records } = readImportCsv(fileName, data, actualFieldName, true);
   if (records.length - 1 > MAX_LEAD_IMPORT_ROWS)
     throw new LeadApiError(
       400,
@@ -337,7 +341,7 @@ export const parseDynamicLeadImportCsv = (
   const rows = records.slice(1).map(({ record, info }) => ({
     rowNumber: info.lines,
     values: Object.fromEntries(
-      record.map((value, index) => [String(index), value ?? ""]),
+      headers.map((_, index) => [String(index), record[index] ?? ""]),
     ),
   }));
   return {

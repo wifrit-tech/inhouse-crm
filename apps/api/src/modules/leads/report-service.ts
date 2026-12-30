@@ -35,7 +35,7 @@ const REGISTERED: Prisma.LeadWhereInput = {
 };
 const GROUPS: Record<Exclude<LeadReportStatus, "REGISTERED">, LifecycleStatus[]> = {
   UNTOUCHED: ["NEW"],
-  FOLLOW_UP: ["CONTACTED", "QUALIFIED", "FOLLOW_UP"],
+  FOLLOW_UP: ["CONTACTED", "QUALIFIED", "FOLLOW_UP", "NOT_SURE"],
   CANCELLED: ["LOST", "INVALID"],
 };
 

@@ -16,6 +16,8 @@ import {
   leadStatsQuerySchema,
   leadFollowUpActionSchema,
   LEAD_STATUS_VALUES,
+  LEAD_VIEW_VALUES,
+  type LeadView,
   markLeadLostSchema,
   normalizeLeadEmail,
   normalizeLeadPhone,
@@ -53,6 +55,8 @@ type CreateNoteInput = z.infer<typeof createLeadNoteSchema>;
 type CreateFollowUpInput = z.infer<typeof createLeadFollowUpSchema>;
 type CompleteFollowUpInput = z.infer<typeof completeLeadFollowUpSchema> & {
   nextScheduledAt?: Date;
+  leadResponse?: Extract<FollowUpActionInput, { action: "COMPLETE" }>["leadResponse"];
+  lostReason?: string;
 };
 type CancelFollowUpInput = z.infer<typeof cancelLeadFollowUpSchema>;
 type RescheduleFollowUpInput = z.infer<typeof rescheduleLeadFollowUpSchema> & {
@@ -90,6 +94,33 @@ export const outcomeRules = {
   NUMBER_DOES_NOT_EXIST: "INVALID",
   LEAD_DECLINE: "LOST",
 } as const;
+
+const responseRules = {
+  INTERESTED: "QUALIFIED",
+  NOT_SURE: "NOT_SURE",
+  NOT_INTERESTED: "LOST",
+  CALL_LATER: "FOLLOW_UP",
+} as const;
+
+const NOT_PICKED_OUTCOMES = [
+  "SWITCH_OFF",
+  "NOT_REACHABLE",
+  "NOT_ANSWERING",
+  "INCOMING_NOT_AVAILABLE",
+] as const;
+
+/** An unanswered call says nothing new, so an interested or undecided lead keeps that status. */
+const statusAfterCall = (
+  current: string,
+  outcome: keyof typeof outcomeRules,
+  response?: keyof typeof responseRules,
+) => {
+  if (response) return responseRules[response];
+  const notPicked = (NOT_PICKED_OUTCOMES as readonly string[]).includes(outcome);
+  if (notPicked && (current === "QUALIFIED" || current === "NOT_SURE"))
+    return current;
+  return outcomeRules[outcome];
+};
 
 const forbidden = () =>
   new LeadApiError(
@@ -799,6 +830,89 @@ const suggestMarkLostForLead = async (
   );
 };
 
+const indiaDayRange = (now: Date) => {
+  const start = indiaWallClockDate(now, 0, 0);
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60_000) };
+};
+
+const CLOSED_STATUSES = ["LOST", "INVALID", "CONVERTED"] as const;
+
+/**
+ * The leads behind one dashboard card. The cards and the lead list both use
+ * this, so a card's number always matches the list it opens.
+ */
+const leadViewWhere = async (
+  tx: Prisma.TransactionClient,
+  actor: RequestActor,
+  view: LeadView,
+  now = new Date(),
+): Promise<Prisma.LeadWhereInput> => {
+  switch (view) {
+    case "UNTOUCHED":
+      return {
+        lifecycleStatus: "NEW",
+        followUps: { none: { callOutcome: { not: null } } },
+        notes: { none: {} },
+      };
+    case "INTERESTED":
+      return { lifecycleStatus: "QUALIFIED" };
+    case "NOT_SURE":
+      return { lifecycleStatus: "NOT_SURE" };
+    case "NOT_INTERESTED":
+      return { lifecycleStatus: { in: ["LOST", "INVALID"] } };
+    case "NOT_PICKED": {
+      // Only the latest call counts, which a Prisma filter cannot express.
+      const rows = await tx.$queryRaw<Array<{ leadId: string }>>(Prisma.sql`
+        SELECT latest."leadId" FROM (
+          SELECT DISTINCT ON (f."leadId") f."leadId", f."callOutcome"::text AS outcome
+          FROM "LeadFollowUp" f
+          WHERE f."organizationId" = ${actor.organizationId}
+            AND f."status" = 'COMPLETED'
+            AND f."callOutcome" IS NOT NULL
+          ORDER BY f."leadId", f."completedAt" DESC NULLS LAST, f."id" DESC
+        ) latest
+        WHERE latest.outcome IN (${Prisma.join([...NOT_PICKED_OUTCOMES])})
+      `);
+      return {
+        id: { in: rows.map(({ leadId }) => leadId) },
+        lifecycleStatus: { notIn: [...CLOSED_STATUSES] },
+      };
+    }
+    case "REMINDER_TODAY":
+      return {
+        followUps: {
+          some: {
+            status: "PENDING",
+            scheduledAt: { gte: now, lt: indiaDayRange(now).end },
+          },
+        },
+      };
+    case "OVERDUE":
+      // A later pending follow-up means the missed one has been dealt with.
+      return {
+        lifecycleStatus: { notIn: [...CLOSED_STATUSES] },
+        followUps: {
+          some: {
+            status: { in: ["PENDING", "MISSED"] },
+            scheduledAt: { lt: now },
+          },
+          none: { status: "PENDING", scheduledAt: { gte: now } },
+        },
+      };
+    case "REGISTERED":
+      return { studentProfiles: { some: { cancelledAt: null } } };
+    case "CANCELLED":
+      return {
+        studentProfiles: {
+          some: { cancelledAt: { not: null } },
+          none: { cancelledAt: null },
+        },
+      };
+    case "REFERRAL":
+      return { source: "REFERRAL" };
+  }
+};
+
 export const listLeads = (actor: RequestActor, input: ListInput) =>
   tenantTransaction(actor.organizationId, async (tx) => {
     const scopeWhere = await leadScopeWhere(tx, actor);
@@ -813,6 +927,9 @@ export const listLeads = (actor: RequestActor, input: ListInput) =>
       });
     if (input.branchId) filters.push({ branchId: input.branchId });
     if (input.assignedToId) filters.push({ assignedToId: input.assignedToId });
+    if (input.dateFrom) filters.push({ createdAt: { gte: input.dateFrom } });
+    if (input.dateTo) filters.push({ createdAt: { lte: input.dateTo } });
+    if (input.view) filters.push(await leadViewWhere(tx, actor, input.view));
     if (input.search) {
       const digits = normalizeLeadPhone(input.search);
       filters.push({
@@ -1138,6 +1255,109 @@ export const getLeadStats = async (
   return { summary, byStatus, bySource, byCounsellor };
 };
 
+/** Counts for the Lead Manager dashboard, limited to the leads the caller may see. */
+export const getLeadDashboardInTransaction = async (
+  tx: Prisma.TransactionClient,
+  actor: RequestActor,
+  input: LeadStatsInput,
+) => {
+  const where = await leadStatsWhere(tx, actor, input);
+  const now = new Date();
+  const today = indiaDayRange(now);
+  const inView = async (view: LeadView): Promise<Prisma.LeadWhereInput> => ({
+    AND: [where, await leadViewWhere(tx, actor, view, now)],
+  });
+  const byAssignee = async (filter: Prisma.LeadWhereInput) => {
+    const groups = await tx.lead.groupBy({
+      by: ["assignedToId"],
+      where: filter,
+      _count: { _all: true },
+    });
+    return new Map(
+      groups.map((group) => [group.assignedToId, group._count._all]),
+    );
+  };
+
+  const total = await tx.lead.count({ where });
+  const newToday = await tx.lead.count({
+    where: {
+      AND: [where, { createdAt: { gte: today.start, lt: today.end } }],
+    },
+  });
+  const views = {} as Record<LeadView, number>;
+  for (const view of LEAD_VIEW_VALUES)
+    views[view] = await tx.lead.count({ where: await inView(view) });
+
+  const statusGroups = await tx.lead.groupBy({
+    by: ["lifecycleStatus"],
+    where,
+    _count: { _all: true },
+  });
+  const statusCounts = new Map(
+    statusGroups.map((group) => [group.lifecycleStatus, group._count._all]),
+  );
+  const sourceGroups = await tx.lead.groupBy({
+    by: ["source"],
+    where,
+    _count: { _all: true },
+  });
+
+  const assigned = await byAssignee(where);
+  const registered = await byAssignee(await inView("REGISTERED"));
+  const lost = await byAssignee(await inView("NOT_INTERESTED"));
+  const overdue = await byAssignee(await inView("OVERDUE"));
+  const users = await tx.user.findMany({
+    where: {
+      organizationId: actor.organizationId,
+      id: { in: [...assigned.keys()].filter((id) => id !== null) },
+    },
+    select: { id: true, name: true },
+  });
+  const names = new Map(users.map((user) => [user.id, user.name]));
+
+  const scopeWhere = await leadScopeWhere(tx, actor);
+  const branches = await tx.branch.findMany({
+    where: {
+      organizationId: actor.organizationId,
+      leads: { some: { deletedAt: null, AND: [scopeWhere] } },
+    },
+    select: { id: true, branchName: true },
+    orderBy: { branchName: "asc" },
+  });
+
+  return {
+    total,
+    newToday,
+    views,
+    byStatus: LEAD_STATUS_VALUES.map((status) => ({
+      status,
+      count: statusCounts.get(status) ?? 0,
+    })),
+    bySource: sourceGroups
+      .map((group) => ({
+        source: group.source ?? "UNSPECIFIED",
+        count: group._count._all,
+      }))
+      .sort((a, b) => b.count - a.count),
+    byCounsellor: [...assigned.entries()]
+      .map(([id, count]) => ({
+        id,
+        name: id ? (names.get(id) ?? "Unknown") : null,
+        assigned: count,
+        registered: registered.get(id) ?? 0,
+        notInterested: lost.get(id) ?? 0,
+        overdue: overdue.get(id) ?? 0,
+      }))
+      .sort((a, b) => b.assigned - a.assigned),
+    branches: branches.map(({ id, branchName }) => ({ id, name: branchName })),
+  };
+};
+
+export const getLeadDashboard = (actor: RequestActor, input: LeadStatsInput) =>
+  tenantTransaction(actor.organizationId, (tx) =>
+    getLeadDashboardInTransaction(tx, actor, input),
+  );
+
 /** Says where the student's login stands. The password itself is never part of a lead. */
 const studentLoginState = (
   cancelledAt: Date | null,
@@ -1162,7 +1382,10 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true } },
+        state: { select: { name: true } },
+        branch: { select: { branchName: true } },
         area: { select: { name: true } },
+        youTuber: { select: { name: true } },
         studentProfiles: {
           select: {
             id: true,
@@ -1199,7 +1422,7 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
     });
     if (!lead) throw notFound();
-    const { lifecycleStatus, clashCount, lastClashAt, area, ...data } = lead;
+    const { lifecycleStatus, state, branch, area, youTuber, clashCount, lastClashAt, ...data } = lead;
     const now = new Date();
     return {
       ...data,
@@ -1207,6 +1430,9 @@ export const getLead = (actor: RequestActor, id: string) =>
       ...((await canViewClashes(tx, actor)) ? { clashCount, lastClashAt } : {}),
       ...(actor.workspaceType === "INTERNAL" ? { reminders: await listLeadReminders(tx, actor.organizationId, id) } : {}),
       status: lifecycleStatus,
+      state: state?.name ?? null,
+      branchName: branch?.branchName ?? null,
+      youTuberName: youTuber?.name ?? null,
       studentProfiles: lead.studentProfiles.map(({ id, registrationId, cancelledAt, user }) => ({
         id,
         registrationId,
@@ -1442,7 +1668,7 @@ export const recordLeadCallResultInTransaction = async (
     orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
   });
   const pendingCall = pendingCalls[0];
-  const nextStatus = outcomeRules[callOutcome];
+  const nextStatus = statusAfterCall(lead.lifecycleStatus, callOutcome);
   await tx.lead.update({
     where: { id_organizationId: { id: leadId, organizationId: actor.organizationId } },
     data: {
@@ -1592,6 +1818,7 @@ export const completeLeadFollowUpInTransaction = async (
       outcome: input.notes ?? null,
       callOutcome: completionOutcome,
       outcomeReason: input.outcomeReason,
+      ...(input.leadResponse ? { leadResponse: input.leadResponse } : {}),
       notes: input.notes,
       completedAt,
     },
@@ -1603,19 +1830,30 @@ export const completeLeadFollowUpInTransaction = async (
     type: followUp.type,
     callOutcome: completionOutcome ?? null,
     outcomeReason: input.outcomeReason ?? null,
+    ...(input.leadResponse ? { leadResponse: input.leadResponse } : {}),
+    ...(input.lostReason ? { lostReason: input.lostReason } : {}),
     notes: input.notes ?? null,
     ...(completionOutcome === "NUMBER_DOES_NOT_EXIST"
       ? { invalidNumber: true }
       : {}),
   });
-  const nextStatus = outcomeRules[completionOutcome];
+  const nextStatus = statusAfterCall(
+    lead.lifecycleStatus,
+    completionOutcome,
+    input.leadResponse,
+  );
   await tx.lead.update({
     where: {
       id_organizationId: { id: leadId, organizationId: actor.organizationId },
     },
     data: {
       lifecycleStatus: nextStatus,
-      ...(nextStatus === "LOST" ? { lostAt: completedAt } : {}),
+      ...(nextStatus === "LOST"
+        ? {
+            lostAt: completedAt,
+            ...(input.lostReason ? { lostReason: input.lostReason } : {}),
+          }
+        : {}),
       ...(nextStatus !== "LOST" ? { lostAt: null, lostReason: null } : {}),
     },
   });
@@ -1625,16 +1863,10 @@ export const completeLeadFollowUpInTransaction = async (
     followUpId,
     callOutcome: completionOutcome,
   });
-  const retryOutcomes = [
-    "SWITCH_OFF",
-    "NOT_REACHABLE",
-    "NOT_ANSWERING",
-    "INCOMING_NOT_AVAILABLE",
-  ];
   const shouldCreateNext =
     completionOutcome === "CALL_PICKUP" || completionOutcome === "OTHER"
       ? Boolean(input.nextScheduledAt)
-      : retryOutcomes.includes(completionOutcome);
+      : (NOT_PICKED_OUTCOMES as readonly string[]).includes(completionOutcome);
   if (shouldCreateNext && lead.assignedToId) {
     const retryAt =
       input.nextScheduledAt ??
@@ -1890,9 +2122,7 @@ export const listLeadFollowUpsInTransaction = async (
 ) => {
   const scopeWhere = await leadScopeWhere(tx, actor);
   const now = new Date();
-  const todayStart = new Date(now);
-  todayStart.setUTCHours(0, 0, 0, 0);
-  const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowStart = indiaDayRange(now).end;
   const clauses: Prisma.LeadFollowUpWhereInput[] = [
     { organizationId: actor.organizationId },
     {
@@ -1918,7 +2148,10 @@ export const listLeadFollowUpsInTransaction = async (
       scheduledAt: { gte: now, lt: tomorrowStart },
     });
   if (input.bucket === "overdue")
-    clauses.push({ status: "PENDING", scheduledAt: { lt: now } });
+    clauses.push({
+      status: { in: ["PENDING", "MISSED"] },
+      scheduledAt: { lt: now },
+    });
   if (input.bucket === "upcoming")
     clauses.push({
       status: "PENDING",

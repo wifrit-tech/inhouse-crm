@@ -15,7 +15,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Search,
   Settings,
   Shield,
   Sparkles,
@@ -114,7 +113,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { session, loading, logout, can } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
   const isStudent = session?.user.role.toUpperCase() === "STUDENT";
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
   const admissionSecurityPage = isAdmission && pathname === "/settings/security";
@@ -157,12 +155,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;
   }
-
-  const handleGlobalSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    router.push(`/leads?search=${encodeURIComponent(searchQuery.trim())}`);
-  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -285,16 +277,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="h-5 w-5" />
             </button>}
-            {canOpenPath({ session, can }, "/leads") && <form onSubmit={handleGlobalSearch} className="relative hidden w-full max-w-sm sm:block">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search leads by name, phone, email…"
-                className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/15"
-              />
-            </form>}
           </div>
 
           <div className="flex items-center gap-2.5">

@@ -42,9 +42,10 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - An empty result returns `200` with an empty `data` list.
 - `organizationId` and other unknown query parameters are rejected.
 - Permission edits are Organization Admin only, cannot target the acting admin, and never target another organization. Platform and `roles:manage` permissions cannot be overridden.
+- For an employee with an active custom role, the role below means that custom role, not the built-in one.
 - UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
 - Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
-- For every role, the sidebar, dashboard, Org Hub tabs, header lead search and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`.
+- For every role, the sidebar, dashboard, Org Hub tabs and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`.
 - For every role, buttons on Leads, Follow-ups, Students, Org Hub and Security appear only when the user has the permission the API requires. The Roles & Grants tab, employee Permissions and college Employees buttons are for the Organization Admin only.
 - Admissions, Agents, Integrations and Platform Admin appear only for the Organization Admin, whatever permissions others hold. Students appears for the admin and for counsellors with `students:read`. Admission employees work in their own portal.
 - Admissions, Agents, Students and Payments never appear in SAAS workspaces, because the API refuses them there.
@@ -63,7 +64,7 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - The welcome email has the login page, email and password. When it fails, the account stays and the form offers Resend login details, which is also in the row of every active employee with a saved password.
 - Invitations are refused in INTERNAL. Links sent earlier work until they expire. Reset Password also activates someone who was only invited and cancels the link.
 - Employees cannot change their own password, and Forgot Password sends them no link. The Organization Admin, or a person with organization-wide `users:manage`, resets it here. The Organization Admin changes their own on the Security page.
-- For an active custom role, the Access popup uses that role's permissions. SAAS still uses the built-in role there, which is a known problem.
+- For an active custom role, the Access popup uses that role's permissions. This applies to INTERNAL and SAAS.
 - An employee without a password needs Reset Password before Activate.
 - Passwords: sign-in uses the bcrypt hash. A second, encrypted copy is saved when an employee is added, accepts an earlier invitation, or is reset here. It is never saved for Organization Admins, students or SAAS users. Older passwords show "Reset to view".
 - `EMPLOYEE_PASSWORD_KEY` (at least 32 characters) encrypts the copies. Without it, or after it changes, sign-in works, but passwords must be reset to be viewed or sent again.
@@ -120,6 +121,7 @@ Employee Management is covered in `apps/api/src/modules/employees/manage.integra
 ## 11. Change history
 - 2026-12-29: Added Add Employee, Resend login details and the superior, and removed the Module column. No migration.
 - 2026-12-29: Added Employee Management for INTERNAL workspaces. Needs migration `20261229200000_employee_management`.
+- 2026-12-28: The permission screen and saves now use an active custom role's grants instead of the hidden built-in role's.
 - 2026-12-26: Navigation and page access now follow effective permissions, first for counsellors and then for every role.
 - 2026-12-01: Added the organization employee listing endpoint.
 - 2026-12-22: Added employee-level ALLOW/DENY overrides and reset; role-matching permissions retain their original role scope and create no override row.

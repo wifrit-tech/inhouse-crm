@@ -499,6 +499,45 @@ test("completion creates explicit and default retry follow-ups only for permitte
   assert.equal(noRetry.followUps.length, 1);
 });
 
+test("the lead's response decides the status, and unanswered calls keep it", async () => {
+  const later = new Date(Date.now() + 2 * 86_400_000);
+  const complete = async (status: string, body: Record<string, unknown>) => {
+    const { tx, lead, followUps } = makeTx({
+      lead: makeLead(status),
+      followUps: [makeFollowUp("follow-up-a", new Date(Date.now() + 60_000))],
+    });
+    const parsed = leadFollowUpActionSchema.parse({ action: "COMPLETE", ...body });
+    assert.equal(parsed.action, "COMPLETE");
+    if (parsed.action === "COMPLETE")
+      await completeLeadFollowUpInTransaction(tx, actor(), "lead-a", "follow-up-a", parsed);
+    return { lead: lead as Record<string, unknown>, followUp: followUps[0] as Record<string, unknown> };
+  };
+  const cases = [
+    [{ leadResponse: "INTERESTED" }, "QUALIFIED"],
+    [{ leadResponse: "NOT_SURE" }, "NOT_SURE"],
+    [{ leadResponse: "NOT_INTERESTED", lostReason: "Joined elsewhere" }, "LOST"],
+    [{ leadResponse: "CALL_LATER", nextScheduledAt: later }, "FOLLOW_UP"],
+  ] as const;
+  for (const [body, status] of cases) {
+    const { lead, followUp } = await complete("NEW", { callOutcome: "CALL_PICKUP", ...body });
+    assert.equal(lead.lifecycleStatus, status);
+    assert.equal(followUp.leadResponse, body.leadResponse);
+    assert.equal(lead.lostReason, status === "LOST" ? "Joined elsewhere" : null);
+  }
+  for (const status of ["QUALIFIED", "NOT_SURE"])
+    assert.equal((await complete(status, { callOutcome: "NOT_ANSWERING" })).lead.lifecycleStatus, status);
+});
+
+test("the lead's response is validated", () => {
+  const valid = (body: Record<string, unknown>) =>
+    leadFollowUpActionSchema.safeParse({ action: "COMPLETE", callOutcome: "CALL_PICKUP", ...body }).success;
+  assert.equal(valid({ leadResponse: "INTERESTED" }), true);
+  assert.equal(valid({ leadResponse: "NOT_INTERESTED" }), false);
+  assert.equal(valid({ leadResponse: "CALL_LATER" }), false);
+  assert.equal(valid({ leadResponse: "INTERESTED", lostReason: "No" }), false);
+  assert.equal(valid({ callOutcome: "SWITCH_OFF", leadResponse: "INTERESTED" }), false);
+});
+
 test("completion maps all call outcomes to the requested lead status", async () => {
   const cases = [
     ["CALL_PICKUP", "FOLLOW_UP"],

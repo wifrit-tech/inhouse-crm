@@ -9,6 +9,7 @@ export const LEAD_STATUS_VALUES = [
   "INVALID",
   "CONVERTED",
   "LOST",
+  "NOT_SURE",
 ] as const;
 
 export const LEAD_SOURCE_VALUES = [
@@ -23,6 +24,11 @@ export const LEAD_SOURCE_VALUES = [
 export const LEAD_PURPOSE_VALUES = ["COURSE_ENQUIRY", "ADMISSION", "FEES_PRICING", "DEMO_REQUEST", "CALLBACK_REQUEST", "OTHER"] as const;
 export const FOLLOW_UP_TYPE_VALUES = ["CALL", "EMAIL", "WHATSAPP", "MEETING", "SECOND_CALL"] as const;
 export const CALL_OUTCOME_VALUES = ["CALL_PICKUP", "SWITCH_OFF", "NOT_REACHABLE", "NOT_ANSWERING", "NUMBER_DOES_NOT_EXIST", "INCOMING_NOT_AVAILABLE", "LEAD_DECLINE", "OTHER"] as const;
+/** What the lead said when the call was picked up. */
+export const LEAD_RESPONSE_VALUES = ["INTERESTED", "NOT_SURE", "NOT_INTERESTED", "CALL_LATER"] as const;
+/** Ready-made lead lists behind the Lead Manager dashboard cards. */
+export const LEAD_VIEW_VALUES = ["UNTOUCHED", "INTERESTED", "NOT_SURE", "NOT_INTERESTED", "NOT_PICKED", "REMINDER_TODAY", "OVERDUE", "REGISTERED", "CANCELLED", "REFERRAL"] as const;
+export type LeadView = (typeof LEAD_VIEW_VALUES)[number];
 export const FOLLOW_UP_STATUS_VALUES = ["PENDING", "COMPLETED", "CANCELLED", "MISSED"] as const;
 
 export const LEAD_ACTIVITY_VALUES = [
@@ -130,11 +136,13 @@ export const LEAD_IMPORT_TARGET_FIELDS = [
 export type LeadImportTargetField = (typeof LEAD_IMPORT_TARGET_FIELDS)[number];
 
 export const leadImportTargetFieldSchema = z.enum(LEAD_IMPORT_TARGET_FIELDS);
+/** Every imported lead needs these, whatever else a workspace requires. */
+export const LEAD_IMPORT_MANDATORY_FIELDS = ["name", "phone", "source"] as const satisfies readonly LeadImportTargetField[];
 export const leadImportRequiredFieldsSchema = z
   .array(leadImportTargetFieldSchema)
   .max(LEAD_IMPORT_TARGET_FIELDS.length)
   .refine((fields) => new Set(fields).size === fields.length, "Required fields must be unique")
-  .default(["phone", "source", "branch"]);
+  .default([...LEAD_IMPORT_MANDATORY_FIELDS]);
 
 export const leadImportPhoneValidationSchema = z.enum([
   "INDIAN_STANDARD",
@@ -213,6 +221,8 @@ export const createInternalImportLeadSchema = z
     alternatePhone: phoneSchema.nullish(),
     enquiryDate: dateInput(false).nullable().optional(),
     stateId: optionalId,
+    areaName: optionalText(160),
+    pincode: z.string().trim().max(16).nullish(),
     sourceId: optionalId,
     branchId: optionalId,
     ownerId: optionalId,
@@ -321,6 +331,9 @@ export const listLeadsQuerySchema = z
     campaign: z.string().trim().max(160).optional(),
     branchId: optionalId,
     assignedToId: optionalId,
+    view: z.enum(LEAD_VIEW_VALUES).optional(),
+    dateFrom: z.coerce.date().optional(),
+    dateTo: z.coerce.date().optional(),
     sortBy: z.enum(["createdAt", "nextFollowUpAt"]).default("createdAt"),
     sortOrder: z.enum(["asc", "desc"]).default("desc"),
   })
@@ -499,9 +512,17 @@ const completeFollowUpActionSchema = z
     outcomeReason: optionalText(500),
     notes: optionalText(2000),
     nextScheduledAt: z.coerce.date().optional(),
+    leadResponse: z.enum(LEAD_RESPONSE_VALUES).optional(),
+    lostReason: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
   .superRefine((input, ctx) => {
+    const declined = input.leadResponse === "NOT_INTERESTED";
+    if (input.leadResponse && input.callOutcome !== "CALL_PICKUP") ctx.addIssue({ code: "custom", path: ["leadResponse"], message: "The lead's response is only allowed for Call Pickup" });
+    if (declined && !input.lostReason) ctx.addIssue({ code: "custom", path: ["lostReason"], message: "Enter why the lead is not interested" });
+    if (input.lostReason && !declined && input.callOutcome !== "LEAD_DECLINE") ctx.addIssue({ code: "custom", path: ["lostReason"], message: "A lost reason is only allowed when the lead is not interested" });
+    if (declined && input.nextScheduledAt) ctx.addIssue({ code: "custom", path: ["nextScheduledAt"], message: "A next follow-up is not allowed when the lead is not interested" });
+    if (input.leadResponse === "CALL_LATER" && !input.nextScheduledAt) ctx.addIssue({ code: "custom", path: ["nextScheduledAt"], message: "Choose when to call the lead again" });
     if (input.callOutcome === "OTHER" && !input.outcomeReason?.trim()) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is required for OTHER" });
     if (input.callOutcome !== "OTHER" && input.outcomeReason) ctx.addIssue({ code: "custom", path: ["outcomeReason"], message: "Outcome reason is only allowed for OTHER" });
     if ((input.callOutcome === "NUMBER_DOES_NOT_EXIST" || input.callOutcome === "LEAD_DECLINE") && input.nextScheduledAt)

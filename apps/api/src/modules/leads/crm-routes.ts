@@ -130,6 +130,7 @@ const followUpResponse = (
   leadId: item.leadId,
   type: item.type,
   callOutcome: item.callOutcome,
+  leadResponse: item.leadResponse,
   outcomeReason: item.outcomeReason,
   notes: item.notes,
   scheduledAt: item.scheduledAt,
@@ -198,6 +199,15 @@ crmLeadRouter.get(
         "Cache-Control": "private, no-store",
       })
       .send(file.body);
+  }),
+);
+
+crmLeadRouter.get(
+  "/dashboard",
+  withLeadPermission("reports:read"),
+  asyncRoute(async (req, res) => {
+    const result = await service.getLeadDashboard(actor(req), parseStats(req.query));
+    sendLeadSuccess(res, 200, "Lead dashboard fetched successfully", result);
   }),
 );
 
@@ -320,7 +330,7 @@ crmLeadRouter.patch(
       throw new LeadApiError(400, "INVALID_FOLLOW_UP_DATE", "Follow-up date must be in the future", [
         { field: input.action === "RESCHEDULE" ? "scheduledAt" : "nextScheduledAt", message: "Follow-up date must be in the future" },
       ]);
-    if (input.action === "COMPLETE" && input.callOutcome === "LEAD_DECLINE") {
+    if (input.action === "COMPLETE" && (input.callOutcome === "LEAD_DECLINE" || input.leadResponse === "NOT_INTERESTED")) {
       const auth = (req as AuthRequest).auth!;
       assertMarkLostPermission(
         await hasLeadPermission(

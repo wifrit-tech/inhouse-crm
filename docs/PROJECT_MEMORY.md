@@ -16,6 +16,7 @@
   - Branch is a bug: `branches:*` is allowed for SAAS, and new SAAS organizations are seeded with it, but migration `20261223160000_branch_admin_permissions` granted it to existing INTERNAL organizations only. Older SAAS admins have no grant row. The fix is a role-grant backfill, which needs its own approval.
 
 ## Navigation and student access
+- The home dashboard depends on the role, other pages on permissions. Only the custom role code `lead_manager` (`isLeadManager` in `nav-access.ts`) with `reports:read` sees the Lead Dashboard, at `/`; it has no page or menu link of its own. `leadViewWhere` in the leads service is the only definition of the dashboard lists.
 - `apps/web/src/lib/nav-access.ts` holds the page rules for every role (permissions, accepted built-in roles, INTERNAL-only); `AppShell`, the dashboard and the root `RouteGuard` use `canOpenPath`, and Org Hub tabs use `hasAnyPermission`. A new staff page must be added there, because unlisted paths are open. The API stays the real check.
 - Admissions reads accept only `ADMISSION` and Organization Admin, and Agents routes the same, so in the staff app those pages are for the admin only. Admission accounts may use MFA and session settings without a grant (`withTenant` allows it), so the UI checks them with `canUseSecurity`, not `can()`.
 - Action buttons are shown with `can("<permission>")`, or `isOrgAdmin(session)` from `nav-access.ts` for actions the API keeps for admins. Match the API route exactly: `can()` is always true for an Organization Admin and ignores scope, but college changes need `colleges:manage` with scope `ALL`, and registering a student or setting a student password in INTERNAL needs the assigned counsellor.
@@ -102,11 +103,12 @@
 - `20261228120000_clash_leads` and `20261229120000_batch_module` were applied to `crm_permissions_test` on 2026-12-29 as `crm_migrator`, and `test` was granted SELECT, INSERT and DELETE on `LeadClashAttempt`. Every new table needs such a grant for `test`.
 - `20261229180000_lead_reminders` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test`) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code.
 - `20261229200000_employee_management` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on both new tables) and to local `crm_dev` on 2026-12-29, not to the live database. It numbers existing INTERNAL staff. Apply it there before deploying the code.
+- `20261228120000_lead_response_not_sure` and `20261226000000_user_password_fields_student_registration` were applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database. The first is required before running or deploying the merged code; the second changes nothing where `20261222130000` was applied.
 
 ## Employee Management
 - INTERNAL only, inside Org Hub & Roles > Employees; there is no separate page or sidebar item. `employees/manage-service.ts` holds the rules. `canControl` decides who may change whom: never yourself, an Organization Admin, or someone with more access.
 - INTERNAL employees are created only by `createEmployee` (invitations are refused) and never set their own password: `isPasswordSetByAdmin` in `auth/service.ts` is the rule for reset links. `User.managerId` is the superior and gives no access.
-- Known problem: in SAAS, the employee permissions route still reads the built-in role's grants for an employee with a custom role. INTERNAL was fixed on 2026-12-29; the user wanted SAAS unchanged.
+- The employee permissions route reads an active custom role's grants in INTERNAL and SAAS. SAAS was fixed with the 2026-12-30 merge.
 - Any code that creates an INTERNAL employee must call `ensureEmployeeNumber`, and any code that sets a staff password must call `saveEmployeePassword`, both in the same transaction.
 - A deleted employee keeps the `User` row with `deletedAt` set. Employee lists must filter `deletedAt: null`.
 - `EMPLOYEE_PASSWORD_KEY` is optional. Changing it makes saved passwords unreadable until each is reset; sign-in is not affected.
@@ -118,10 +120,11 @@
 ## Lead CSV import
 - Lead Report (INTERNAL only) is in `leads/report-service.ts`. Its card rules are in `reportStatus` and `GROUPS` there; reuse them for any other count of registered or untouched leads.
 - `tenantPrisma` does not set the tenant for the `Organization` model, so row-level security hides the row. Read an organization inside `tenantTransaction`. This is why marking a lead Lost was refused for everyone until 2026-12-29.
-- Known problem (2026-12-28): both import routes refuse every row. See Clash Leads in `docs/features/leads-management.md`. On 2026-12-29 the user chose to leave the import logic as it is.
+- Known problem: the single-step `POST /api/crm/leads/import` still refuses every row, because `createCrmLeadSchema` does not list `countryId`. The import page works since the 2026-12-30 merge.
 - `/leads/import` has two layouts: Upload Leads for INTERNAL and the earlier wizard for SAAS. Both use the same steps and API.
 - `apps/api/src/modules/leads/import-csv.ts` parses UTF-8 CSV with BOM, enforces 5 MB / 5000 rows, normalizes headers and aliases, warns on unknown columns, and formula-sanitizes exports.
 - `import-service.ts` loads source/state/branch references once per import job, resolves tenant IDs as opaque strings or normalized names without per-row master queries, enforces active/unique/consistent references and branch access, clears invalid optional values with row warnings, and processes invalid required rows independently. CSV headers must match the web template. Import jobs keep dry-run, duplicate modes, row limits, partial-success behavior, and row-level errors.
+- The import page (dynamic import) always requires name, phone and source (`LEAD_IMPORT_MANDATORY_FIELDS`); an invalid phone or email fails the row. Lead sources are created by `seedLeadSources` when an organization is provisioned, and no screen manages them. Organizations created before 2026-12-28 may have none, including hosted ones; the backfill script runs only on local `crm_dev`.
 - Added optional student/contact columns to Lead; apply migration `20261211100000_lead_csv_fields` before deploying the API.
 - Legacy and dynamic imports share authenticated-organization Lead Source resolution by active record ID, code, then name (case-insensitive); errors include the received value and a bounded allowed source list. Duplicate UPDATE fills empty fields only and does not change source, campaign/referral details, assignee, or status. New lead creation keeps the resolved source and campaign. No schema change.
 
