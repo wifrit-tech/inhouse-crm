@@ -9,13 +9,14 @@ import { PrismaClient } from "../../generated/prisma/client.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
-const [{ accessToken, tokenHash }, { prisma }, { authRouter }, service, { getLead, listLeads }, { withTenant }] = await Promise.all([
+const [{ accessToken, tokenHash }, { prisma }, { authRouter }, service, { getLead, listLeads }, { withTenant }, { registerStudent }] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../lib/prisma.js"),
   import("./routes.js"),
   import("./service.js"),
   import("../leads/service.js"),
   import("../../middleware/with-tenant.js"),
+  import("../leads/import-service.js"),
 ]);
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 const orgA = randomUUID();
@@ -131,11 +132,32 @@ test("student temporary password", async (t) => {
     await tx.student.create({ data: { id: studentId, organizationId: orgA, userId: users.student.id, leadId, ...place, fullName: "Student", phone: "919800000001", registrationNo: studentId, registrationId: studentId } });
   });
 
-  await t.test("a weak password is refused and only the assigned counsellor can set one", async () => {
+  await t.test("the admin can register any lead of their organization, once and audited; others are denied", async () => {
+    const newLeadId = randomUUID();
+    await inOrg(orgA, async (tx) => {
+      const { branchId, stateId } = await tx.lead.findFirst({ where: { id: leadId } });
+      await tx.lead.create({ data: { id: newLeadId, organizationId: orgA, ownerId: users.counsellor.id, assignedToId: users.counsellor.id, name: "New Student", phone: "919800000002", email: `${newLeadId}@test.invalid`, branchId, stateId } });
+    });
+    const register = (who: Who) => {
+      const { id, organizationId } = users[who];
+      return registerStudent({ organizationId, userId: id, workspaceType: "INTERNAL", scope: "ALL" }, newLeadId, organizationId);
+    };
+    for (const who of ["otherCounsellor", "accounts", "admission", "student"] as const)
+      await assert.rejects(register(who), { status: 403 }, who);
+    await assert.rejects(register("foreignAdmin"), { status: 404 });
+    const registered = await register("admin");
+    assert.equal(registered.success, true);
+    await assert.rejects(register("admin"), { status: 409 });
+    const logs = await inOrg<any[]>(orgA, (tx) => tx.auditLog.findMany({ where: { organizationId: orgA, action: "student.registered" } }));
+    assert.deepEqual(logs.map((log) => [log.actorUserId, log.recordId]), [[users.admin.id, registered.studentId]]);
+    assert.equal((await post("admin", { leadId: newLeadId, password })).status, 200);
+  });
+
+  await t.test("a weak password is refused and only the assigned counsellor or the admin can set one", async () => {
     assert.equal(await loginStatus(), "NOT_SET");
     for (const weak of ["short", "alllowercase123#", "NoSpecialChar123"])
       assert.equal((await post("counsellor", { password: weak })).status, 400, weak);
-    for (const who of ["admin", "otherCounsellor", "accounts", "admission", "student"] as const)
+    for (const who of ["otherCounsellor", "accounts", "admission", "student"] as const)
       assert.equal((await post(who, { password })).status, 403, who);
     assert.equal((await post("foreignAdmin", { password })).status, 404);
     assert.equal(await saved(), null);

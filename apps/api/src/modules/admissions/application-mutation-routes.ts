@@ -120,7 +120,7 @@ for (const kind of ["invitation", "visa"] as const) {
           "VALIDATION_ERROR",
           kind === "invitation"
             ? "Choose a valid status and entry date."
-            : "Choose a valid status, and enter the visa validity as 1 to 3650 days.",
+            : "Choose a valid status and visa entry date.",
         );
       const result = await updateApplicationTravelStatus({
         organizationId: a.organizationId,
@@ -132,7 +132,7 @@ for (const kind of ["invitation", "visa"] as const) {
         kind,
         statusCode: parsed.data.status,
         entryDate: invitation?.data?.entryDate,
-        validityDays: visa?.data?.validityDays,
+        receivedOn: visa?.data?.receivedOn,
         isAdmissionEmployee: a.role === "ADMISSION",
       });
       sendResponse(res, 200, `${kind} status updated.`, result);

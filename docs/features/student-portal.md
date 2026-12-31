@@ -72,6 +72,7 @@ No client-supplied student or organization identifier is used for student profil
 
 ## 11. Change history
 - 2026-12-31: The Payments page shows refunds.
+- 2026-12-31: Updates shows visa reminders on days 30, 40 and 45 and when luggage was added.
 - 2026-12-31: Added the Payments page and moved the receipt upload there from the dashboard. No migration.
 - 2026-12-30: Added the Payment section.
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.

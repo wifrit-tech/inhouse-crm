@@ -13,7 +13,7 @@ import type { LeadRecord, LeadStudent, StudentLoginChannel } from "@/lib/types";
 interface StudentLoginDialogProps {
   lead: LeadRecord;
   student: LeadStudent;
-  /** Only the assigned counsellor may set a password. The API enforces the same rule. */
+  /** Only the assigned counsellor or the Organization Admin may set a password. The API enforces the same rule. */
   canSet: boolean;
   onClose: () => void;
   onChanged: () => Promise<void>;

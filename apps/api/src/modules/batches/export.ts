@@ -153,19 +153,25 @@ const TRAVEL_COLUMNS: ExportColumn<BatchStudentRow>[] = [
       step(
         r.invitationReceived,
         "Received",
-        r.entryDate ? `Entry ${calendarDay(r.entryDate)}` : "",
+        r.entryDate ? `May enter from ${calendarDay(r.entryDate)}` : "",
       ),
   },
   {
     key: "visa",
     header: "Visa",
-    width: 24,
+    width: 34,
     value: (r) =>
       step(
         r.visaReceived,
         "Received",
-        r.visaValidityDays ? `Validity ${r.visaValidityDays} days` : "",
+        r.visa ? r.visa.text.replaceAll(" · ", ", ") : "",
       ),
+  },
+  {
+    key: "luggage",
+    header: "Luggage",
+    width: 14,
+    value: (r) => (r.luggageAddedAt ? "Added" : "Not Added"),
   },
   {
     key: "ticket",

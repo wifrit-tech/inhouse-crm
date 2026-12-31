@@ -169,6 +169,7 @@ test("the Batch module", async (t) => {
         ["GET", `${root}/${batchId}/eligible-students`],
         ["POST", `${root}/${batchId}/students`, { studentIds: [one] }],
         ["POST", `${root}/${batchId}/students/remove`, { studentIds: [one] }],
+        ["POST", `${root}/${batchId}/students/${one}/luggage`],
         ["GET", `${root}/students/apply`],
         ["GET", `${root}/export/batches?format=csv`],
         ["GET", `${root}/permission-history`],
@@ -219,14 +220,14 @@ test("the Batch module", async (t) => {
     const lists = async () => [ids(await call("admin", "GET", `${root}/students/assigned`)), ids(await call("admin", "GET", `${root}/students/final`))];
     assert.deepEqual(await lists(), [[one, two].sort(), []]);
     assert.equal((await update("invitation", { status: "RECEIVED", entryDate: "2026-12-20" })).status, 200);
-    assert.equal((await update("visa", { status: "RECEIVED", validityDays: 0 })).status, 400);
-    assert.equal((await update("visa", { status: "RECEIVED", validityDays: 90 })).status, 200);
+    assert.equal((await update("visa", { status: "RECEIVED", receivedOn: "today" })).status, 400);
+    assert.equal((await update("visa", { status: "RECEIVED" })).status, 200);
     assert.deepEqual(await lists(), [[one, two].sort(), []]);
     await setTicket("BOOKED");
     assert.deepEqual(await lists(), [[two], [one]]);
     const [row] = (await call("admin", "GET", `${root}/students/final`)).json.data;
     assert.equal(row.entryDate.slice(0, 10), "2026-12-20");
-    assert.equal(row.visaValidityDays, 90);
+    assert.match(row.visa.text, /90 days left/);
     // 20:00 in UTC is already the next day in India.
     assert.deepEqual(ids(await call("admin", "GET", `${root}/students/final?flyDateFrom=2026-12-23&flyDateTo=2026-12-23`)), [one]);
     assert.deepEqual(ids(await call("admin", "GET", `${root}/students/final?flyDateTo=2026-12-22`)), []);

@@ -1,5 +1,5 @@
 # In-app notifications
-**Status:** In progress | **Last updated:** 2026-12-29 | **Owner area:** Shared workspace
+**Status:** In progress | **Last updated:** 2026-12-31 | **Owner area:** Shared workspace
 
 ## 1. What it does
 Staff can open a notification bell to see their latest notifications and unread count, and mark an unread notification as read. The list and count refresh on page change and as described in [Live refresh](live-refresh.md).
@@ -27,6 +27,9 @@ Any staff account can access only notifications addressed to their user ID in th
 
 - Document verification (INTERNAL only): `documents.waiting_1` and `documents.waiting_2` tell everyone who can verify that level and reaches the student, except the person who caused it. There is one unread alert per student and level. `documents.rejected` tells the assigned counsellor. None of them reaches somebody who may not know about an HIV Report. Students see decisions in Updates.
 
+- Visa alerts (`student.visa_alert`, INTERNAL only) go out 30, 40 and 45 days after the visa entry date to the student, the active assigned counsellor, the active Organization Admins, and the Admission staff who can open the student's applications. The API checks when it starts and every hour, so they arrive in the first hour after midnight in India. Each is sent once per entry date. After a stop only the latest one that is due is sent, with the real number of days. Nobody is alerted about a student who has flown or is cancelled. A new entry date starts the alerts again.
+- `student.luggage_added` goes to the same people when luggage is added. Students see both in Updates.
+
 - Refunds (INTERNAL only): `refund.decision_needed` tells the Organization Admins when a payment goes above the registration fee. `refund.decided` tells Accounts. `refund.paid` and `refund.kept` go to the student, the counsellor, Accounts and the Organization Admins. No message contains a remark, note or UTR.
 
 ## 6. Error cases
@@ -40,9 +43,10 @@ Any staff account can access only notifications addressed to their user ID in th
 - `apps/web/src/components/layout/NotificationBell.tsx`
 - `apps/api/src/modules/auth/service.ts` (student login alert)
 - `apps/api/src/modules/leads/reminder-service.ts`, `reminder-worker.ts` (lead reminders)
+- `apps/api/src/modules/admissions/visa-alerts.ts`, `visa-alert-worker.ts` (visa alerts), `apps/api/src/modules/batches/luggage.ts`
 
 ## 8. Data / DB tables
-Uses existing `Notification`; no migration required.
+Uses existing `Notification`. The last visa alert sent is kept in `CollegeApplication.visaAlertDay`.
 
 ## 9. Security notes
 Organization and user IDs come from the authenticated session. Messages contain no contact details or payment references, except what someone writes in a reminder note, which the assigned employee can also read on the lead.
@@ -52,6 +56,7 @@ Run `npm test --workspace=apps/api` after the test database guard passes. Verify
 
 ## 11. Change history
 - 2026-12-31: Added the refund notifications.
+- 2026-12-31: Added the visa and luggage alerts.
 - 2026-12-31: Added the document verification alerts.
 - 2026-12-29: Lead reminders also go to the assigned employee and show as a toast.
 - 2026-12-29: Added `lead.reminder`.

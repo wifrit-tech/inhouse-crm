@@ -9,6 +9,7 @@ import { sendStoredFile } from "../student/stored-file.js";
 import { BATCH_VIEW, batchUser, type BatchAction } from "./access.js";
 import { exportList, type ExportList } from "./export.js";
 import { batchExportQuerySchema, batchListQuerySchema } from "./filters.js";
+import { addLuggage } from "./luggage.js";
 import {
   addStudents,
   batchFileKindSchema,
@@ -158,7 +159,7 @@ export const registerBatchStudentRoutes = (router: Router) => {
             id: String(req.params.batchId),
             organizationId: a.organizationId,
           },
-          select: { collegeId: true },
+          select: { collegeId: true, departureDate: true },
         }),
       );
       if (!batch)
@@ -175,7 +176,7 @@ export const registerBatchStudentRoutes = (router: Router) => {
         );
       const { rows, total } = await listEligibleStudents(
         a.organizationId,
-        batch.collegeId,
+        { collegeId: batch.collegeId, departureDate: batch.departureDate },
         query,
         { limit: query.pageSize, offset: (query.page - 1) * query.pageSize },
       );
@@ -206,6 +207,24 @@ export const registerBatchStudentRoutes = (router: Router) => {
           ? "Student added to the batch."
           : `${result.count} students added to the batch.`,
         result,
+      );
+    }),
+  );
+
+  router.post(
+    "/:batchId/students/:studentId/luggage",
+    withTenant(BATCH_VIEW),
+    asyncRoute(async (req, res) => {
+      const a = await batchUser(req, "batches:add-students");
+      sendResponse(
+        res,
+        200,
+        "Luggage added.",
+        await addLuggage(
+          a,
+          String(req.params.batchId),
+          String(req.params.studentId),
+        ),
       );
     }),
   );

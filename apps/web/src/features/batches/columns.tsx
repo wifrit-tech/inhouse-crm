@@ -77,15 +77,35 @@ function TravelDetails({ studentId, kind, detail, hasFile }: {
   );
 }
 
-/** Batch Assign List and Batch Final List. */
-export const travelColumns: BatchColumn<BatchStudentRow>[] = [
+const visaText = (r: BatchStudentRow) => r.visa?.text ?? (r.visaReceived ? "Entry: not set" : "Entry: —");
+
+/** The visa of the batch's college, and why it stops the student from joining. */
+export const eligibleVisaColumn: BatchColumn<BatchStudentRow> = {
+  key: "visa",
+  header: "Visa",
+  className: "min-w-[220px]",
+  render: (r) => (
+    <>
+      <p>{r.visaReceived ? visaText(r) : "Pending"}</p>
+      {r.blockedReason && <p className="mt-0.5 text-xs text-rose-600">{r.blockedReason}</p>}
+    </>
+  ),
+};
+
+/** Batch Assign List and Batch Final List. `luggageButton` is drawn next to the name of each student who can fly. */
+export const travelColumns = (luggageButton?: (row: BatchStudentRow) => React.ReactNode): BatchColumn<BatchStudentRow>[] => [
   ...people,
   {
     key: "fullName",
     header: "Student Name",
     sortKey: "fullName",
-    exportKeys: ["fullName", "fatherName", "phone"],
-    render: (r) => <span className="font-medium">{r.fullName}</span>,
+    exportKeys: ["fullName", "fatherName", "phone", "luggage"],
+    render: (r) => (
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{r.fullName}</span>
+        {r.luggageAddedAt ? <Badge tone="emerald">Luggage Added</Badge> : r.canAddLuggage && luggageButton?.(r)}
+      </div>
+    ),
     details: (r) => (
       <>
         <p>Father: {text(r.fatherName)}</p>
@@ -100,14 +120,21 @@ export const travelColumns: BatchColumn<BatchStudentRow>[] = [
     header: "Invitation",
     sortKey: "invitation",
     render: (r) => travelBadge(r.invitationReceived, "Received"),
-    details: (r) => <TravelDetails studentId={r.studentId} kind="invitation" detail={`Entry: ${calendarDay(r.entryDate)}`} hasFile={r.hasInvitationFile} />,
+    details: (r) => <TravelDetails studentId={r.studentId} kind="invitation" detail={`May enter from: ${calendarDay(r.entryDate)}`} hasFile={r.hasInvitationFile} />,
   },
   {
     key: "visa",
     header: "Visa",
     sortKey: "visa",
     render: (r) => travelBadge(r.visaReceived, "Received"),
-    details: (r) => <TravelDetails studentId={r.studentId} kind="visa" detail={`Validity: ${r.visaValidityDays ? `${r.visaValidityDays} days` : "—"}`} hasFile={r.hasVisaFile} />,
+    details: (r) => (
+      <>
+        <TravelDetails studentId={r.studentId} kind="visa" detail={visaText(r)} hasFile={r.hasVisaFile} />
+        {r.visa && !r.visa.flownOn && (r.visa.canFly
+          ? <p>Fly by: {calendarDay(r.visa.flyBy)}</p>
+          : <p className="text-rose-600">Cannot fly now. Reapply for the visa.</p>)}
+      </>
+    ),
   },
   {
     key: "ticket",

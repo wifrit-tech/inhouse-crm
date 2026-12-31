@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { UserMinus, UserPlus } from "lucide-react";
+import { Luggage, UserMinus, UserPlus } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { Button } from "@/components/ui/Button";
 import { DataTable } from "@/components/ui/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
+import { useToast } from "@/components/ui/ToastProvider";
 import { batchesApi, type BatchQuery } from "@/lib/api";
 import { canUseBatches } from "@/lib/nav-access";
 import { BatchFilters } from "./BatchFilters";
@@ -13,7 +14,7 @@ import { BatchTableToolbar, type BatchColumn } from "./BatchTableToolbar";
 import { numberColumn, travelColumns } from "./columns";
 import { useBatchList, useSelection } from "./hooks";
 import { RemoveStudentsConfirm } from "./RemoveStudentsConfirm";
-import type { BatchReference, BatchStudentRow } from "./types";
+import { errorText, type BatchReference, type BatchStudentRow } from "./types";
 
 /** The Assign List or the Final List, for every batch or for one. */
 export function BatchStudentsTable({ list: name, batchId, reference, onAdd, onChanged, refreshKey = 0 }: {
@@ -26,10 +27,12 @@ export function BatchStudentsTable({ list: name, batchId, reference, onAdd, onCh
   refreshKey?: number;
 }) {
   const auth = useAuth();
+  const toast = useToast();
   const canAdd = canUseBatches(auth, "batches:add-students");
   const canRemove = canUseBatches(auth, "batches:remove-students");
   const [hidden, setHidden] = useState<string[]>([]);
   const [removing, setRemoving] = useState<BatchStudentRow[]>([]);
+  const [luggageFor, setLuggageFor] = useState<string | null>(null);
   const fetchPage = useCallback(
     (query: BatchQuery) => batchesApi.students(name, batchId ? { ...query, batchIds: batchId } : query),
     // refreshKey is not used inside, but a new value must load the list again.
@@ -39,9 +42,26 @@ export function BatchStudentsTable({ list: name, batchId, reference, onAdd, onCh
   const list = useBatchList<BatchStudentRow>(fetchPage);
   const selection = useSelection(list.rows, ({ studentId }) => studentId);
 
+  const addLuggage = async (row: BatchStudentRow) => {
+    if (!row.batchId) return;
+    setLuggageFor(row.studentId);
+    try {
+      await batchesApi.addLuggage(row.batchId, row.studentId);
+      toast.success(`Luggage added for ${row.fullName}`);
+    } catch (error) {
+      toast.error("Luggage was not added", errorText(error));
+    } finally {
+      // The button stays off until the list shows the new state, so it cannot be clicked twice.
+      await list.reload();
+      setLuggageFor(null);
+    }
+  };
+
   const columns: BatchColumn<BatchStudentRow>[] = [
     numberColumn(list.page, list.pageSize),
-    ...travelColumns,
+    ...travelColumns(canAdd
+      ? (row) => <Button size="sm" variant="secondary" icon={<Luggage className="h-3.5 w-3.5" />} loading={luggageFor === row.studentId} disabled={luggageFor !== null} onClick={() => void addLuggage(row)}>Add Luggage</Button>
+      : undefined),
     ...(canRemove
       ? [{
           key: "actions",

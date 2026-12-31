@@ -579,6 +579,7 @@ model User {
   handedDocumentMovements                   DocumentMovement[]                    @relation("DocumentMovementHandedBy")
   receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
   cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
+  luggageBatchStudents                      BatchStudent[]                        @relation("BatchStudentLuggageAddedBy")
   managedBatches                            Batch[]                               @relation("BatchManager")
   consultancyEntries                        ConsultancyEntry[]                    @relation("ConsultancyEntryCreator")
   consultancyChequeChanges                  ConsultancyEntry[]                    @relation("ConsultancyChequeStatusChanger")
@@ -2136,7 +2137,12 @@ model CollegeApplication {
   invitationEntryDate DateTime?                             @db.Date
   visaStatusId       String?
   visaFileKey        String?
+  /// No longer used: the validity is fixed, see visa-validity.ts. Older values are kept.
   visaValidityDays   Int?
+  /// The visa entry date. The validity and the days left to fly are counted from it.
+  visaReceivedOn     DateTime?                             @db.Date
+  /// The last visa alert sent for this entry date: 30, 40 or 45. Empty when none was sent.
+  visaAlertDay       Int?
   remarks            String?
   slug               String?
   createdAt          DateTime                              @default(now())
@@ -2160,6 +2166,7 @@ model CollegeApplication {
   @@unique([organizationId, studentId, preference], map: "CollegeApplication_organizationId_studentId_preference_key", where: raw("\"withdrawnAt\" IS NULL"))
   @@unique([organizationId, slug])
   @@index([organizationId, assignedToId, statusId])
+  @@index([organizationId, visaReceivedOn])
 }
 
 model CollegeApplicationHistory {
@@ -2278,6 +2285,9 @@ model BatchStudent {
   cancelledAt    DateTime?
   cancelledById  String?
   departedAt     DateTime?
+  /// Belongs to this place in the batch. It is cleared when a student comes back to the batch.
+  luggageAddedAt DateTime?
+  luggageAddedById String?
   /// When the student last joined this batch. A returning student reuses the row, so createdAt can be older.
   assignedAt     DateTime     @default(now())
   createdAt      DateTime     @default(now())
@@ -2287,6 +2297,7 @@ model BatchStudent {
   student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
   status         LookupValue? @relation("BatchStudentStatus", fields: [statusId, organizationId], references: [id, organizationId], onDelete: Restrict)
   cancelledBy    User?        @relation("BatchStudentCancelledBy", fields: [cancelledById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  luggageAddedBy User?        @relation("BatchStudentLuggageAddedBy", fields: [luggageAddedById, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@unique([organizationId, batchId, studentId])

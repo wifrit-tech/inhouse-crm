@@ -792,7 +792,7 @@ export async function setPassword(
         studentsScope !== "NONE";
       if (
         lead.organization.workspaceType === "INTERNAL"
-          ? actor.role !== "COUNSELLOR" || !assigned
+          ? actor.role !== "CRM_ORGANIZATION_ADMIN" && (actor.role !== "COUNSELLOR" || !assigned)
           : !assigned && !canManageStudents
       ) throw new Error(NOT_ASSIGNED);
 

@@ -102,9 +102,12 @@ export const batchPaths: Record<string, Record<string, unknown>> = {
     delete: operation("Delete an empty batch", "batches:delete", { parameters: [batchId] }, conflict("The batch still has students.")),
   },
   [`${base}/{batchId}/history`]: { get: operation("Batch history", "", { parameters: [batchId, ...PAGE] }, NOT_FOUND) },
-  [`${base}/{batchId}/eligible-students`]: { get: operation("Students who can join this batch", "batches:add-students", { parameters: [batchId, ...FILTERS, ...PAGE] }, conflict("The batch has no college yet.")) },
+  [`${base}/{batchId}/eligible-students`]: { get: operation("Students for this batch. blockedReason says why the visa does not allow one to join", "batches:add-students", { parameters: [batchId, ...FILTERS, ...PAGE] }, conflict("The batch has no college yet.")) },
   [`${base}/{batchId}/students`]: {
-    post: operation("Add students to a batch", "batches:add-students or batches:apply", { parameters: [batchId], requestBody: studentsBody }, conflict("A student is already in a batch, is not eligible, or the batch is full. Nobody is added.")),
+    post: operation("Add students to a batch", "batches:add-students or batches:apply", { parameters: [batchId], requestBody: studentsBody }, conflict("A student is already in a batch, is not eligible, can no longer fly on the visa by the batch date (VISA_FLY_LIMIT), or the batch is full. Nobody is added.")),
+  },
+  [`${base}/{batchId}/students/{studentId}/luggage`]: {
+    post: operation("Mark luggage as added, once, while the student can still fly on the visa", "batches:add-students", { parameters: [batchId, path("studentId", "Student ID.")] }, { "409": { description: "The student is not in this batch, luggage was already added, or the student cannot fly on the visa." } }),
   },
   [`${base}/{batchId}/students/remove`]: {
     post: operation("Remove students from a batch", "batches:remove-students", { parameters: [batchId], requestBody: studentsBody }, conflict("A student is no longer in this batch.")),

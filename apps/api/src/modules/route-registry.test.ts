@@ -454,6 +454,7 @@ test("the Batch module exposes only its approved routes", () => {
       "GET /api/organization/batches/summary",
       "POST /api/organization/batches",
       "POST /api/organization/batches/:batchId/students",
+      "POST /api/organization/batches/:batchId/students/:studentId/luggage",
       "POST /api/organization/batches/:batchId/students/remove",
       "PUT /api/organization/batches/:batchId",
     ].sort(),

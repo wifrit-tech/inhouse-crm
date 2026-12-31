@@ -59,6 +59,7 @@ test("Admission role boundary permits security, notifications, assigned applicat
     ["DELETE", "/api/organization/batches/batch-a"],
     ["POST", "/api/organization/batches/batch-a/students"],
     ["POST", "/api/organization/batches/batch-a/students/remove"],
+    ["POST", "/api/organization/batches/batch-a/students/student-a/luggage"],
     ["GET", "/api/organization/documents/reference-data"],
     ["GET", "/api/organization/documents/students"],
     ["GET", "/api/organization/documents/export/students"],

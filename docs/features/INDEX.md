@@ -13,7 +13,7 @@
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student portal | In progress | `/api/student/me/*` (including `/updates` and `/payments`) | [Student portal](student-portal.md) |
-| Batches | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
+| Batches (with visa countdown and luggage) | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
 | Registration payment (Payment section, Payment Attempts, Receiving Accounts) | Built, not live yet | `/api/student/me/registration-payment*`, `/api/organization/payments/attempts`, `/api/organization/payments/accounts*` | [Registration payment](registration-payment.md) |

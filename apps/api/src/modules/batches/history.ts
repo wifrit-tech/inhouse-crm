@@ -45,6 +45,7 @@ export const batchHistory = (
               "student.batch_assigned",
               "student.batch_changed",
               "student.batch_removed",
+              "student.luggage_added",
             ],
           },
           OR: [
@@ -89,6 +90,13 @@ export const batchHistory = (
           if (recordType !== "Student")
             return { ...entry, action, details: metadata };
           const student = students.get(recordId ?? "");
+          const details = {
+            student: student
+              ? `${student.fullName} (${student.registrationId})`
+              : null,
+          };
+          if (action === "student.luggage_added")
+            return { ...entry, action: "batch.luggage_added", details };
           const moved = studentChange.safeParse(metadata);
           // Seen from this batch: a move out of it is a removal, and a move into it is an addition.
           return {
@@ -97,11 +105,7 @@ export const batchHistory = (
               moved.success && moved.data.to === batchId
                 ? "batch.student_added"
                 : "batch.student_removed",
-            details: {
-              student: student
-                ? `${student.fullName} (${student.registrationId})`
-                : null,
-            },
+            details,
           };
         },
       ),

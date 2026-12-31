@@ -7,6 +7,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
@@ -116,13 +117,23 @@ function ApplicationsContent() {
     { key: "exam", header: "Exam", render: (r) => <StatusBadge status={r.examStatus || "PENDING"} /> },
     { key: "assignee", header: "Officer", render: (r) => <OfficerNames application={r} /> },
     { key: "created", header: "Updated", render: (r) => formatDate(r.updatedAt || r.createdAt) },
+    {
+      key: "actions",
+      header: "Actions",
+      className: "whitespace-nowrap",
+      render: (r) => (
+        <Button size="sm" variant="secondary" aria-label={`View details: ${r.student?.fullName || "application"}, ${r.college?.name || "college"}`} onClick={() => openApplication(r)}>
+          View Details
+        </Button>
+      ),
+    },
   ];
 
   return (
     <AppShell>
       <PageHeader
         title="Admission Applications"
-        subtitle="Click any application row to open the full detail workspace drawer."
+        subtitle="Choose View Details to open an application."
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2.5 rounded-card border border-borderline bg-white p-3 shadow-card">
@@ -158,7 +169,6 @@ function ApplicationsContent() {
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}
-        onRowClick={openApplication}
       />
 
       <ApplicationDrawer

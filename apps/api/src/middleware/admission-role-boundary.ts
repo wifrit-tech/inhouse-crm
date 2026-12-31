@@ -37,7 +37,7 @@ const isAdmissionBatchApiAllowed = (method: string, path: string) => {
     || /^\/api\/organization\/batches\/students\/[^/]+\/files\/(invitation|visa|ticket)$/.test(path)
     || /^\/api\/organization\/batches\/export\/(batches|apply|assigned|final)$/.test(path)
     || /^\/api\/organization\/batches\/[^/]+\/(history|eligible-students)$/.test(path);
-  if (method === "POST") return path === base || /^\/api\/organization\/batches\/[^/]+\/students(\/remove)?$/.test(path);
+  if (method === "POST") return path === base || /^\/api\/organization\/batches\/[^/]+\/students(\/remove|\/[^/]+\/luggage)?$/.test(path);
   return ["PUT", "DELETE"].includes(method) && /^\/api\/organization\/batches\/[^/]+$/.test(path);
 };
 

@@ -229,7 +229,8 @@ export interface AdmissionApplication {
   invitationEntryDate?: string | null;
   visaStatus?: CodeLabel | string | null;
   visaFileUrl?: string | null;
-  visaValidityDays?: number | null;
+  /** Null until the visa is received and has its entry date. */
+  visa?: VisaCountdown | null;
   letterUrl?: string | null;
   letterReceivedAt?: string | null;
   staffLetters?: Array<{ id: string; fileName?: string; createdAt?: string; uploadedBy?: { name: string } | null; fileUrl: string }>;
@@ -379,6 +380,19 @@ export interface StudentPortalPreference {
   hasInvitationFile?: boolean;
   visaFileUrl?: string | null;
   hasVisaFile?: boolean;
+}
+
+/** Worked out by the API for today in India. */
+export interface VisaCountdown {
+  entryDate: string;
+  daysPassed: number;
+  daysLeft: number;
+  /** The last day the student may fly. */
+  flyBy: string;
+  flownOn: string | null;
+  canFly: boolean;
+  /** Entry date and days left, ready to show. */
+  text: string;
 }
 
 export type StudentUpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVITATION" | "VISA" | "BATCH" | "FLIGHT" | "GENERAL";

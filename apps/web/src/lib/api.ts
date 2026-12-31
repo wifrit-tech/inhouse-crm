@@ -226,7 +226,7 @@ export const admissionsApi = {
       method: "PATCH",
       body,
     }),
-  updateVisa: (id: string, status: string, details?: { validityDays: number | null }) =>
+  updateVisa: (id: string, status: string, details?: { receivedOn: string | null }) =>
     apiRequest(`/api/organization/admissions/applications/${id}/visa`, {
       method: "PATCH",
       body: { status, ...details },
@@ -324,6 +324,8 @@ export const batchesApi = {
     apiRequest(`${BATCHES}/${id}/eligible-students`, { query }),
   addStudents: (id: string, studentIds: string[]) =>
     apiRequest(`${BATCHES}/${id}/students`, { method: "POST", body: { studentIds } }),
+  addLuggage: (id: string, studentId: string) =>
+    apiRequest(`${BATCHES}/${id}/students/${studentId}/luggage`, { method: "POST" }),
   removeStudents: (id: string, studentIds: string[]) =>
     apiRequest(`${BATCHES}/${id}/students/remove`, { method: "POST", body: { studentIds } }),
   /** For openBlob and saveBlob. */

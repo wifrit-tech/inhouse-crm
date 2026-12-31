@@ -37,6 +37,7 @@ import { backfillStudentRoles } from "./lib/access/student-role.js";
 import { startLeadImportWorker } from "./modules/leads/import-worker.js";
 import { startFollowUpWorker } from "./modules/leads/follow-up-worker.js";
 import { startReminderWorker } from "./modules/leads/reminder-worker.js";
+import { startVisaAlertWorker } from "./modules/admissions/visa-alert-worker.js";
 import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-worker.js";
 import { startPaymentLinkWorker } from "./modules/payments/link-worker.js";
 import { errorHandler } from "./lib/errors.js";
@@ -246,6 +247,7 @@ await backfillStudentRoles();
 const stopLeadImportWorker = await startLeadImportWorker();
 const stopFollowUpWorker = await startFollowUpWorker();
 const stopReminderWorker = startReminderWorker();
+const stopVisaAlertWorker = startVisaAlertWorker();
 const stopMetaWebhookWorker = startMetaWebhookWorker({
   environment: env.NODE_ENV,
   enabled: env.META_WORKER_ENABLED,
@@ -266,6 +268,7 @@ const shutdown = async () => {
   await stopLeadImportWorker();
   stopFollowUpWorker();
   stopReminderWorker();
+  stopVisaAlertWorker();
   stopPaymentLinkWorker();
   await serverClosed;
   await prisma.$disconnect();

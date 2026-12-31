@@ -136,7 +136,8 @@ export const travelStatusSchema = z
   .strict();
 /** Left out means unchanged; null clears the value. */
 export const invitationUpdateSchema = travelStatusSchema.extend({ entryDate: z.string().date().nullable().optional() });
-export const visaUpdateSchema = travelStatusSchema.extend({ validityDays: z.number().int().min(1).max(3650).nullable().optional() });
+/** `receivedOn` is the visa entry date. Without it the date stays, or becomes today when the visa was just received. */
+export const visaUpdateSchema = travelStatusSchema.extend({ receivedOn: z.string().date().nullable().optional() });
 export const ticketSchema = z
   .object({
     airline: z.string().trim().min(1).max(120),

@@ -38,6 +38,8 @@ test("admission lookups contain the exact supported status values", () => {
     "RESCHEDULED",
     "NOT_REQUIRED",
   ]);
+  assert.deepEqual(admissionLookupCodes["college_application.exam_type"], ["EXAM", "INTERVIEW"]);
+  assert.deepEqual(admissionLookupCodes["college_application.exam_mode"], ["ONLINE", "OFFLINE"]);
   assert.deepEqual(
     admissionLookupCodes["college_application.invitation_status"],
     [

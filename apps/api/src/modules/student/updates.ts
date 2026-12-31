@@ -133,6 +133,8 @@ const STUDENT_NOTIFICATIONS: Record<string, [UpdateType, string]> = {
   "admission.flight_ticket_updated": ["FLIGHT", "Flight details updated"],
   "admission.flight_ticket_uploaded": ["FLIGHT", "Flight ticket available"],
   "student.batch_updated": ["BATCH", "Batch updated"],
+  "student.luggage_added": ["BATCH", "Luggage added"],
+  "student.visa_alert": ["VISA", "Visa reminder"],
   "documents.verification_done": ["DOCUMENT", "Document Verification Done"],
 };
 const messageSchema = z.object({ message: z.string(), status: z.string().optional() });

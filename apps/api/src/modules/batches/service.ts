@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
+import { batchBlockReason, visaCountdown } from "../admissions/visa-validity.js";
 
 type Tx = PrismaClient;
 
@@ -384,7 +385,7 @@ const departure = (date: Date) =>
   }).format(date);
 
 /** One change at a time per student. Locks are always taken in the same order, before the batch is locked. */
-const lockStudents = (
+export const lockStudents = (
   tx: Tx,
   organizationId: string,
   studentIds: readonly string[],
@@ -411,9 +412,15 @@ const findStudents = (
       id: true,
       userId: true,
       fullName: true,
+      departureAt: true,
+      ticketStatus: { select: { code: true } },
       applications: {
         where: { withdrawnAt: null },
-        select: { collegeId: true },
+        select: {
+          collegeId: true,
+          visaReceivedOn: true,
+          visaStatus: { select: { code: true } },
+        },
       },
       batchLinks: {
         where: { cancelledAt: null },
@@ -421,12 +428,46 @@ const findStudents = (
         take: 1,
         select: {
           batchId: true,
-          batch: { select: { batchNo: true, name: true } },
+          batch: {
+            select: {
+              batchNo: true,
+              name: true,
+              flyStatus: true,
+              departureDate: true,
+            },
+          },
         },
       },
     },
   });
 type StudentForBatch = Awaited<ReturnType<typeof findStudents>>[number];
+
+/** Nobody joins a batch they can no longer fly with. The visa is the one of the batch's own college. */
+const assertVisaAllows = (
+  batch: BatchDetail,
+  students: readonly StudentForBatch[],
+) => {
+  const reasons = students.flatMap(
+    ({ fullName, applications, ticketStatus, departureAt, batchLinks }) => {
+      const application = applications.find(
+        ({ collegeId }) => collegeId === batch.collegeId,
+      );
+      const current = batchLinks[0]?.batch;
+      const visa = visaCountdown({
+        visaReceived: application?.visaStatus?.code === "RECEIVED",
+        visaReceivedOn: application?.visaReceivedOn ?? null,
+        ticketBooked: ticketStatus?.code === "BOOKED",
+        departureAt,
+        batchFlew: current?.flyStatus === "FLY",
+        batchDate: current?.departureDate ?? null,
+      });
+      const reason = batchBlockReason(visa, batch.departureDate);
+      return reason ? [`${fullName}: ${reason}`] : [];
+    },
+  );
+  if (reasons.length)
+    throw new ApiError(409, "VISA_FLY_LIMIT", reasons.join(" "));
+};
 
 /** Moves the students into the locked batch. Earlier links are kept as cancelled, and a returning student reuses theirs. */
 const placeStudents = async (
@@ -452,6 +493,7 @@ const placeStudents = async (
       "COLLEGE_MISMATCH",
       `${wrongCollege.map(({ fullName }) => fullName).join(", ")}: no active application to ${batch.college?.name ?? "this batch's college"}. Choose a batch of the student's college.`,
     );
+  assertVisaAllows(batch, students);
   const left =
     batch.capacity === null ? Infinity : batch.capacity - batch._count.students;
   if (students.length > left)
@@ -497,6 +539,8 @@ const placeStudents = async (
         cancelledAt: null,
         cancelledById: null,
         cancelReason: null,
+        luggageAddedAt: null,
+        luggageAddedById: null,
       },
     });
   const added = studentIds.filter((id) => !returning.has(id));
@@ -521,12 +565,19 @@ const placeStudents = async (
 const recordStudentChange = async (
   tx: Tx,
   actor: { organizationId: string; userId: string },
-  students: readonly StudentForBatch[],
+  students: ReadonlyArray<{
+    id: string;
+    userId: string | null;
+    batchLinks: Array<{
+      batchId: string;
+      batch: { batchNo: string | null; name: string };
+    }>;
+  }>,
   to: BatchDetail | null,
   message?: string,
 ) => {
   const { organizationId } = actor;
-  const change = (from: StudentForBatch["batchLinks"][number] | undefined) =>
+  const change = (from: unknown) =>
     !to ? "REMOVED" : from ? "CHANGED" : "ASSIGNED";
   await tx.auditLog.createMany({
     data: students.map(({ id, batchLinks: [from] }) => ({
@@ -636,7 +687,6 @@ export const removeStudents = (
       actor,
       students.map((student) => ({
         ...student,
-        applications: [],
         batchLinks: links,
       })),
       null,

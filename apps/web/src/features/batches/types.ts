@@ -1,5 +1,5 @@
 import type { BatchQuery } from "@/lib/api";
-import type { BatchRecord } from "@/lib/types";
+import type { BatchRecord, VisaCountdown } from "@/lib/types";
 
 export type StudentListName = "apply" | "assigned" | "final";
 
@@ -25,11 +25,16 @@ export interface BatchStudentRow {
   entryDate: string | null;
   hasInvitationFile: boolean;
   visaReceived: boolean;
-  visaValidityDays: number | null;
+  /** Null until the visa is received and has its entry date. */
+  visa: VisaCountdown | null;
   hasVisaFile: boolean;
   ticketCompleted: boolean;
   flyDate: string | null;
   hasTicketFile: boolean;
+  luggageAddedAt: string | null;
+  canAddLuggage: boolean;
+  /** Add Students only: why the visa does not allow this student to join the batch. */
+  blockedReason: string | null;
 }
 
 export type BatchOption = Pick<BatchRecord, "id" | "batchNo" | "name" | "collegeId" | "departureDate" | "capacity" | "studentCount">;

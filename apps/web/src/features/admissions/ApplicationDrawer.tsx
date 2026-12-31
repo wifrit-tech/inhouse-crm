@@ -18,14 +18,7 @@ import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime, statusCodeOf } from "@/lib/cn";
 import { BatchPanel } from "./BatchPanel";
 import { OfficerNames } from "./OfficerNames";
-
-function toLocalInput(value?: string | null): string {
-  if (!value) return "";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+import { ExamInterviewForm, toLocalInput } from "./ExamInterviewForm";
 import type { AdmissionApplication, CollegeRecord, StudentDocument } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
@@ -38,16 +31,6 @@ const APP_STATUSES = [
   "ADMISSION_LETTER_RECEIVED",
   "REJECTED",
   "ON_HOLD",
-];
-
-const EXAM_STATUSES = [
-  "PENDING",
-  "SCHEDULED",
-  "COMPLETED",
-  "PASSED",
-  "FAILED",
-  "RESCHEDULED",
-  "NOT_REQUIRED",
 ];
 
 const TRAVEL_STATUSES = [
@@ -113,19 +96,14 @@ export function ApplicationDrawer({
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replaceCollegeId, setReplaceCollegeId] = useState("");
 
-  // Exam state
-  const [examStatus, setExamStatus] = useState("PENDING");
-  const [examTypeId, setExamTypeId] = useState("");
-  const [examModeId, setExamModeId] = useState("");
-  const [examAt, setExamAt] = useState("");
-  const [examResult, setExamResult] = useState("");
-  const [examRemarks, setExamRemarks] = useState("");
+  // Rises when the forms are filled again, so the exam form starts from the saved data.
+  const [filledAt, setFilledAt] = useState(0);
 
   // Visa & Invitation state
   const [visaStatus, setVisaStatus] = useState("PENDING");
   const [invStatus, setInvStatus] = useState("PENDING");
   const [entryDate, setEntryDate] = useState("");
-  const [visaDays, setVisaDays] = useState("");
+  const [visaReceivedOn, setVisaReceivedOn] = useState("");
 
   // Flight ticket state
   const [airline, setAirline] = useState("");
@@ -156,16 +134,11 @@ export function ApplicationDrawer({
       // Someone may be typing in the fields below, so a background refresh leaves them alone.
       if (background) return;
       setStatus(statusCodeOf(data.status) || "CREATED");
-      setExamStatus(statusCodeOf(data.examStatus) || "PENDING");
-      setExamResult(data.examResult || data.result || "");
-      setExamRemarks(data.remarks || "");
-      setExamAt(toLocalInput(data.examAt));
-      setExamTypeId(data.examType?.id || "");
-      setExamModeId(data.examMode?.id || "");
+      setFilledAt((count) => count + 1);
       setVisaStatus(statusCodeOf(data.visaStatus) || "PENDING");
       setInvStatus(statusCodeOf(data.invitationStatus) || "PENDING");
       setEntryDate(data.invitationEntryDate?.slice(0, 10) || "");
-      setVisaDays(String(data.visaValidityDays ?? ""));
+      setVisaReceivedOn(data.visa?.entryDate || "");
       // Backend student flight fields are flat (airline, ..., ticketStatus{code,label}).
       const st = data.student;
       setAirline(st?.airline || st?.flightTicket?.airline || "");
@@ -234,28 +207,6 @@ export function ApplicationDrawer({
       onChanged();
     } catch (err) {
       toast.error("Application could not be submitted", err instanceof Error ? err.message : "Error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveExam = async () => {
-    if (!app) return;
-    setBusy(true);
-    try {
-      await admissionsApi.updateExam(app.id, {
-        examStatus,
-        examTypeId: examTypeId || null,
-        examModeId: examModeId || null,
-        examAt: examAt ? new Date(examAt).toISOString() : null,
-        result: examResult.trim() || null,
-        ...(examRemarks.trim() ? { remarks: examRemarks.trim() } : {}),
-      });
-      toast.success("Exam / interview details saved");
-      void reload();
-      onChanged();
-    } catch (err) {
-      toast.error("Exam update failed", err instanceof Error ? err.message : "Error");
     } finally {
       setBusy(false);
     }
@@ -356,7 +307,7 @@ export function ApplicationDrawer({
         onChange={(e) => setInvStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
-      <DateInput label="Entry Date" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
+      <DateInput label="May Enter From" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
       <Button
         size="sm"
         onClick={async () => {
@@ -415,12 +366,27 @@ export function ApplicationDrawer({
         onChange={(e) => setVisaStatus(e.target.value)}
         options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
       />
-      <Input label="Validity (days)" type="number" min={1} max={3650} step={1} value={visaDays} onChange={(e) => setVisaDays(e.target.value)} />
+      {visaStatus === "RECEIVED" && (
+        <DateInput
+          label="Entry Date"
+          hint="The day the visa was received. Leave it empty for today. The visa is valid for 90 days, and the student must fly before day 45."
+          value={visaReceivedOn}
+          onChange={setVisaReceivedOn}
+        />
+      )}
+      {app.visa && (
+        <p className="text-xs text-ink-secondary">
+          {app.visa.text}
+          {!app.visa.flownOn && (app.visa.canFly
+            ? ` · Fly by: ${app.visa.flyBy.split("-").reverse().join("-")}`
+            : <span className="text-rose-600"> · Cannot fly now. Reapply for the visa.</span>)}
+        </p>
+      )}
       <Button
         size="sm"
         onClick={async () => {
           try {
-            await admissionsApi.updateVisa(app.id, visaStatus, { validityDays: visaDays ? Number(visaDays) : null });
+            await admissionsApi.updateVisa(app.id, visaStatus, { receivedOn: visaReceivedOn || null });
             toast.success("Visa status updated");
             void reload();
             onChanged();
@@ -534,8 +500,8 @@ export function ApplicationDrawer({
               ] : [
                 { id: "documents", label: "Documents", count: docGroups.length },
                 { id: "exam", label: "Exam / Interview" },
-                { id: "travel", label: "Visa & Invitation" },
                 { id: "letter", label: "Admission Letter" },
+                { id: "travel", label: "Visa & Invitation" },
                 ...(isAdmin ? [{ id: "batch", label: "Batch" }] : []),
                 { id: "flight", label: "Flight Ticket" },
                 { id: "history", label: "Assignment & History" },
@@ -606,41 +572,17 @@ export function ApplicationDrawer({
               </div>
             )}
 
-            {tab === "exam" && (
-              <div className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Select
-                    label="Exam Status"
-                    value={examStatus}
-                    onChange={(e) => setExamStatus(e.target.value)}
-                    options={EXAM_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
-                  />
-                  <Select
-                    label="Exam Type"
-                    placeholder="Select type"
-                    value={examTypeId}
-                    onChange={(e) => setExamTypeId(e.target.value)}
-                    options={(app.examTypes || []).map((t) => ({ value: t.id, label: t.label }))}
-                  />
-                  <Select
-                    label="Exam Mode"
-                    placeholder="Select mode"
-                    value={examModeId}
-                    onChange={(e) => setExamModeId(e.target.value)}
-                    options={(app.examModes || []).map((t) => ({ value: t.id, label: t.label }))}
-                  />
-                  <Input
-                    label="Date & Time"
-                    type="datetime-local"
-                    value={examAt}
-                    onChange={(e) => setExamAt(e.target.value)}
-                  />
-                  <Input label="Result" value={examResult} onChange={(e) => setExamResult(e.target.value)} />
-                  <Input label="Remarks" value={examRemarks} onChange={(e) => setExamRemarks(e.target.value)} />
-                </div>
-                <Button loading={busy} onClick={saveExam}>Save Exam Details</Button>
-              </div>
-            )}
+            {/* Stays mounted, so another tab does not lose what was typed here. */}
+            <div className={tab === "exam" ? undefined : "hidden"}>
+              <ExamInterviewForm
+                key={`${app.id}:${filledAt}`}
+                application={app}
+                onSaved={() => {
+                  void reload();
+                  onChanged();
+                }}
+              />
+            </div>
 
             {tab === "travel" && (
               <div className="grid gap-4 sm:grid-cols-2">

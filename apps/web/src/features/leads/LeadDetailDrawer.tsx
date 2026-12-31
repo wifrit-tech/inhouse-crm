@@ -208,14 +208,14 @@ export function LeadDetailDrawer({
   };
 
   const current = detail || lead;
-  // In INTERNAL workspaces the API accepts only the counsellor this lead is assigned to, not even an admin.
+  // In INTERNAL workspaces the API accepts only the Organization Admin or the counsellor this lead is assigned to.
   const assignedToMe = Boolean(session) && (current?.assignedToId ?? current?.assignedTo?.id) === session?.user.id;
-  const isLeadCounsellor = isInternal && session?.user.role === "COUNSELLOR" && assignedToMe;
+  const canRegister = isInternal && (isOrgAdmin(session) || (session?.user.role === "COUNSELLOR" && assignedToMe));
   const reminders = current?.reminders ?? [];
   const student = current?.studentProfiles?.[0];
   const loginStatus = student?.loginStatus;
-  const canSendLogin = loginStatus === "TEMPORARY" && isInternal && (isLeadCounsellor || isOrgAdmin(session));
-  const canSetPassword = isLeadCounsellor && loginStatus !== "TEMPORARY" && loginStatus !== "CANCELLED";
+  const canSendLogin = loginStatus === "TEMPORARY" && canRegister;
+  const canSetPassword = canRegister && loginStatus !== "TEMPORARY" && loginStatus !== "CANCELLED";
   const notesText = Array.isArray(current?.notes)
     ? current.notes.map((n) => n.content || "").filter(Boolean).join("\n")
     : current?.notes || "";
@@ -302,7 +302,7 @@ export function LeadDetailDrawer({
                   {canSendLogin ? "Resend Login Details" : loginStatus === "SET_BY_STUDENT" ? "Reset Password" : "Set Temporary Password"}
                 </Button>
               )}
-              {isLeadCounsellor && current.studentProfiles && !student && (
+              {canRegister && current.studentProfiles && !student && (
                 <Button size="sm" loading={registering} icon={<UserPlus className="h-3.5 w-3.5" />} onClick={handleRegisterStudent}>
                   Register Student
                 </Button>
@@ -597,7 +597,7 @@ export function LeadDetailDrawer({
         <StudentLoginDialog
           lead={current}
           student={student}
-          canSet={isLeadCounsellor}
+          canSet={canRegister}
           onClose={() => setLoginOpen(false)}
           onChanged={reloadDetail}
         />

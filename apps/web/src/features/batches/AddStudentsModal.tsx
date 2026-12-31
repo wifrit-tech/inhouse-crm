@@ -9,16 +9,20 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/components/ui/ToastProvider";
 import { batchesApi, type BatchQuery } from "@/lib/api";
 import { BatchFilters } from "./BatchFilters";
-import { applyColumns } from "./columns";
+import { applyColumns, eligibleVisaColumn } from "./columns";
 import { useBatchList, useSelection } from "./hooks";
 import { batchLabel, calendarDay, errorText, type BatchReference, type BatchStudentRow } from "./types";
 
 /** The API accepts this many students at once. */
 export const MAX_STUDENTS = 100;
 const SHOWN = ["registrationId", "fullName", "fatherName", "phone", "counsellor", "source", "branch", "college"];
-const columns = applyColumns.filter(({ key }) => SHOWN.includes(key));
+const columns = [...applyColumns.filter(({ key }) => SHOWN.includes(key)), eligibleVisaColumn];
+const canJoin = ({ blockedReason }: BatchStudentRow) => !blockedReason;
 
-/** Shows only students who can join: paid, with an application to the batch's college, and not in any batch. */
+/**
+ * Shows paid students with an application to the batch's college who are not in any batch. Those whose visa does not
+ * allow this batch cannot be selected, and their row says why.
+ */
 export function AddStudentsModal({ initialBatchId = "", reference, onClose, onAdded }: {
   /** Empty lets the user choose the batch first. */
   initialBatchId?: string;
@@ -32,7 +36,7 @@ export function AddStudentsModal({ initialBatchId = "", reference, onClose, onAd
   const batch = reference.batches.find(({ id }) => id === batchId);
   const fetchPage = useCallback((query: BatchQuery) => batchesApi.eligibleStudents(batchId, query), [batchId]);
   const list = useBatchList<BatchStudentRow>(fetchPage, Boolean(batchId));
-  const selection = useSelection(list.rows, ({ studentId }) => studentId);
+  const selection = useSelection(list.rows, ({ studentId }) => studentId, canJoin);
   const places = batch?.capacity ? Math.max(0, batch.capacity - batch.studentCount) : null;
   const limit = Math.min(places ?? MAX_STUDENTS, MAX_STUDENTS);
   const tooMany = selection.ids.length > limit;
@@ -93,6 +97,7 @@ export function AddStudentsModal({ initialBatchId = "", reference, onClose, onAd
             rowKey={({ studentId }) => studentId}
             loading={list.loading}
             selectable
+            isRowSelectable={canJoin}
             selectedIds={selection.ids}
             onToggleRow={selection.toggle}
             onToggleAll={selection.toggleAll}

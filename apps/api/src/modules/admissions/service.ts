@@ -2,6 +2,8 @@ import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { exceptRestricted } from "../documents/access.js";
 import { assignApplicationSlugs } from "./application-slug.js";
+import { calendarDay, visaCountdown } from "./visa-validity.js";
+import { istDay } from "@crm/shared";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
@@ -42,6 +44,24 @@ export const officerIdsForStudent = async (tx: Tx, organizationId: string, stude
   });
   return [...new Set(applications.flatMap(({ assignedToId, college }) =>
     college.employeeAccess.map(({ employee }) => employee.id).filter((id) => !assignedToId || id === assignedToId)))];
+};
+
+/** Who hears about a student's visa and luggage: the student, the counsellor, the admins and the student's officers. */
+export const studentRecipients = async (tx: Tx, organizationId: string, studentId: string) => {
+  const student = await tx.student.findFirst({
+    where: { id: studentId, organizationId },
+    select: { userId: true, lead: { select: { assignedTo: { select: { id: true, status: true } } } } },
+  });
+  const admins = await tx.user.findMany({ where: { organizationId, role: "CRM_ORGANIZATION_ADMIN", status: "ACTIVE" }, select: { id: true } });
+  const counsellor = student?.lead?.assignedTo;
+  return {
+    studentUserId: student?.userId ?? null,
+    staffIds: [...new Set([
+      ...(counsellor?.status === "ACTIVE" ? [counsellor.id] : []),
+      ...admins.map(({ id }) => id),
+      ...await officerIdsForStudent(tx, organizationId, studentId),
+    ])],
+  };
 };
 
 const REGISTRATION_ELIGIBLE = {
@@ -223,12 +243,12 @@ export const getAdmissionApplication = async (input: {
     examMode: { select: { id: true, code: true, label: true } },
     examStatus: { select: { id: true, code: true, label: true } },
     invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true, invitationEntryDate: true,
-    visaStatus: { select: { code: true, label: true } }, visaFileKey: true, visaValidityDays: true,
+    visaStatus: { select: { code: true, label: true } }, visaFileKey: true, visaReceivedOn: true,
     college: { select: { id: true, name: true, city: true, country: true, employeeAccess: collegeOfficers(input.organizationId) } },
     assignedTo: { select: { id: true, name: true, email: true } },
     student: {
       select: {
-        batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, batchNo: true, name: true, destination: true, departureDate: true } } } },
+        batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, batchNo: true, name: true, destination: true, departureDate: true, flyStatus: true } } } },
         id: true, fullName: true, firstName: true, middleName: true, lastName: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true, ticketFileKey: true,
         ticketStatus: { select: { code: true, label: true } },
@@ -260,10 +280,20 @@ export const getAdmissionApplication = async (input: {
   });
   if (!application) return null;
   const { batchLinks, user, ...student } = application.student;
+  const { visaReceivedOn, ...details } = withEligibleOfficers(application);
+  const batch = batchLinks[0]?.batch;
   return {
-    ...withEligibleOfficers(application),
+    ...details,
+    visa: visaCountdown({
+      visaReceived: application.visaStatus?.code === "RECEIVED",
+      visaReceivedOn,
+      ticketBooked: student.ticketStatus?.code === "BOOKED",
+      departureAt: student.departureAt,
+      batchFlew: batch?.flyStatus === "FLY",
+      batchDate: batch?.departureDate ?? null,
+    }),
     // Students registered from a lead usually have an email only on their login account.
-    student: { ...student, user, email: student.email || user?.email || null, batch: batchLinks[0]?.batch ?? null },
+    student: { ...student, user, email: student.email || user?.email || null, batch: batch ?? null },
   };
 };
 
@@ -581,7 +611,7 @@ export const updateApplicationExam = async (input: {
     });
     throw new ApiError(input.isAdmin ? 404 : 403, input.isAdmin ? "NOT_FOUND" : "FORBIDDEN", input.isAdmin ? "Application not found." : "You do not have access to this college application.");
   }
-  if (!input.isAdmissionEmployee && application.status?.code !== "ADMISSION_LETTER_RECEIVED") throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Exam or interview details can be saved after the admission letter is received.");
+  if (!input.isAdmissionEmployee && !["APPLIED", "ADMISSION_LETTER_RECEIVED"].includes(application.status?.code ?? "")) throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Exam or interview details can be saved while the application is Applied, or after the admission letter is received.");
   if (!input.isAdmin && !input.canAssign) await requireCollegeAccess(tx, input.organizationId, input.userId, application.collegeId);
   const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "college_application.exam_status", code: input.examStatusCode, isActive: true }, select: { id: true, code: true, label: true } });
   if (!status) throw new ApiError(400, "VALIDATION_ERROR", "The requested exam status is not configured.");
@@ -603,9 +633,22 @@ export const updateApplicationExam = async (input: {
 
 export const applicationTravelStatusData = (kind: "invitation" | "visa", statusId: string) => kind === "invitation" ? { invitationStatusId: statusId } : { visaStatusId: statusId };
 
-export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string; entryDate?: string | null; validityDays?: number | null; isAdmissionEmployee?: boolean }) =>
+/**
+ * The entry date of a visa that is saved as Received. Without a date it stays as it is, and a visa that was just received
+ * starts today. Another date is another visa, so its alerts start again.
+ */
+const visaEntryDate = (current: { visaReceivedOn: Date | null; visaStatus: { code: string } | null }, statusCode: string, receivedOn: string | null | undefined) => {
+  if (statusCode !== "RECEIVED") return {};
+  const today = istDay(new Date());
+  if (receivedOn && receivedOn > today) throw new ApiError(400, "VALIDATION_ERROR", "The visa entry date cannot be in the future. Enter the day the visa was received.");
+  const stored = current.visaReceivedOn && calendarDay(current.visaReceivedOn);
+  const next = receivedOn || (current.visaStatus?.code === "RECEIVED" && stored) || today;
+  return next === stored ? {} : { visaReceivedOn: new Date(next), visaAlertDay: null };
+};
+
+export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string; entryDate?: string | null; receivedOn?: string | null; isAdmissionEmployee?: boolean }) =>
   tenantTransaction(input.organizationId, async (tx) => {
-    const application = await tx.collegeApplication.findFirst({ where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId }, select: { id: true, collegeId: true, assignedToId: true, status: { select: { code: true } }, examStatus: { select: { code: true } }, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatus: { select: { code: true } }, visaStatus: { select: { code: true } } } });
+    const application = await tx.collegeApplication.findFirst({ where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId }, select: { id: true, collegeId: true, assignedToId: true, status: { select: { code: true } }, examStatus: { select: { code: true } }, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatus: { select: { code: true } }, visaStatus: { select: { code: true } }, visaReceivedOn: true } });
     if (!application) {
       const candidate = await tx.collegeApplication.findFirst({
         where: { id: input.applicationId, organizationId: input.organizationId, withdrawnAt: null },
@@ -633,14 +676,15 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
     const category = `college_application.${input.kind}_status`;
     const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category, code: input.statusCode, isActive: true }, select: { id: true, code: true, label: true } });
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
+    const visaDates = input.kind === "visa" ? visaEntryDate(application, status.code, input.receivedOn) : {};
     await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: {
       ...applicationTravelStatusData(input.kind, status.id),
       // Undefined leaves the stored value as it is.
       ...(input.kind === "invitation"
         ? { invitationEntryDate: input.entryDate ? new Date(input.entryDate) : input.entryDate }
-        : { visaValidityDays: input.validityDays }),
+        : visaDates),
     } });
-    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code, ...(input.entryDate === undefined ? {} : { entryDate: input.entryDate }), ...(input.validityDays === undefined ? {} : { validityDays: input.validityDays }) } } });
+    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code, ...(input.entryDate === undefined ? {} : { entryDate: input.entryDate }), ...(visaDates.visaReceivedOn ? { receivedOn: calendarDay(visaDates.visaReceivedOn) } : {}) } } });
     const message = `${input.kind === "visa" ? "Visa" : "Invitation"} status for ${application.college.name}: ${status.label}.`;
     await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: `${input.kind.toUpperCase()}_UPDATED`, newValue: status.code, studentMessage: message } });
     const recipients = [application.student.userId, application.student.lead?.assignedToId].filter((id): id is string => Boolean(id));

@@ -1,6 +1,11 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import {
+  batchBlockReason,
+  visaCountdown,
+  type VisaCountdown,
+} from "../admissions/visa-validity.js";
+import {
   batchConditions,
   DOCUMENTS_COMPLETE,
   hasApplication,
@@ -36,12 +41,26 @@ export interface BatchStudentRow {
   entryDate: Date | null;
   hasInvitationFile: boolean;
   visaReceived: boolean;
-  visaValidityDays: number | null;
+  /** Null while the visa or its entry date is missing. */
+  visa: VisaCountdown | null;
   hasVisaFile: boolean;
   ticketCompleted: boolean;
   flyDate: Date | null;
   hasTicketFile: boolean;
+  luggageAddedAt: Date | null;
+  canAddLuggage: boolean;
+  /** Why the student cannot join the batch they are listed for. Only the Add Students list fills it. */
+  blockedReason: string | null;
 }
+/** What the query returns. The visa rules are applied to it in `toStudentRow`. */
+type StoredRow = Omit<
+  BatchStudentRow,
+  "visa" | "canAddLuggage" | "blockedReason"
+> & {
+  visaReceivedOn: Date | null;
+  batchDate: Date | null;
+  batchFlew: boolean;
+};
 
 export interface BatchRow {
   id: string;
@@ -58,8 +77,11 @@ export interface BatchRow {
   studentCount: number;
 }
 
-/** One row per student. The invitation and visa belong to the student's application to the batch's own college. */
-const STUDENT_FROM = Prisma.sql`
+/**
+ * One row per student. The invitation and visa belong to the student's application to the batch's own college, or for a
+ * student without a batch to the given college.
+ */
+const studentFrom = (collegeId: string | null = null) => Prisma.sql`
   FROM "Student" s
   JOIN "Branch" br ON br."id" = s."branchId" AND br."organizationId" = s."organizationId"
   LEFT JOIN "Lead" l ON l."id" = s."leadId" AND l."organizationId" = s."organizationId"
@@ -71,7 +93,7 @@ const STUDENT_FROM = Prisma.sql`
   LEFT JOIN "Batch" b ON b."id" = bs."batchId" AND b."organizationId" = s."organizationId"
   LEFT JOIN "College" bc ON bc."id" = b."collegeId" AND bc."organizationId" = s."organizationId"
   LEFT JOIN "CollegeApplication" a ON a."studentId" = s."id" AND a."organizationId" = s."organizationId"
-    AND a."collegeId" = b."collegeId" AND a."withdrawnAt" IS NULL
+    AND a."collegeId" = coalesce(b."collegeId", ${collegeId}::text) AND a."withdrawnAt" IS NULL
   LEFT JOIN "LookupValue" inv ON inv."id" = a."invitationStatusId" AND inv."organizationId" = s."organizationId"
   LEFT JOIN "LookupValue" vis ON vis."id" = a."visaStatusId" AND vis."organizationId" = s."organizationId"
   LEFT JOIN LATERAL (
@@ -82,6 +104,7 @@ const STUDENT_FROM = Prisma.sql`
     JOIN "College" c2 ON c2."id" = a2."collegeId" AND c2."organizationId" = a2."organizationId"
     WHERE a2."studentId" = s."id" AND a2."organizationId" = s."organizationId" AND a2."withdrawnAt" IS NULL
   ) apps ON true`;
+const STUDENT_FROM = studentFrom();
 
 const STUDENT_COLUMNS = Prisma.sql`
   s."id" AS "studentId", l."id" AS "leadId", co."name" AS "counsellor",
@@ -92,8 +115,29 @@ const STUDENT_COLUMNS = Prisma.sql`
   b."id" AS "batchId", b."batchNo", b."name" AS "batchName", bs."assignedAt",
   ${INVITATION_RECEIVED} AS "invitationReceived", a."invitationEntryDate" AS "entryDate",
   a."invitationFileKey" IS NOT NULL AS "hasInvitationFile",
-  ${VISA_RECEIVED} AS "visaReceived", a."visaValidityDays", a."visaFileKey" IS NOT NULL AS "hasVisaFile",
-  ${TICKET_COMPLETED} AS "ticketCompleted", s."departureAt" AS "flyDate", s."ticketFileKey" IS NOT NULL AS "hasTicketFile"`;
+  ${VISA_RECEIVED} AS "visaReceived", a."visaReceivedOn", a."visaFileKey" IS NOT NULL AS "hasVisaFile",
+  ${TICKET_COMPLETED} AS "ticketCompleted", s."departureAt" AS "flyDate", s."ticketFileKey" IS NOT NULL AS "hasTicketFile",
+  bs."luggageAddedAt", b."departureDate" AS "batchDate", coalesce(b."flyStatus" = 'FLY', false) AS "batchFlew"`;
+
+const toStudentRow = (
+  { visaReceivedOn, batchDate, batchFlew, ...row }: StoredRow,
+  joining?: Date,
+): BatchStudentRow => {
+  const visa = visaCountdown({
+    visaReceived: row.visaReceived,
+    visaReceivedOn,
+    ticketBooked: row.ticketCompleted,
+    departureAt: row.flyDate,
+    batchFlew,
+    batchDate,
+  });
+  return {
+    ...row,
+    visa,
+    canAddLuggage: Boolean(row.batchId && !row.luggageAddedAt && visa?.canFly),
+    blockedReason: joining ? batchBlockReason(visa, joining) : null,
+  };
+};
 
 const batchOrder = [
   Prisma.sql`length(b."batchNo")`,
@@ -114,7 +158,7 @@ const STUDENT_SORT: Record<string, Prisma.Sql[]> = {
   assignedAt: [Prisma.sql`bs."assignedAt"`],
   status: [Prisma.sql`(b."id" IS NOT NULL)`],
   invitation: [INVITATION_RECEIVED, Prisma.sql`a."invitationEntryDate"`],
-  visa: [VISA_RECEIVED, Prisma.sql`a."visaValidityDays"`],
+  visa: [VISA_RECEIVED, Prisma.sql`a."visaReceivedOn"`],
   ticket: [TICKET_COMPLETED, Prisma.sql`s."departureAt"`],
 };
 
@@ -151,17 +195,23 @@ const readStudents = async (
   conditions: Prisma.Sql[],
   filters: BatchFilters,
   slice: Slice,
+  /** The batch the students would join. */
+  target?: { collegeId: string; departureDate: Date },
 ) => {
+  const from = target ? studentFrom(target.collegeId) : STUDENT_FROM;
   const where = studentWhere(organizationId, [
     ...conditions,
     ...studentConditions(filters),
   ]);
-  const total = await countRows(tx, STUDENT_FROM, where);
-  const rows = await tx.$queryRaw<BatchStudentRow[]>`
-    SELECT ${STUDENT_COLUMNS} ${STUDENT_FROM} ${where}
+  const total = await countRows(tx, from, where);
+  const rows = await tx.$queryRaw<StoredRow[]>`
+    SELECT ${STUDENT_COLUMNS} ${from} ${where}
     ORDER BY ${orderBy(STUDENT_SORT, filters, Prisma.sql`bs."assignedAt" DESC NULLS LAST, s."createdAt" DESC, s."id"`)}
     LIMIT ${slice.limit} OFFSET ${slice.offset}`;
-  return { rows, total };
+  return {
+    rows: rows.map((row) => toStudentRow(row, target?.departureDate)),
+    total,
+  };
 };
 
 export const listBatchStudents = (
@@ -174,10 +224,13 @@ export const listBatchStudents = (
     readStudents(tx, organizationId, [listCondition(list)], filters, slice),
   );
 
-/** Students who can join this batch now: not in any batch, paid, and with an active application to its college. */
+/**
+ * Students for this batch: not in any batch, paid, and with an active application to its college. A student whose visa
+ * does not allow it stays listed, with the reason in `blockedReason`.
+ */
 export const listEligibleStudents = (
   organizationId: string,
-  collegeId: string,
+  batch: { collegeId: string; departureDate: Date },
   filters: BatchFilters,
   slice: Slice,
 ) =>
@@ -188,10 +241,11 @@ export const listEligibleStudents = (
       [
         Prisma.sql`b."id" IS NULL`,
         REGISTRATION_PAID,
-        hasApplication(Prisma.sql`fc."id" = ${collegeId}`),
+        hasApplication(Prisma.sql`fc."id" = ${batch.collegeId}`),
       ],
       filters,
       slice,
+      batch,
     ),
   );
 

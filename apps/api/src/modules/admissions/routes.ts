@@ -315,7 +315,7 @@ admissionRouter.get(
         isActive: true,
       },
       orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { label: "asc" }],
-      select: { id: true, category: true, label: true },
+      select: { id: true, category: true, code: true, label: true },
     });
     const letters = a.role === "ADMISSION"
       ? await admissionLettersForApplication(a.organizationId, application)
@@ -337,10 +337,10 @@ admissionRouter.get(
         )),
       examTypes: examOptions
         .filter(({ category }) => category === "college_application.exam_type")
-        .map(({ id, label }) => ({ id, label })),
+        .map(({ id, code, label }) => ({ id, code, label })),
       examModes: examOptions
         .filter(({ category }) => category === "college_application.exam_mode")
-        .map(({ id, label }) => ({ id, label })),
+        .map(({ id, code, label }) => ({ id, code, label })),
       letterUrl: application.letterReceivedAt
         ? `/api/organization/admissions/applications/${encodeURIComponent(application.id)}/letter/file`
         : null,

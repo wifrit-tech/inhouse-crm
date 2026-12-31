@@ -393,7 +393,7 @@ authRouter.post(
       } else if (err.message === "TEMPORARY_PASSWORD_UNAVAILABLE") {
         res.status(409).json({
           error: "TEMPORARY_PASSWORD_UNAVAILABLE",
-          message: "There is no saved temporary password for this student. The assigned counsellor can set a new one.",
+          message: "There is no saved temporary password for this student. The assigned counsellor or your Organization Admin can set a new one.",
         });
       } else if (err.message === "STUDENT_ACCOUNT_CONFLICT") {
         res.status(409).json({

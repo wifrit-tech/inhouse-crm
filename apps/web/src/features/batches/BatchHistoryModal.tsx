@@ -33,6 +33,7 @@ function describe({ action, details }: BatchHistoryEntry) {
     case "batch.created": return "Batch created";
     case "batch.manager_changed": return <>Who Manage changed from <b>{details?.from ?? "not set"}</b> to <b>{details?.to ?? "not set"}</b></>;
     case "batch.student_added": return <><b>{student}</b> added to the batch</>;
+    case "batch.luggage_added": return <>Luggage added for <b>{student}</b></>;
     case "batch.student_removed": return <><b>{student}</b> removed from the batch</>;
     case "batch.updated":
       return (

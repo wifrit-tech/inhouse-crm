@@ -228,6 +228,31 @@ test("Admission portal: open steps for Admission only, letter isolation, and rea
       assert.notEqual((await call("owner", "GET", file)).status, 404);
       assert.ok((await seen("admin"))[0]!.includes(report.json.data.id));
     });
+
+    await t.test("Admin saves the exam while the application is Applied, and the letter does not wait for it", async () => {
+      const setStatus = async (id: string, status: string) => assert.equal((await call("admin", "PATCH", `${base}/applications/${id}/status`, { status })).status, 200, status);
+      const exam = (who: Who, id: string, body: unknown) => call(who, "PATCH", `${base}/applications/${id}/exam`, body);
+      const { examTypes, examModes } = (await call("admin", "GET", `${base}/applications/${appOne}`)).json.data;
+      assert.deepEqual([examTypes, examModes].map((options) => options.map(({ code }: { code: string }) => code)), [["EXAM", "INTERVIEW"], ["ONLINE", "OFFLINE"]]);
+      const interview = { examStatus: "SCHEDULED", examTypeId: examTypes[1].id, examModeId: examModes[0].id, examAt: "2027-01-05T05:30:00.000Z" };
+
+      await setStatus(appOne, "UNDER_COLLEGE_REVIEW");
+      assert.equal((await exam("admin", appOne, interview)).status, 409);
+      await setStatus(appOne, "APPLIED");
+      const listed = (await call("admin", "GET", `${base}/applications?status=APPLIED`)).json;
+      assert.deepEqual([listed.data.map(({ id }: { id: string }) => id), listed.meta.total], [[appOne], 1]);
+      assert.ok([403, 404].includes((await exam("other", appOne, interview)).status));
+      assert.equal((await exam("admin", appOne, { ...interview, examTypeId: examModes[0].id })).status, 400, "a mode is not a type");
+      assert.equal((await exam("admin", appOne, interview)).status, 200);
+      const saved = (await call("admin", "GET", `${base}/applications/${appOne}`)).json.data;
+      assert.deepEqual([saved.examType.code, saved.examMode.code, saved.examStatus.code], ["INTERVIEW", "ONLINE", "SCHEDULED"]);
+      assert.equal((await call("admin", "PATCH", `${base}/applications/${appOne}/invitation`, { status: "APPLIED" })).status, 409, "the invitation still waits for the letter");
+
+      await setStatus(appB, "APPLIED");
+      const letter = await call("admin", "POST", `${base}/applications/${appB}/letter`, form());
+      assert.ok([200, 201].includes(letter.status), JSON.stringify(letter.json));
+      assert.equal((await exam("admin", appB, interview)).status, 200, "still allowed after the letter");
+    });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     const files = resolveStudentFile(`student/${organizationId}`);

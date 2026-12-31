@@ -1609,7 +1609,7 @@ export const registerStudent = async (
         assignedToId: visibleLead.assignedToId,
         actorId: actor.userId,
       }))
-        throw new LeadApiError(403, "FORBIDDEN", "Only the assigned counsellor can register this lead.");
+        throw new LeadApiError(403, "FORBIDDEN", "Only the assigned counsellor or your Organization Admin can register this lead.");
     } else {
       const registerScope = await permissionScope(tx, actor, "students:write");
       if (registerScope === "NONE")
@@ -1732,6 +1732,9 @@ export const registerStudent = async (
       stateId: lead.stateId ?? branch.stateId,
       phone: lead.phone || "+910000000000",
     });
+    await tx.auditLog.create({
+      data: { organizationId, actorUserId: actor.userId, action: "student.registered", recordType: "Student", recordId: newStudent.id, metadata: { leadId } },
+    });
 
     return {
       success: true,
@@ -1747,8 +1750,8 @@ export const canRegisterInternalLeadStudent = (input: {
   assignedToId: string | null;
   actorId: string;
 }) =>
-  input.role === "COUNSELLOR" &&
-  input.assignedToId === input.actorId;
+  input.role === "CRM_ORGANIZATION_ADMIN" ||
+  (input.role === "COUNSELLOR" && input.assignedToId === input.actorId);
 
 const generateRegistrationId = (organizationId: string): string => {
   // Generate a unique registration ID per organization
