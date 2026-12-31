@@ -201,7 +201,14 @@ export const collectPayment = async (user: ConsultancyUser, studentId: string, i
     await findConsultancyStudent(tx, user, studentId);
     const saved = await findSaved(tx, organizationId, studentId, input.requestId);
     if (!saved) {
-      await checkPayment(tx, user, studentId, input);
+      try {
+        await checkPayment(tx, user, studentId, input);
+      } catch (error) {
+        // On a double click the other request may have saved this form after we looked, which also changes the dues.
+        const savedMeanwhile = error instanceof ApiError ? await findSaved(tx, organizationId, studentId, input.requestId) : null;
+        if (savedMeanwhile) return savedMeanwhile;
+        throw error;
+      }
       if (input.mode !== "CASH" && !files.length)
         throw new ApiError(400, "FILE_REQUIRED", `Add ${PROOF_NAMES[input.mode]}. Only cash can be saved without a file.`);
     }
