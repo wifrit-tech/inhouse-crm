@@ -56,7 +56,7 @@ export default function StudentUpdatesPage() {
               {update.status && <StatusBadge status={update.status} />}
             </div>
             <p className="mt-1 break-words text-sm text-ink-secondary">{update.description}</p>
-            {update.link && <Link href={update.link} className="mt-2 inline-flex rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover">Re-upload</Link>}
+            {update.link && <Link href={update.link} className="mt-2 inline-flex rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover">{update.type === "PAYMENT" ? "View Payments" : "Re-upload"}</Link>}
             <time dateTime={update.createdAt} className="mt-1.5 block text-xs text-ink-muted">{formatDateTime(update.createdAt)}</time>
           </div>
         </article>;

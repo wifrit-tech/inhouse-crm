@@ -74,8 +74,9 @@ export const reverseEntry = (user: ConsultancyUser, studentId: string, entryId: 
       },
     });
     const totals = await readFeeTotals(tx, organizationId, studentId);
-    const corrected = `${isPayment ? `${counted ? "payment" : "pending cheque"} ${receipt}` : "concession"} of ${rupees(entry.amount)} was reversed. Reason: ${reason} ${rupees(totals.dues!)} is due now.`;
-    await notifyPaymentChange(tx, organizationId, studentId, "consultancy.payment_reversed", { forStudent: `Your ${corrected}`, forStaff: corrected });
+    const reversed = `${isPayment ? `${counted ? "payment" : "pending cheque"} ${receipt}` : "concession"} of ${rupees(entry.amount)} was reversed.`, due = `${rupees(totals.dues!)} is due now.`;
+    // The reason is a note between staff, so the student is not told it.
+    await notifyPaymentChange(tx, organizationId, studentId, "consultancy.payment_reversed", { forStudent: `Your ${reversed} ${due}`, forStaff: `${reversed} Reason: ${reason} ${due}` });
     return totals;
   }).catch((error: unknown) => {
     // The lock comes first, so only a form that was already used for another entry gets here.

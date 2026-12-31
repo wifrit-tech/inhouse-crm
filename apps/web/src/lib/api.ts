@@ -439,21 +439,6 @@ export const studentsApi = {
       body: fd,
     });
   },
-  uploadPaymentProof: (
-    file: File,
-    meta: { stage?: string; amount: string; paidOn: string; utr: string },
-  ) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("amount", meta.amount);
-    if (meta.stage) fd.append("stage", meta.stage);
-    fd.append("paidOn", meta.paidOn);
-    fd.append("utr", meta.utr);
-    return apiRequest("/api/student/me/payments/proof", {
-      method: "POST",
-      body: fd,
-    });
-  },
   checkOwnPaymentLink: () => apiRequest("/api/student/me/payment-link/check", { method: "POST" }),
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),

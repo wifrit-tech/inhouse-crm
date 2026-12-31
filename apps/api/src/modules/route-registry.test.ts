@@ -545,6 +545,14 @@ test("a student pays the registration fee without naming an account", () => {
   ].sort());
 });
 
+test("a student reads their own payments and files, and sends a receipt", () => {
+  const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
+  const base = "/api/student/me/payments";
+  assert.deepEqual(routes.filter((route) => route.includes(base)), [
+    `GET ${base}`, `GET ${base}/:id/proof`, `GET ${base}/consultancy/:entryId/files/:index`, `POST ${base}/proof`,
+  ].sort());
+});
+
 test("notification handlers expose list and mark-as-read endpoints", () => {
   assert.deepEqual(
     routeRegistry(notificationRouter as unknown as RouterLike, "/api/notifications"),

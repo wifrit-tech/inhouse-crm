@@ -93,6 +93,11 @@
 - Migrations `20261230180000_registration_payment_accounts` and `20261230200000_consultancy_payment_details` are on `crm_permissions_test` and `crm_dev` only. Apply both to the live database before deploying the code.
 - Do not run `prisma format`: it re-spaces the whole schema.
 
+## Student Payments page (since 2026-12-31)
+- `/student-portal/payments` reads `getStudentPayments` in `student/payments-page.ts`. It must keep using `readRegistrationFee` and `readFeeTotals`, so the student and Accounts see the same amounts. Never add staff names, narration, ledger or a reversal reason to it, or show the reference or files of a reversed payment.
+- Each receipt from that page is its own `REGISTRATION` payment without an attempt. `REMAINING` is only on receipts from before 2026-12-31; new code must not write it.
+- Extra money is `excess` in `readRegistrationFee`: verified registration money above ₹20,000. It already counts in the full consultancy fee, so refunding it raises what is due.
+
 ## Online payments (Razorpay)
 - `syncPaymentLink` in `apps/api/src/modules/payments/link-service.ts` is the only code that settles a link; the webhook, Check status, the returning student (`checkOwnPaymentLink`), cancel and `link-worker.ts` all call it, and it always reads the result from Razorpay. `completeRegistration` in `payments/service.ts` holds the steps shared by Accounts approval and online payment.
 - Links, proof uploads and registration cancellation share one per-student lock (`lockStudentPayments`). Any new code that changes a registration payment must take it.

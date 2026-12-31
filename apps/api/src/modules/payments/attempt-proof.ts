@@ -22,7 +22,8 @@ export const requireProofReference = (fields: ParsedUpload["fields"]) => {
   return { utr, paidOn };
 };
 
-const assertUtrFree = async (tx: Tx, organizationId: string, utr: string) => {
+/** Refuses a UTR that is on any other payment that counts or is being checked. Take lockUtr first when saving. */
+export const assertUtrFree = async (tx: Tx, organizationId: string, utr: string) => {
   const [used] = await tx.$queryRaw<unknown[]>`
     SELECT 1 FROM "Payment" WHERE "organizationId" = ${organizationId} AND "status" IN ('PENDING', 'VERIFIED')
       AND lower(regexp_replace("utr", '\\s', '', 'g')) = ${utr.toLowerCase()} LIMIT 1`;

@@ -111,7 +111,7 @@ test("student files are stored privately in Cloudinary and older local files sti
     await tx.branch.create({ data: { id: branchId, organizationId: orgA, stateId: state.id, branchName: "Test", branchCode: `F-${branchId.slice(0, 6)}`, branchNumber: 1 } });
     await tx.lead.create({ data: { id: leadId, organizationId: orgA, ownerId: users.counsellor.id, assignedToId: users.counsellor.id, name: "Lead", phone: "9000000001", branchId, stateId: state.id } });
     for (const [id, user, lead] of [[studentId, users.student, leadId], [otherStudentId, users.otherStudent, null]] as const)
-      await tx.student.create({ data: { id, organizationId: orgA, userId: user.id, leadId: lead, branchId, stateId: state.id, fullName: "Student", phone: "9000000000", registrationNo: id, registrationId: id } });
+      await tx.student.create({ data: { id, organizationId: orgA, userId: user.id, leadId: lead, branchId, stateId: state.id, fullName: "Student", phone: "9000000000", registrationNo: id, registrationId: id, declarationAcceptedAt: new Date() } });
     await tx.lookupValue.create({ data: { id: letterType, organizationId: orgA, category: "student_document_type", code: "ADMISSION_LETTER", label: "Admission Letter" } });
     await tx.college.create({ data: { id: collegeId, organizationId: orgA, name: "College", city: "A", country: "Test" } });
     await tx.collegeApplication.create({ data: { id: applicationId, organizationId: orgA, studentId, collegeId, preference: 1 } });
@@ -127,7 +127,7 @@ test("student files are stored privately in Cloudinary and older local files sti
     body.set("file", new Blob([new Uint8Array(file)]), name);
     return body;
   };
-  const submitProof = (who: Who, utr: string, file = png) => request(who, "student/me/payments/proof", form(file, "proof.png", { amount: "100", utr, paidOn: "2026-12-01", stage: "REMAINING" }));
+  const submitProof = (who: Who, utr: string, file = png) => request(who, "student/me/payments/proof", form(file, "proof.png", { amount: "100", utr, paidOn: "2026-12-01" }));
   const uploadLetter = (who: Who, file = pdf, name = "letter.pdf") => request(who, `organization/students/${studentId}/admission-letter`, form(file, name));
   const paymentsOf = (id: string) => inOrg(orgA, (tx) => tx.payment.findMany({ where: { studentId: id }, include: { proofs: true } })) as Promise<any[]>;
   const documents = () => inOrg(orgA, (tx) => tx.studentDocument.findMany({ where: { studentId }, orderBy: { version: "asc" } })) as Promise<any[]>;
@@ -136,8 +136,6 @@ test("student files are stored privately in Cloudinary and older local files sti
   await t.test("a payment proof opens only for its student and for Accounts of the same organization", async () => {
     assert.equal((await submitProof("student", "UTR-1")).status, 201);
     const [payment] = await paymentsOf(studentId);
-    // Accounts opens registration receipts only.
-    await inOrg(orgA, (tx) => tx.payment.update({ where: { id: payment.id }, data: { stage: "REGISTRATION" } }));
     assert.ok(parseStoredFileKey(payment.proofFileKey));
     assert.equal(payment.proofs[0].storageKey, payment.proofFileKey);
     assert.equal(cloud.files.size, 1);

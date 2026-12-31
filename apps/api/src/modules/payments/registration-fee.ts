@@ -26,12 +26,14 @@ export const hasOpenAttempt = async (tx: Tx, organizationId: string, studentId: 
 /**
  * What the student has paid, what is still being checked, and what is left. Pending money is kept apart from the rest,
  * so payments that arrive together cannot pass the limit. Call it under lockStudentPayments before adding anything.
+ * `olderReceipts` is the part of `pending` that was sent as a Remaining Fee receipt before 2026-12-31. The student
+ * cannot pay that amount again meanwhile, but it takes no room from a receipt that staff are deciding.
  */
 export const readRegistrationFee = async (tx: Tx, organizationId: string, studentId: string) => {
   const mine = { organizationId, studentId };
   const payments = await tx.payment.findMany({
-    where: { ...mine, stage: "REGISTRATION", OR: [{ status: "VERIFIED" }, { status: "PENDING", amount: { gt: 0 }, proofFileKey: { not: "" } }] },
-    select: { status: true, amount: true, amountPaid: true },
+    where: { ...mine, OR: [{ stage: "REGISTRATION", status: "VERIFIED" }, { status: "PENDING", amount: { gt: 0 }, proofFileKey: { not: "" } }] },
+    select: { stage: true, status: true, amount: true, amountPaid: true },
   });
   // A submitted receipt already has its row in Payment, so only open attempts are added here.
   const attempts = await tx.paymentAttempt.aggregate({ where: { ...mine, status: { in: [...OPEN_ATTEMPT] } }, _sum: { amount: true } });
@@ -41,7 +43,15 @@ export const readRegistrationFee = async (tx: Tx, organizationId: string, studen
     .reduce((sum, row) => (row.status === "PENDING" ? sum.plus(row.amount) : sum), ZERO)
     .plus(attempts._sum.amount ?? 0)
     .plus(links._sum.amount ?? 0);
-  return { paid, pending, remaining: Prisma.Decimal.max(ZERO, new Prisma.Decimal(REGISTRATION_FEE).minus(paid).minus(pending)) };
+  const olderReceipts = payments.reduce((sum, row) => (row.stage === "REMAINING" ? sum.plus(row.amount) : sum), ZERO);
+  return {
+    paid,
+    pending,
+    olderReceipts,
+    remaining: Prisma.Decimal.max(ZERO, new Prisma.Decimal(REGISTRATION_FEE).minus(paid).minus(pending)),
+    /** Verified money above the fee. */
+    excess: Prisma.Decimal.max(ZERO, paid.minus(REGISTRATION_FEE)),
+  };
 };
 
 export const toPublicFee = (fee: Awaited<ReturnType<typeof readRegistrationFee>>) => ({
@@ -49,4 +59,5 @@ export const toPublicFee = (fee: Awaited<ReturnType<typeof readRegistrationFee>>
   paid: Number(fee.paid),
   pending: Number(fee.pending),
   remaining: Number(fee.remaining),
+  excess: Number(fee.excess),
 });

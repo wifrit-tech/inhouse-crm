@@ -39,7 +39,10 @@ const ACCOUNT_FIELDS: Json = {
   isActive: { type: "boolean" },
 };
 const EXISTS = { "409": { description: "This bank account or UPI ID is already in the list." } };
-const mine = "/api/student/me/registration-payment", base = "/api/organization/payments";
+const ownFile = { "200": { description: "The file." }, "404": { description: "There is no such file, or it belongs to another student." } };
+const download = query("download", "1 saves the file instead of showing it.", { type: "string", enum: ["1"] });
+const page = operation("Student session in an INTERNAL workspace. Only the student's own payments and files are returned.");
+const mine = "/api/student/me/registration-payment", own = "/api/student/me/payments", base = "/api/organization/payments";
 
 export const paymentPaths: Record<string, Record<string, unknown>> = {
   [mine]: {
@@ -60,6 +63,15 @@ export const paymentPaths: Record<string, Record<string, unknown>> = {
     }, { ...NOT_FOUND, "409": { description: "The UTR was used before, or this payment takes no details any more." }, "413": { description: "The file is too large." }, "415": { description: "The file is not a PDF, JPG or PNG." }, ...LIMITED }),
   },
   [`${mine}/{attemptId}/qr`]: { get: student("QR code of the account of an open payment", { parameters: [attemptId] }, image) },
+
+  [own]: { get: page("The Payments page: totals of the registration fee and the full fee, and every payment with its status and files, newest first. A rejection has its reason. Staff names and notes are never returned") },
+  [`${own}/proof`]: {
+    post: page("Send a receipt for the unpaid part of the registration fee. It counts as paid after Accounts verifies it", {
+      requestBody: form(["amount", "utr", "paidOn", "file"], { amount: { type: "string", description: "Rupees, at most two decimals." }, utr: { type: "string", maxLength: 100 }, paidOn: { ...day, description: "Today in India or earlier." }, file: { ...file, description: "PDF, JPG or PNG, up to 2 MB." } }),
+    }, { "201": reply("Receipt saved. The same receipt sent twice within a minute is saved once."), "409": { description: "The fee is fully verified, the amount is above what remains, the UTR was used before, the form is not saved, or the registration is cancelled." }, "413": { description: "The file is too large." }, "415": { description: "The file is not a PDF, JPG or PNG." } }),
+  },
+  [`${own}/{paymentId}/proof`]: { get: page("Receipt of an own registration payment", { parameters: [path("paymentId", "Payment ID."), download] }, ownFile) },
+  [`${own}/consultancy/{entryId}/files/{index}`]: { get: page("File of an own payment that Accounts recorded. Files of a reversed payment are not available", { parameters: [path("entryId", "Payment entry ID."), path("index", "File number, from 0."), download] }, ownFile) },
 
   [`${base}/attempts`]: {
     get: accounts("Every attempt to pay the registration fee, with totals per status", {

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canUserDecidePayment, hasSubmittedPaymentProof, paymentDecisionNotifications, verifyPayment } from "./service.js";
-import { paymentProofResubmissionData } from "../student/payment-proof.js";
 
 test("approval requires UTR, positive received amount, and remarks when amounts differ", async () => {
   const base = { organizationId: "org", actorUserId: "account", paymentId: "payment", decision: "VERIFIED" as const };
@@ -9,12 +8,11 @@ test("approval requires UTR, positive received amount, and remarks when amounts 
   assert.throws(() => verifyPayment({ ...base, utr: "utr", amountPaid: 0 }), (error: unknown) => error instanceof Error && "status" in error && error.status === 400);
 });
 
-test("rejected proof can be re-uploaded as pending and then meets approval proof requirements", () => {
-  const replacement = paymentProofResubmissionData({ amount: 125, paidOn: new Date("2026-12-22"), utr: "utr-new", proofFileKey: "student/org/student/payments/proof.pdf" });
-  assert.equal(replacement.status, "PENDING");
-  assert.equal(replacement.rejectionReason, null);
-  assert.equal(replacement.amountPaid, null);
-  assert.equal(hasSubmittedPaymentProof(replacement), true);
+test("a payment has a proof to review only with an amount and a file", () => {
+  const proofFileKey = "student/org/student/payments/proof.pdf";
+  assert.equal(hasSubmittedPaymentProof({ amount: 125, proofFileKey }), true);
+  assert.equal(hasSubmittedPaymentProof({ amount: 0, proofFileKey }), false);
+  assert.equal(hasSubmittedPaymentProof({ amount: 125, proofFileKey: " " }), false);
 });
 
 test("payment decisions require effective verify permission and exclude organization admins", () => {

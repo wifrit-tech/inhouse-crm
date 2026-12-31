@@ -407,6 +407,7 @@ after(async () => {
         "paymentLink",
         "paymentAttempt",
         "paymentReceivingAccount",
+        "paymentProof",
         "payment",
         "studentDocumentEvent",
         "studentDocument",

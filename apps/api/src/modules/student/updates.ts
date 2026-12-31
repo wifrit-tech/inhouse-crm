@@ -8,6 +8,7 @@ export type UpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVI
 type StudentUpdate = { id: string; type: UpdateType; title: string; description: string; status: string | null; createdAt: Date; /** A page of the student portal. */ link?: string };
 
 const MAX_UPDATES = 100;
+const PAYMENTS_PAGE = "/student-portal/payments";
 const newestFirst = { orderBy: { createdAt: "desc" as const }, take: MAX_UPDATES };
 
 /** Only `studentMessage`, written for students, is read. Internal remarks are never selected. */
@@ -39,7 +40,7 @@ const postedUpdates = async (tx: Tx, organizationId: string, studentId: string):
   });
   return rows.map(({ id, title, message, createdAt, type }) => {
     const payment = type.category === "payment.verification_decision";
-    return { id: `update-${id}`, type: payment ? "PAYMENT" : "GENERAL", title, description: message, status: payment ? type.code : null, createdAt };
+    return { id: `update-${id}`, type: payment ? "PAYMENT" : "GENERAL", title, description: message, status: payment ? type.code : null, createdAt, ...(payment ? { link: PAYMENTS_PAGE } : {}) };
   });
 };
 
@@ -48,15 +49,16 @@ const paymentProofUpdates = async (tx: Tx, organizationId: string, studentId: st
     where: { organizationId, payment: { studentId } },
     orderBy: { uploadedAt: "desc" },
     take: MAX_UPDATES,
-    select: { id: true, uploadedAt: true, payment: { select: { stage: true } } },
+    select: { id: true, uploadedAt: true, payment: { select: { status: true } } },
   });
-  return rows.map((row) => ({
-    id: `proof-${row.id}`,
+  return rows.map(({ id, uploadedAt, payment: { status } }) => ({
+    id: `proof-${id}`,
     type: "PAYMENT",
     title: "Payment receipt submitted",
-    description: `The Accounts team will check your ${row.payment.stage === "REGISTRATION" ? "registration" : "remaining"} fee receipt.`,
-    status: "SUBMITTED",
-    createdAt: row.uploadedAt,
+    description: status === "PENDING" ? "The Accounts team will check your receipt." : "The Accounts team has checked this receipt.",
+    status,
+    createdAt: uploadedAt,
+    link: PAYMENTS_PAGE,
   }));
 };
 
@@ -144,7 +146,7 @@ const notificationUpdates = async (tx: Tx, organizationId: string, userId: strin
     if (!payload.success) return [];
     const [type, title] = STUDENT_NOTIFICATIONS[row.type]!;
     const status = row.type === "payment.registration_rejected" ? "REJECTED" : payload.data.status ?? null;
-    return [{ id: `notice-${row.id}`, type, title, description: payload.data.message, status, createdAt: row.createdAt }];
+    return [{ id: `notice-${row.id}`, type, title, description: payload.data.message, status, createdAt: row.createdAt, ...(type === "PAYMENT" ? { link: PAYMENTS_PAGE } : {}) }];
   });
 };
 

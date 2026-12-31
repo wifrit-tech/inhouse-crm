@@ -339,7 +339,7 @@ export const verifyPayment = (input: {
     if (input.decision === "VERIFIED") {
       const fee = await readRegistrationFee(tx, input.organizationId, payment.studentId);
       // This payment is part of the pending money, so its own amount is free for it.
-      const most = Math.max(0, REGISTRATION_FEE - Number(fee.paid) - Number(fee.pending) + Number(payment.amount));
+      const most = Math.max(0, REGISTRATION_FEE - Number(fee.paid) - Number(fee.pending) + Number(fee.olderReceipts) + Number(payment.amount));
       if (input.amountPaid! > most)
         throw new ApiError(
           409,

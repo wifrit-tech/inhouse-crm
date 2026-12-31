@@ -253,7 +253,7 @@ test("registration fee in parts", async (t) => {
     await useAccounts(["razorpay", 100_000]);
     const student = await addStudent({ withCollege: true });
     const first = await start(student, 5_000.5);
-    assert.deepEqual(first.fee, { limit: 20_000, paid: 0, pending: 5_000.5, remaining: 14_999.5 });
+    assert.deepEqual(first.fee, { limit: 20_000, paid: 0, pending: 5_000.5, remaining: 14_999.5, excess: 0 });
     const orderId = orderOf(first);
     report(orderId, "captured", 5_000.5);
     assert.deepEqual(await Promise.all([webhook("payment.captured", orderId), webhook("order.paid", orderId), webhook("payment.captured", orderId)]), [200, 200, 200]);
@@ -261,7 +261,7 @@ test("registration fee in parts", async (t) => {
     let saved = await records(student);
     assert.equal(saved.payments.length, 1, "one payment, however often it is reported");
     assert.deepEqual([saved.completedAt, saved.assignedTo], [null, null], "a part opens nothing");
-    assert.deepEqual((await state(student)).fee, { limit: 20_000, paid: 5_000.5, pending: 0, remaining: 14_999.5 });
+    assert.deepEqual((await state(student)).fee, { limit: 20_000, paid: 5_000.5, pending: 0, remaining: 14_999.5, excess: 0 });
     assert.match(saved.notices.find(({ userId }) => userId === student.userId)!.payload.message, /5,000\.5 received.*14,999\.5 is left/);
     assert.equal((await send(users.counsellor.id, `/organization/students/${student.id}`)).json.data.registrationPaid, false);
 
@@ -452,6 +452,22 @@ test("registration fee in parts", async (t) => {
     const saved = await records(student);
     assert.ok(saved.completedAt);
     assert.equal(saved.assignedTo, users.officer.id);
+  });
+
+  await t.test("an older Remaining Fee receipt uses the student's limit but does not stop Accounts", async () => {
+    await useAccounts(["bankOne", 100_000]);
+    const student = await addStudent(), utr = `UTR-OLD-${orgA.slice(0, 6)}`;
+    const view = await start(student, 8_000);
+    assert.equal((await submit(student, view.attempts[0]!.id, utr)).status, 201);
+    await inOrg(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REMAINING", amount: 11_000, proofFileKey: "old", attemptNo: 1, status: "PENDING" } }));
+    const { fee } = await state(student);
+    assert.deepEqual([fee.paid, fee.pending, fee.remaining, fee.excess], [0, 19_000, 1_000, 0]);
+    await assert.rejects(start(student, 1_001), reasonIs("ABOVE_REGISTRATION_FEE"));
+    const receipt = (await records(student)).payments.find(({ stage }: any) => stage === "REGISTRATION");
+    // Accounts decides the 8,000 as if the older receipt were not there.
+    const verified = await call("accounts", `/${receipt.id}/verify`, "PATCH", { decision: "VERIFIED", utr, amountPaid: 8_000 });
+    assert.equal(verified.status, 200, JSON.stringify(verified.json));
+    assert.deepEqual([(await state(student)).fee.paid, (await state(student)).fee.pending], [8_000, 11_000]);
   });
 
   await t.test("unpaid attempts give their amount back, and a UTR can still be sent afterwards", async () => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { Bell, Download, FileText, GraduationCap, Headphones, LayoutDashboard, LogOut, Upload } from "lucide-react";
+import { Bell, CreditCard, Download, FileText, GraduationCap, Headphones, LayoutDashboard, LogOut, Upload } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { cn } from "@/lib/cn";
 import { StudentUpdatesProvider, UnreadUpdatesCount } from "./updates-context";
@@ -11,6 +11,7 @@ import { StudentUpdatesProvider, UnreadUpdatesCount } from "./updates-context";
 const items = [
   { label: "Dashboard", href: "/student-portal", icon: LayoutDashboard },
   { label: "Updates", href: "/student-portal/updates", icon: Bell },
+  { label: "Payments", href: "/student-portal/payments", icon: CreditCard },
   { label: "Form Update", href: "/student-portal/form-update", icon: FileText },
   { label: "File Upload", href: "/student-portal/file-upload", icon: Upload },
   { label: "Downloads", href: "/student-portal/downloads", icon: Download },

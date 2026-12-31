@@ -9,6 +9,7 @@ import { checkOwnPaymentLink } from "../payments/link-service.js";
 import { checkPayment, getRegistrationPayment, reportFailure, retryPayment, startPayment } from "../payments/attempt-service.js";
 import { findAttemptQr, submitAttemptProof } from "../payments/attempt-proof.js";
 import { addPaymentProof } from "./payment-proof.js";
+import { findOwnConsultancyFile, getStudentPayments } from "./payments-page.js";
 import * as service from "./service.js";
 import { inRupees, REGISTRATION_FEE } from "../payments/registration-fee.js";
 import {
@@ -344,11 +345,30 @@ studentRouter.post(
     });
     const { organizationId, userId } = actor(req);
     const payment = await addPaymentProof(
-      organizationId,
-      userId,
+      { organizationId, userId },
       upload,
     );
     sendResponse(res, 201, "Payment proof uploaded successfully.", payment);
+  }),
+);
+
+/** The Payments page. It is read again every 15 seconds, so it never asks Razorpay. */
+studentRouter.get(
+  "/me/payments",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    sendResponse(res, 200, "Payments retrieved.", await getStudentPayments(actor(req)));
+  }),
+);
+
+studentRouter.get(
+  "/me/payments/consultancy/:entryId/files/:index",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const index = /^[0-4]$/.test(String(req.params.index)) ? Number(req.params.index) : -1;
+    await sendStoredFile(res, await findOwnConsultancyFile(actor(req), String(req.params.entryId), index), req.query.download === "1");
   }),
 );
 
@@ -488,6 +508,6 @@ studentRouter.get(
     );
     if (!("proofFileKey" in file))
       throw new ApiError(404, "NOT_FOUND", "File not found.");
-    await sendStoredFile(res, file.proofFileKey);
+    await sendStoredFile(res, file.proofFileKey, req.query.download === "1");
   }),
 );

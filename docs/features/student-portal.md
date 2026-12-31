@@ -1,8 +1,8 @@
 # Student Portal
-**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-31 | **Owner area:** Student portal
 
 ## 1. What it does
-Provides a student-only dashboard, an Updates page, registration form, document upload and preview, downloads, payment receipt upload, and a Coming soon help desk.
+Provides a student-only dashboard, an Updates page, a Payments page with receipt upload, registration form, document upload and preview, downloads, and a Coming soon help desk.
 
 ## 2. Who can use it
 Authenticated students use `/student-portal/*`. Student data and file endpoints resolve the student from the authenticated user and organization. Staff endpoints remain protected by the existing tenant middleware.
@@ -18,7 +18,10 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 | POST | `/api/student/me/documents` | Student session | Yes | Upload an own document |
 | GET | `/api/student/me/documents/:id/file` | Student session | No | Preview an own document |
 | GET, POST | `/api/student/me/registration-payment*` | Student session | POST | Pay the registration fee; see [Registration payment](registration-payment.md) |
-| POST | `/api/student/me/payments/proof` | Student session | Yes | Submit a Remaining Fee receipt |
+| GET | `/api/student/me/payments` | Student session | No | Totals, every payment and its files, for the Payments page |
+| POST | `/api/student/me/payments/proof` | Student session | Yes | Send a receipt for the unpaid part of the ₹20,000 |
+| GET | `/api/student/me/payments/:id/proof` | Student session | No | Own receipt; `?download=1` saves it |
+| GET | `/api/student/me/payments/consultancy/:entryId/files/:index` | Student session | No | File of an own payment that Accounts recorded; `?download=1` saves it |
 | GET | `/api/student/me/registration-letter` | Student session | No | Generate and download the registration letter |
 | GET | `/api/student/me/admissions/:applicationId/:kind/file` | Student session | No | Preview or download own admission, invitation, or visa file |
 | GET | `/api/student/me/flight-ticket/file` | Student session | No | Preview or download own flight ticket |
@@ -35,8 +38,11 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
 - File Upload shows Upload for a missing document and Re-upload, with the level and the reason, for a rejected one. A document that is being checked or is verified has no upload button. An update about a rejection opens this page at that document (`?document=<type ID>`). Required documents are those in `packages/shared/src/document-steps.ts`.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
-- Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
-- Saving the registration form opens the Payment section of the dashboard. Registration receipts are sent there; the receipt popup is for the Remaining Fee only.
+- Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file, an amount of at least ₹0.01, a UTR and the payment date.
+- Payments (`payments-page.ts`) shows total, paid, pending, remaining and excess of the ₹20,000 and, once Accounts has added the full fee, a second summary from `readFeeTotals`, so it always equals Fees Receivable. The full fee includes the registration payments.
+- The list has every receipt, online payment and payment that Accounts recorded. Open online payments are listed too, because they are part of Pending. Never returned: staff names, ledger, narration, sender, remarks on a verified payment, and the reason of a reversal. A reversed payment is listed without its reference and files, because it may have belonged to someone else.
+- Remaining Fee Receipt is shown while less than ₹20,000 is verified, and the API refuses a receipt after that. It is switched off, with a message, while payments being checked cover the rest. See [Payment verification](payment-verification.md).
+- Saving the registration form opens the Payment section of the dashboard, where the fee is paid. The receipt popup on the Payments page is for money that was paid without that section.
 - When an older payment link is still open, the dashboard shows the amount and a Pay online button that opens in the same tab and returns to the portal, and no other payment can start until the link is paid or cancelled. See [Razorpay payments](razorpay-payments.md).
 - Signing in always opens the Dashboard. Change Password in its top corner is optional and uses `POST /api/auth/change-password`.
 - Before any payment, the tracker shows Fees as "Not paid" and the payment list is empty.
@@ -47,7 +53,8 @@ Existing student API validation, ownership, storage, and authorization errors ap
 ## 7. Files involved
 - `apps/web/src/app/student-portal/`
 - `apps/api/src/modules/student/routes.ts`
-- `apps/api/src/modules/student/service.ts`, `updates.ts`
+- `apps/api/src/modules/student/service.ts`, `updates.ts`, `payments-page.ts`, `payment-proof.ts`
+- `apps/web/src/features/payments/student/`
 - `apps/api/src/modules/employees/permissions.integration.test.ts`
 
 ## 8. Data / DB tables
@@ -62,6 +69,7 @@ No client-supplied student or organization identifier is used for student profil
 3. Sign in as a student and verify each portal route, own document previews, receipt submission, and available downloads. Sign in as staff and verify existing dashboard and routes.
 
 ## 11. Change history
+- 2026-12-31: Added the Payments page and moved the receipt upload there from the dashboard. No migration.
 - 2026-12-30: Added the Payment section.
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.
 - 2026-12-26: Show "Not submitted" for the fee until proof is submitted, and hide empty payment rows left by older registrations.

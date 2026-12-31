@@ -249,10 +249,9 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const request = (userId: string, path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
       ...init, headers: { ...init.headers, Cookie: `crm_access=${encodeURIComponent(tokens.get(userId)!)}` },
     });
-    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf, reference: { utr?: string; paidOn?: string } = { utr: `UTR-${userId}`, paidOn: "2026-12-01" }, stage = "REMAINING") => {
+    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf, reference: { utr?: string; paidOn?: string } = { utr: `UTR-${userId}`, paidOn: "2026-12-01" }) => {
       const body = new FormData();
       if (amount !== undefined) body.set("amount", amount);
-      body.set("stage", stage);
       for (const [name, value] of Object.entries(reference)) body.set(name, value);
       if (file) body.set("file", new Blob([new Uint8Array(file)], { type: "application/pdf" }), "proof.pdf");
       return request(userId, "student/me/payments/proof", { method: "POST", body });
@@ -284,10 +283,11 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const portal = await (await request(oldUser, "student/me")).json() as { data: { payments: unknown[] } };
     assert.deepEqual(portal.data.payments, []);
 
-    // The registration fee is paid through a receiving account, so a receipt without one is refused.
-    const withoutAccount = await submit(oldUser, "100", pdf, undefined, "REGISTRATION");
-    assert.equal(withoutAccount.status, 409);
-    assert.equal(((await withoutAccount.json()) as { error: string }).error, "USE_PAYMENT_SECTION");
+    // Like the Payment section, a receipt needs a saved registration form.
+    const withoutForm = await submit(oldUser, "100");
+    assert.equal(withoutForm.status, 409);
+    assert.equal(((await withoutForm.json()) as { error: string }).error, "FORM_NOT_SAVED");
+    await inOrg(organizationId, (tx) => tx.student.updateMany({ where: { organizationId }, data: { declarationAcceptedAt: new Date() } }));
 
     // The smallest valid amount creates the payment.
     const first = await submit(fromLead.studentUserId!, "0.01");
@@ -297,25 +297,25 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     assert.equal(Number(created?.amount), 0.01);
     assert.equal(created?.status, "PENDING");
 
-    // Two first uploads at the same moment share one payment and keep both proofs.
+    // A double click saves one payment with one file.
     const together = await Promise.all([submit(formUser, "100"), submit(formUser, "100")]);
     assert.deepEqual(together.map(({ status }) => status), [201, 201]);
     const shared = await payments(fromForm.studentId);
     assert.equal(shared.length, 1);
-    assert.equal(shared[0]?._count.proofs, 2);
+    assert.equal(shared[0]?._count.proofs, 1);
 
     // A UTR that another student already submitted is refused, whatever its letter case.
     const reusedUtr = await submit(oldUser, "250.50", pdf, { utr: `utr-${formUser}`, paidOn: "2026-12-01" });
     assert.equal(reusedUtr.status, 409);
     assert.equal(((await reusedUtr.json()) as { error: string }).error, "UTR_ALREADY_USED");
 
-    // An old empty registration row is left alone. Accounts reviews registration payments only.
+    // An old empty registration row is left alone. Accounts sees every new receipt at once.
     assert.equal((await submit(oldUser, "250.50")).status, 201);
     const kept = await payments(oldStudent);
     assert.equal(kept.length, 2);
     assert.equal(kept.find(({ id }) => id === placeholderId)?.proofFileKey, "");
-    assert.equal((await list("?status=PENDING")).length, 0);
-    assert.equal(await pendingCount(), 0);
+    assert.equal((await list("?status=PENDING")).length, 3);
+    assert.equal(await pendingCount(), 3);
 
     // Accounts cannot approve an amount that would be stored as zero.
     const approve = await request(accounts, `organization/payments/${placeholderId}/verify`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "VERIFIED", utr: "TEST-UTR", amountPaid: 0.004, reason: "Test" }) });

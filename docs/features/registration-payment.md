@@ -1,5 +1,5 @@
 # Registration payment
-**Status:** Built, not live yet | **Last updated:** 2026-12-30 | **Owner area:** Student portal and Accounts
+**Status:** Built, not live yet | **Last updated:** 2026-12-31 | **Owner area:** Student portal and Accounts
 
 ## 1. What it does
 After saving the registration form, a student pays the registration fee of ₹20,000 in the Payment section of the student portal, in one or more parts. Each part goes into Razorpay or into a bank or UPI account that Accounts has set up. The section shows what is paid, pending and remaining. Registration is complete when the full ₹20,000 is verified.
@@ -51,7 +51,7 @@ The student POST routes allow 12 requests a minute each student, and return the 
 - The bank has 12 minutes to confirm. Razorpay itself returns money that is confirmed later.
 - Bank and UPI payments count only after Accounts verifies them. When Accounts rejects one, the student sees the reason. If money was deducted for a payment that was closed or reported as failed, the student can still send its UTR.
 - `Student.registrationCompletedAt` marks a complete registration. The migration sets it for everyone who already had a verified registration payment, so they keep every step they had, also those who paid less than ₹20,000.
-- Registration receipts are accepted only here. The Remaining Fee receipt stays on the dashboard, and Accounts still has no list of those.
+- Money paid without this section is sent as a receipt from the [Payments page](student-portal.md). It has no receiving account, so it does not count in an account's daily limit, but it does count in the student's ₹20,000. Pending Remaining Fee receipts from before 2026-12-31 count there too.
 
 ## 5. Error cases
 | Code | Meaning |
@@ -83,4 +83,5 @@ Migration `20261230180000_registration_payment_accounts` adds `PaymentReceivingA
 API tests: `payment-attempts.integration.test.ts` covers failure, retry, both limits with simultaneous payments, and a repeated webhook.
 
 ## 9. Change history
+- 2026-12-31: Pending Remaining Fee receipts count in the student's limit, and the fee has `excess`.
 - 2026-12-30: Added.
