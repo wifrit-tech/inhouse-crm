@@ -21,6 +21,17 @@ interface PageRule {
 
 const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
 
+/** Each verification has its own permission, and either one is enough to open a student from its list. */
+const documentPages = (base: string): Record<string, PageRule> => ({
+  [base]: {
+    permissions: ["documents:read", "documents:verify-1", "documents:verify-2"],
+    internalOnly: true,
+  },
+  [`${base}/verification/1`]: { allPermissions: ["documents:verify-1"], internalOnly: true },
+  [`${base}/verification/2`]: { allPermissions: ["documents:verify-2"], internalOnly: true },
+  [`${base}/reports`]: { allPermissions: ["documents:read"], internalOnly: true },
+});
+
 /**
  * Who can open each staff page. The rules match the checks in the API, which
  * remains the real protection. Unlisted paths, such as the dashboard, sign-in
@@ -81,11 +92,9 @@ const STAFF_PAGES: Record<string, PageRule> = {
     allPermissions: ["consultancy:cancelled", "consultancy:statement"],
     internalOnly: true,
   },
-  "/documents": {
-    allPermissions: ["documents:read"],
-    internalOnly: true,
-  },
-  // The Admission portal is open here otherwise, but these two pages need the permission.
+  ...documentPages("/documents"),
+  ...documentPages("/admission-portal/documents"),
+  // The Admission portal is open here otherwise, but its Documents and Admission Cell pages need the permission.
   "/admission-cell": {
     allPermissions: ["admission-cell:read"],
     internalOnly: true,
@@ -207,7 +216,7 @@ export function canUseConsultancy(
   );
 }
 
-/** Any role with the permission, Admission staff too. The API decides whose students each person sees. */
+/** Any role with all of these permissions, Admission staff too. The API decides whose students each person sees. */
 export function canUseDocuments(
   { session }: Pick<Access, "session">,
   ...permissions: string[]
@@ -215,7 +224,7 @@ export function canUseDocuments(
   if (session?.workspaceType !== "INTERNAL") return false;
   return (
     isOrgAdmin(session) ||
-    ["documents:read", ...permissions].every(
+    permissions.every(
       (permission) => (session.permissions[permission] ?? "NONE") !== "NONE",
     )
   );
@@ -230,10 +239,18 @@ export function canUseAdmissionCell({ session }: Pick<Access, "session">): boole
   );
 }
 
+const DOCUMENT_PERMISSION_LABELS: Record<string, string> = {
+  "documents:export": "Export",
+  "documents:verify-1": "Verification 1",
+  "documents:verify-2": "Verification 2",
+  "documents:view-hiv": "View HIV Report",
+};
+
 /** The name shown on the roles screens. Other permissions are shown by their code. */
 export function permissionLabel(permission: string): string {
   if (permission === "leads:clash-view") return "Clash Leads: View";
-  if (permission === "documents:export") return "Documents: Export";
+  const documentLabel = DOCUMENT_PERMISSION_LABELS[permission];
+  if (documentLabel) return `Documents: ${documentLabel}`;
   if (permission === "admission-cell:read") return "Admission Cell: View";
   const consultancyLabel = CONSULTANCY_PERMISSION_LABELS[permission];
   if (consultancyLabel) return `Consultancy: ${consultancyLabel}`;

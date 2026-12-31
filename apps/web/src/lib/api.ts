@@ -269,15 +269,6 @@ export const admissionsApi = {
       },
     );
   },
-  reviewDocument: (
-    applicationId: string,
-    documentId: string,
-    body: { status: string; reason?: string },
-  ) =>
-    apiRequest(
-      `/api/organization/admissions/applications/${applicationId}/documents/${documentId}/review`,
-      { method: "PATCH", body },
-    ),
   updateFlightTicket: (studentId: string, body: Record<string, unknown>) =>
     apiRequest(
       `/api/organization/admissions/students/${studentId}/flight-ticket`,
@@ -481,15 +472,6 @@ export const studentsApi = {
     apiRequest(`/api/organization/students/${studentId}/restore-registration`, {
       method: "POST",
     }),
-  reviewDocument: (
-    studentId: string,
-    documentId: string,
-    body: { decision: "VERIFIED" | "REJECTED"; reason?: string },
-  ) =>
-    apiRequest(
-      `/api/organization/students/${studentId}/documents/${documentId}/review`,
-      { method: "PATCH", body },
-    ),
   uploadAdmissionLetter: (studentId: string, file: File) => {
     const fd = new FormData();
     fd.append("file", file);

@@ -1,9 +1,9 @@
-import type { DocumentProgressStatus } from "@crm/shared/document-steps";
 import type { BatchListStart } from "@/features/batches/hooks";
+import type { ExtraFilters } from "./DocumentFilters";
 
-/** What the user had chosen on a list when they opened File Verify. */
+/** What the user had chosen on a list when they opened a student. */
 export interface ListView extends BatchListStart {
-  status: DocumentProgressStatus | "";
+  extra: ExtraFilters;
   hidden: string[];
 }
 

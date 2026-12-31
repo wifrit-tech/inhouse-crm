@@ -1,85 +1,63 @@
-import { DOCUMENT_STEPS, REJECTED_DOCUMENT_CODES, VERIFIED_DOCUMENT_CODES, type DocumentProgressStatus, type DocumentStepId } from "@crm/shared";
+import { DOCUMENT_VERIFICATIONS, REQUIRED_DOCUMENT_TYPES, RESTRICTED_DOCUMENT_TYPES, type DocumentVerification } from "@crm/shared";
 import { Prisma } from "../../generated/prisma/client.js";
+import { inList, type StudentFilters } from "./filters.js";
 
 type Tx = Prisma.TransactionClient;
 
-export const inList = (column: Prisma.Sql, values: readonly string[]) =>
-  values.length ? Prisma.sql`${column} IN (${Prisma.join([...values])})` : Prisma.sql`false`;
-
-/** The organization's own document types and statuses, arranged by the steps in `@crm/shared`. */
-export const readCatalog = async (tx: Tx, organizationId: string) => {
+/** The organization's own document types: first the required ones, then the others. A type that is switched off is not asked for. */
+export const readTypes = async (tx: Tx, organizationId: string, canViewHiv: boolean) => {
   const rows = await tx.lookupValue.findMany({
     where: {
       organizationId,
-      // An old document can still have a status that was switched off later. A type that is switched off is not asked for.
-      OR: [{ category: "student_document_type", isActive: true }, { category: "student_document_status" }],
+      category: "student_document_type",
+      isActive: true,
+      ...(canViewHiv ? {} : { code: { notIn: [...RESTRICTED_DOCUMENT_TYPES] } }),
     },
     orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
-    select: { id: true, category: true, code: true, label: true },
+    select: { id: true, code: true, label: true },
   });
-  const types = rows.filter(({ category }) => category === "student_document_type");
-  const statusIds = (codes: readonly string[]) =>
-    rows.filter(({ category, code }) => category === "student_document_status" && codes.includes(code)).map(({ id }) => id);
-  return {
-    types,
-    steps: DOCUMENT_STEPS.map(({ id, label, types: codes }) => ({
-      id,
-      label,
-      types: (codes as readonly string[]).flatMap((code) => types.filter((type) => type.code === code)),
-    })),
-    verifiedIds: statusIds(VERIFIED_DOCUMENT_CODES),
-    rejectedIds: statusIds(REJECTED_DOCUMENT_CODES),
-  };
+  const types = rows.map((row) => ({ ...row, required: REQUIRED_DOCUMENT_TYPES.includes(row.code) }));
+  return [...types.filter(({ required }) => required), ...types.filter(({ required }) => !required)];
 };
-export type DocumentCatalog = Awaited<ReturnType<typeof readCatalog>>;
+export type DocumentType = Awaited<ReturnType<typeof readTypes>>[number];
+export const requiredIds = (types: readonly DocumentType[]) => types.filter(({ required }) => required).map(({ id }) => id);
 
-const idsOf = (items: ReadonlyArray<{ id: string }>) => items.map(({ id }) => id);
-/** The documents counted for one step, or for all steps together. */
-export const countedTypeIds = (catalog: DocumentCatalog, step?: DocumentStepId) =>
-  catalog.steps.filter(({ id }) => !step || id === step).flatMap(({ types }) => idsOf(types));
+const anyOf = (statuses: readonly DocumentVerification[]) =>
+  Prisma.sql`d."verification" IN (${Prisma.join(statuses.map((status) => Prisma.sql`${status}::"StudentDocumentVerification"`))})`;
+/** The current file of each type. A translation is not the document itself. */
+export const CURRENT = Prisma.sql`d."verification" IS NOT NULL AND d."replacedAt" IS NULL`;
+export const ORIGINAL = Prisma.sql`d."kind" <> 'TRANSLATION'`;
+const ofStudent = (typeIds: readonly string[]) => Prisma.sql`FROM "StudentDocument" d
+  WHERE d."organizationId" = s."organizationId" AND d."studentId" = s."id" AND ${CURRENT} AND ${ORIGINAL} AND ${inList(Prisma.sql`d."docTypeId"`, typeIds)}`;
+
+/** `overallStatusOf` in `@crm/shared` is the same rule for one student. `s` is the student of the outer query. */
+export const overallStatus = (types: readonly DocumentType[]) => {
+  const required = requiredIds(types);
+  return Prisma.sql`(SELECT CASE
+    WHEN count(*) FILTER (WHERE ${anyOf(["PENDING_V2", "REJECTED_V2"])}) > 0 THEN 'SECOND_NOT_DONE'
+    WHEN count(*) FILTER (WHERE ${anyOf(["VERIFIED"])}) >= ${Math.max(1, required.length)}::int THEN 'DONE'
+    ELSE 'FIRST_NOT_DONE' END ${ofStudent(required)})`;
+};
+/** The state of every document the student has, by type. */
+export const statusByType = (types: readonly DocumentType[]) =>
+  Prisma.sql`(SELECT coalesce(json_object_agg(d."docTypeId", d."verification"), '{}'::json) ${ofStudent(types.map(({ id }) => id))})`;
 
 /**
- * The newest file of each type, because a new upload replaces the earlier one. A translation is not the document itself.
- * `currentDocuments` in student-detail.ts is the same rule for one student. The IDs are only grouped, so they are compared
- * byte by byte ("C"), which takes half the time of comparing them by language rules.
+ * Conditions of the student lists on their documents. Missing files are counted for one student at a time with the index,
+ * on purpose: with NOT IN or NOT EXISTS, PostgreSQL reads all files again for every student.
  */
-export const newestDocuments = (organizationId: string, typeIds: readonly string[], student: Prisma.Sql = Prisma.empty) => Prisma.sql`
-  SELECT DISTINCT ON (d."studentId" COLLATE "C", d."docTypeId" COLLATE "C") d."studentId", d."docTypeId", d."statusId"
-  FROM "StudentDocument" d
-  WHERE d."organizationId" = ${organizationId} AND ${inList(Prisma.sql`d."docTypeId"`, typeIds)} AND d."kind" <> 'TRANSLATION' ${student}
-  ORDER BY d."studentId" COLLATE "C", d."docTypeId" COLLATE "C", d."createdAt" DESC, d."id" DESC`;
-
-/** Read for each student of a page only. `s` is the student of the outer query. */
-const ofStudent = (organizationId: string, typeIds: readonly string[]) =>
-  Prisma.sql`(${newestDocuments(organizationId, typeIds, Prisma.sql`AND d."studentId" = s."id"`)}) n`;
-export const progressColumns = (organizationId: string, catalog: DocumentCatalog, typeIds: readonly string[]) => Prisma.sql`
-  (SELECT json_build_object('uploaded', count(*)::int, 'verified', (count(*) FILTER (WHERE ${inList(Prisma.sql`n."statusId"`, catalog.verifiedIds)}))::int)
-    FROM ${ofStudent(organizationId, typeIds)}) AS "progress"`;
-export const progressSort = (organizationId: string, catalog: DocumentCatalog, typeIds: readonly string[]) => ({
-  uploaded: [Prisma.sql`(SELECT count(*) FROM ${ofStudent(organizationId, typeIds)})`],
-  verified: [
-    Prisma.sql`(SELECT count(*) FROM ${ofStudent(organizationId, typeIds)} WHERE ${inList(Prisma.sql`n."statusId"`, catalog.verifiedIds)})`,
-  ],
-});
-
-/** Students with a file, by how many of these types are verified. Built once for the whole list, not per student. */
-const byVerified = (organizationId: string, catalog: DocumentCatalog, typeIds: readonly string[], condition: Prisma.Sql) => Prisma.sql`s."id" IN (
-  SELECT n."studentId" FROM (${newestDocuments(organizationId, typeIds)}) n
-  GROUP BY n."studentId" HAVING count(*) FILTER (WHERE ${inList(Prisma.sql`n."statusId"`, catalog.verifiedIds)}) ${condition})`;
-
-/**
- * `documentProgressStatus` in `@crm/shared` is the same rule for one row. Students without a file are counted one by one with
- * the index, on purpose: with NOT IN or NOT EXISTS, PostgreSQL reads all files again for every student.
- */
-export const hasStatus = (organizationId: string, catalog: DocumentCatalog, typeIds: readonly string[], status: DocumentProgressStatus) =>
-  status === "NOT_UPLOADED"
-    ? Prisma.sql`(SELECT count(*) FROM "StudentDocument" d
-        WHERE d."organizationId" = ${organizationId} AND d."studentId" = s."id" AND ${inList(Prisma.sql`d."docTypeId"`, typeIds)} AND d."kind" <> 'TRANSLATION') = 0`
-    : byVerified(organizationId, catalog, typeIds, status === "COMPLETED" ? Prisma.sql`>= ${typeIds.length}::int` : Prisma.sql`< ${typeIds.length}::int`);
-
-/** Step 1 lists every student. A later step lists those whose earlier steps are complete. */
-export const reachedStep = (organizationId: string, catalog: DocumentCatalog, step?: DocumentStepId) => {
-  const earlier = catalog.steps.slice(0, Math.max(0, catalog.steps.findIndex(({ id }) => id === step)));
-  const typeIds = earlier.flatMap(({ types }) => idsOf(types));
-  return typeIds.length ? [hasStatus(organizationId, catalog, typeIds, "COMPLETED")] : [];
+export const documentConditions = (types: readonly DocumentType[], { overall, documentStatus, typeIds }: Partial<StudentFilters>) => {
+  const chosen = types.filter(({ id, required }) => (typeIds?.length ? typeIds.includes(id) : required)).map(({ id }) => id);
+  const statuses: readonly DocumentVerification[] =
+    documentStatus === "PENDING" ? ["PENDING_V1", "PENDING_V2"]
+      : documentStatus === "REJECTED" ? ["REJECTED_V1", "REJECTED_V2"]
+        : DOCUMENT_VERIFICATIONS.filter((status) => status === documentStatus);
+  return [
+    ...(overall ? [Prisma.sql`${overallStatus(types)} = ${overall}`] : []),
+    ...(documentStatus === "NOT_UPLOADED" ? [Prisma.sql`(SELECT count(*) ${ofStudent(chosen)}) < ${chosen.length}::int`] : []),
+    ...(statuses.length ? [Prisma.sql`(SELECT count(*) FILTER (WHERE ${anyOf(statuses)}) ${ofStudent(chosen)}) > 0`] : []),
+    // A type alone means the students who have such a document.
+    ...(typeIds?.length && !documentStatus ? [Prisma.sql`(SELECT count(*) ${ofStudent(chosen)}) > 0`] : []),
+  ];
 };
+export { anyOf as hasVerification, inList };

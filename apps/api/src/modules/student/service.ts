@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rejectedLevelOf, REQUIRED_DOCUMENT_TYPES } from "@crm/shared";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { assignApplicationSlugs } from "../admissions/application-slug.js";
@@ -18,6 +19,8 @@ import {
   type CloudinaryDocumentMetadata,
 } from "./cloudinary-storage.js";
 import type { ParsedUpload } from "./upload.js";
+import { documentLocked, findRejected, isDoubleUpload, recordUpload, startVerification } from "../documents/history.js";
+import { mayKnow } from "../documents/notify.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -116,6 +119,7 @@ const documentsForStudent = (
       status: { select: { label: true, code: true } },
       docType: { select: { id: true, code: true, label: true, isRequired: true } },
       rejectReason: true,
+      verification: true,
     },
   });
 
@@ -160,6 +164,8 @@ const mapDocument = (
         statusCode: document.status?.code ?? null,
         docType: document.docType,
         rejectReason: document.rejectReason,
+        verification: document.verification,
+        rejectedLevel: rejectedLevelOf(document.verification),
       }
     : {}),
   createdAt: document.createdAt,
@@ -356,7 +362,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         ? {
             countries,
             states,
-            documentTypes,
+            documentTypes: documentTypes?.map((type) => ({ ...type, isRequired: REQUIRED_DOCUMENT_TYPES.includes(type.code) })),
             counsellor: profile.lead?.assignedTo ?? null,
           }
         : {}),
@@ -741,18 +747,12 @@ export const addStudentDocument = (
           "The document type is invalid.",
         );
     }
+    const place = { organizationId, studentId: student.id, docTypeId, kind };
+    await findRejected(tx, place);
     const latest = await tx.studentDocument.findFirst({
-      where: { organizationId, studentId: student.id, kind, docTypeId },
+      where: place,
       orderBy: { version: "desc" },
       select: { version: true },
-    });
-    const pendingStatus = await tx.lookupValue.findFirst({
-      where: {
-        organizationId,
-        category: "student_document_status",
-        code: "UPLOADED",
-      },
-      select: { id: true },
     });
     const documentId = randomUUID();
     const extension = getCloudinaryDocumentExtension(
@@ -768,6 +768,8 @@ export const addStudentDocument = (
       extension,
     });
     uploadedAsset = asset;
+    // Checked again, because the upload takes a moment.
+    const verification = await startVerification(tx, place);
     const document = await tx.studentDocument.create({
       data: {
         id: documentId,
@@ -780,7 +782,7 @@ export const addStudentDocument = (
         ...asset,
         fileName: upload.fileName,
         mimeType: upload.mimeType,
-        statusId: pendingStatus?.id ?? null,
+        ...verification,
         uploadedById: userId,
       },
       select: {
@@ -794,14 +796,17 @@ export const addStudentDocument = (
         status: { select: { label: true, code: true } },
         docType: { select: { id: true, code: true, label: true, isRequired: true } },
         rejectReason: true,
+        verification: true,
       },
     });
+    const typeCode = document.docType?.code ?? null;
+    await recordUpload(tx, { organizationId, studentId: student.id, documentId: document.id, typeCode, actorId: userId });
     if (document.docType?.code === "PASSPORT_SIZE_PHOTO")
       await tx.student.update({
         where: { id: student.id, organizationId },
         data: { photoFileKey: null },
       });
-    const recipients = await officerIdsForStudent(tx, organizationId, student.id);
+    const recipients = await mayKnow(tx, { organizationId, studentId: student.id, typeCode }, await officerIdsForStudent(tx, organizationId, student.id));
     if (recipients.length) await tx.notification.createMany({ data: recipients.map((recipientId) => ({ organizationId, userId: recipientId, type: "admission.student_document_uploaded", payload: { studentId: student.id, documentId: document.id, message: "A student document was uploaded or re-uploaded." } })) });
     return mapDocument(document, organization?.workspaceType === "INTERNAL");
   }).catch(async (error: unknown) => {
@@ -810,6 +815,7 @@ export const addStudentDocument = (
         uploadedAsset.cloudinaryPublicId,
         uploadedAsset.cloudinaryResourceType,
       );
+    if (isDoubleUpload(error)) throw documentLocked();
     throw error;
   });
 };

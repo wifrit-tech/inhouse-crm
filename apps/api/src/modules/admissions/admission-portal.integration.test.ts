@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { Writable } from "node:stream";
 import test from "node:test";
 import express from "express";
 import cookieParser from "cookie-parser";
-import { v2 as cloudinary } from "cloudinary";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client.js";
+import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
@@ -24,7 +23,7 @@ const [{ accessToken }, { admissionRoleApiBoundary }, { admissionRouter }, { stu
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
 
-test("Admission portal: open steps for Admission only, letter isolation, and student re-upload", async (t) => {
+test("Admission portal: open steps for Admission only, letter isolation, and read-only documents", async (t) => {
   const organizationId = randomUUID();
   const inOrg = <T>(run: (tx: any) => Promise<T>) => client.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
@@ -43,17 +42,10 @@ test("Admission portal: open steps for Admission only, letter isolation, and stu
   const collegeA = randomUUID(), collegeB = randomUUID();
   const two = randomUUID(), one = randomUUID();
   const appA = randomUUID(), appB = randomUUID(), appOne = randomUUID();
-  const marksheet = randomUUID(), letterType = randomUUID();
+  const marksheet = randomUUID(), letterType = randomUUID(), hivReport = randomUUID();
   const letterForB = randomUUID(), counsellorTwo = randomUUID(), counsellorOne = randomUUID();
 
-  const cloudEnv = { CLOUDINARY_CLOUD_NAME: "test-cloud", CLOUDINARY_API_KEY: "test-key", CLOUDINARY_API_SECRET: "test-secret", CLOUDINARY_FOLDER: "crm/dev" };
-  const originalEnv = Object.fromEntries(Object.keys(cloudEnv).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, cloudEnv);
-  t.mock.method(cloudinary.uploader, "upload_stream", ((options: any, done: (error: null, result: unknown) => void) => {
-    const output = new Writable({ write: (_chunk, _encoding, next) => next() });
-    output.on("finish", () => done(null, { public_id: options.public_id, resource_type: options.resource_type, format: "pdf", bytes: pdf.length, etag: "checksum" }));
-    return output;
-  }) as never);
+  useFakeCloudinary(t);
 
   // The database allows a single INTERNAL workspace, so this SAAS test workspace is presented as INTERNAL.
   const originalTransaction = (prisma as any).$transaction;
@@ -99,6 +91,7 @@ test("Admission portal: open steps for Admission only, letter isolation, and stu
       await seedAdmissionLookups(tx, organizationId);
       await tx.lookupValue.createMany({ data: [
         { id: marksheet, organizationId, category: "student_document_type", code: "MARKSHEET", label: "Marksheet" },
+        { id: hivReport, organizationId, category: "student_document_type", code: "HIV_REPORT", label: "HIV Report" },
         { id: letterType, organizationId, category: "student_document_type", code: "ADMISSION_LETTER", label: "Admission Letter" },
       ] });
       await tx.college.createMany({ data: [
@@ -209,35 +202,40 @@ test("Admission portal: open steps for Admission only, letter isolation, and stu
       assert.deepEqual(all.data.find((row: any) => row.student.id === two).applications.map(({ id }: { id: string }) => id), [appA, appB]);
     });
 
-    await t.test("A student can replace an approved document; the old version stays and the new one is reviewed", async () => {
-      const upload = () => call("studentTwo", "POST", "/api/student/me/documents", form({ kind: "UPLOAD", docTypeId: marksheet }));
-      const first = await upload();
-      assert.equal(first.status, 201, JSON.stringify(first.json));
-      const review = (id: string, body: unknown) => call("owner", "PATCH", `${base}/applications/${appA}/documents/${id}/review`, body);
-      assert.equal((await review(first.json.data.id, { status: "REJECTED" })).status, 400);
-      assert.equal((await review(first.json.data.id, { status: "APPROVED" })).status, 200);
-      assert.equal((await upload()).status, 201);
-      const rows = await inOrg((tx) => tx.studentDocument.findMany({
-        where: { organizationId, studentId: two, docTypeId: marksheet },
-        orderBy: { version: "asc" },
-        select: { version: true, status: { select: { code: true } } },
-      }));
-      assert.deepEqual(rows, [{ version: 1, status: { code: "APPROVED" } }, { version: 2, status: { code: "UPLOADED" } }]);
-      const overview = (await call("owner", "GET", `${base}/portal/overview`)).json.data;
-      assert.equal(overview.pendingDocs, 1);
+    await t.test("Documents are only shown here: the review moved, and HIV Reports need their own permission", async () => {
+      const upload = (docTypeId: string) => call("studentTwo", "POST", "/api/student/me/documents", form({ kind: "UPLOAD", docTypeId }));
+      const first = await upload(marksheet), report = await upload(hivReport);
+      assert.deepEqual([first.status, report.status], [201, 201], JSON.stringify([first.json, report.json]));
+      // A document that is being checked cannot be replaced.
+      assert.equal((await upload(marksheet)).status, 409);
+      for (const who of ["owner", "admin"] as const)
+        assert.equal((await call(who, "PATCH", `${base}/applications/${appA}/documents/${first.json.data.id}/review`, { status: "APPROVED" })).status, 410, who);
+      assert.equal((await call("owner", "GET", `${base}/portal/overview`)).json.data.pendingDocs, 1);
+
+      const pages = [`${base}/applications/${appA}`, `${base}/portal/students/${two}`, `${base}/portal/applications`];
+      const seen = async (who: Who) => Promise.all(pages.map(async (path) => JSON.stringify((await call(who, "GET", path)).json)));
+      const hidden = await seen("owner");
+      assert.ok(hidden[0]!.includes(first.json.data.id) && hidden[1]!.includes(first.json.data.id));
+      for (const page of hidden) assert.ok(!page.includes(report.json.data.id) && !page.includes("HIV") && !page.includes(hivReport));
+      const file = `${base}/applications/${appA}/documents/${report.json.data.id}/file`;
+      assert.equal((await call("owner", "GET", file)).status, 404);
+      const alerts = async (userId: string) => inOrg((tx) => tx.notification.count({ where: { organizationId, userId, type: "admission.student_document_uploaded" } }));
+      assert.equal(await alerts(users.owner.id), 1);
+
+      await inOrg((tx) => tx.userPermission.create({ data: { id: randomUUID(), organizationId, userId: users.owner.id, permissionId: "documents:view-hiv", effect: "ALLOW", grantedBy: users.admin.id } }));
+      const shown = await seen("owner");
+      assert.ok(shown[0]!.includes(report.json.data.id) && shown[1]!.includes(report.json.data.id) && shown[2]!.includes(hivReport));
+      assert.notEqual((await call("owner", "GET", file)).status, 404);
+      assert.ok((await seen("admin"))[0]!.includes(report.json.data.id));
     });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    for (const [key, value] of Object.entries(originalEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     const files = resolveStudentFile(`student/${organizationId}`);
     if (files) await rm(files, { recursive: true, force: true });
     (prisma as any).$transaction = originalTransaction;
     await inOrg(async (tx) => {
       const where = { organizationId };
-      for (const model of ["notification", "auditLog", "collegeApplicationHistory", "collegeApplicationAssignmentHistory", "studentDocument", "payment", "collegeApplication", "employeeCollegeAccess", "student", "branch", "college", "lookupValue", "roleGrant", "refreshToken", "user"])
+      for (const model of ["notification", "auditLog", "collegeApplicationHistory", "collegeApplicationAssignmentHistory", "studentDocumentEvent", "studentDocument", "payment", "collegeApplication", "employeeCollegeAccess", "student", "branch", "college", "lookupValue", "userPermission", "roleGrant", "refreshToken", "user"])
         await tx[model].deleteMany({ where: model === "refreshToken" ? { user: where } : where });
       await tx.organization.delete({ where: { id: organizationId } });
       if (countryId) {

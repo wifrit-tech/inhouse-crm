@@ -12,6 +12,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
+import { DocumentBadge } from "@/features/documents/VerificationBadge";
 import { PaymentLinkPanel } from "@/features/payments/PaymentLinkPanel";
 import { studentsApi } from "@/lib/api";
 import { ApiError, openBlob, unwrapData, unwrapList } from "@/lib/api-client";
@@ -24,16 +25,15 @@ function isCancelled(r: StudentDetail | null | undefined): boolean {
   const s = statusCodeOf(r.status).toUpperCase();
   return s === "CANCELLED" || s === "CANCELED";
 }
-import type { StudentDetail, StudentDocument } from "@/lib/types";
+import type { StudentDetail } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 export default function StudentsStaffPage() {
   const toast = useToast();
   const { session, can } = useAuth();
   const isAdmin = isOrgAdmin(session);
-  // The API lets only counsellors review documents, not admins.
-  const canReviewDocs = session?.user?.role === "COUNSELLOR" && can("students:write");
-  const canWrite = isAdmin || canReviewDocs;
+  const isCounsellor = session?.user?.role === "COUNSELLOR" && can("students:write");
+  const canWrite = isAdmin || isCounsellor;
   const [rows, setRows] = useState<StudentDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -52,9 +52,7 @@ export default function StudentsStaffPage() {
   const [colCity, setColCity] = useState("");
   const [colCountryId, setColCountryId] = useState("");
   const [countries, setCountries] = useState<Array<{ id: string; name: string }>>([]);
-  const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [busyAction, setBusyAction] = useState(false);
-  const [reviewingId, setReviewingId] = useState("");
 
   const load = useCallback(async (run: LiveRun) => {
     if (run.kind === "load") setLoading(true);
@@ -131,25 +129,6 @@ export default function StudentsStaffPage() {
       toast.error("Restore failed", err instanceof Error ? err.message : "Error");
     } finally {
       setBusyAction(false);
-    }
-  };
-
-  const handleReviewDoc = async (doc: StudentDocument, decision: "VERIFIED" | "REJECTED") => {
-    if (!active) return;
-    const reason = (reviewReasons[doc.id] || "").trim();
-    if (decision === "REJECTED" && !reason) {
-      toast.error("Reason is required to reject a document");
-      return;
-    }
-    setReviewingId(doc.id);
-    try {
-      await studentsApi.reviewDocument(active.id, doc.id, { decision, reason: reason || undefined });
-      toast.success(`Document ${decision.toLowerCase()}`);
-      void reloadActive();
-    } catch (err) {
-      toast.error("Review failed", err instanceof Error ? err.message : "Error");
-    } finally {
-      setReviewingId("");
     }
   };
 
@@ -304,7 +283,7 @@ export default function StudentsStaffPage() {
             <PaymentLinkPanel
               key={active.id}
               student={active}
-              canManage={canReviewDocs && !activeCancelled}
+              canManage={isCounsellor && !activeCancelled}
               onChanged={reloadActive}
             />
 
@@ -312,17 +291,21 @@ export default function StudentsStaffPage() {
               <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                 Documents ({active.documents?.length || 0})
               </h3>
+              <p className="text-xs text-ink-muted">Documents are checked under Documents, in Verification 1 and 2.</p>
               {(active.documents || []).map((doc) => {
-                const st = typeof doc.status === "string" ? doc.status : doc.status?.label || doc.status?.code;
                 return (
                   <div key={doc.id} className="rounded-xl border border-borderline p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <FileText className="h-4 w-4 text-brand" />
-                        <span className="text-sm font-medium text-ink">{doc.fileName || "Document"}</span>
+                        <div>
+                          <p className="text-sm font-medium text-ink">{(typeof doc.docType === "object" && doc.docType?.label) || doc.fileName || "Document"}</p>
+                          <p className="text-xs text-ink-muted">{doc.fileName || ""}</p>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <StatusBadge status={st} />
+                        {doc.replacedAt && <span className="text-xs text-ink-muted">Replaced</span>}
+                        <DocumentBadge document={doc} />
                         <a
                           href={`/api/organization/students/${active.id}/documents/${doc.id}/file`}
                           onClick={async (e) => {
@@ -339,19 +322,6 @@ export default function StudentsStaffPage() {
                         </a>
                       </div>
                     </div>
-                    {canReviewDocs && (
-                      <>
-                        <Input
-                          placeholder="Rejection reason (required if rejecting)"
-                          value={reviewReasons[doc.id] || ""}
-                          onChange={(e) => setReviewReasons((p) => ({ ...p, [doc.id]: e.target.value }))}
-                        />
-                        <div className="flex gap-2">
-                          <Button size="sm" variant="soft" loading={reviewingId === doc.id} onClick={() => handleReviewDoc(doc, "VERIFIED")}>Verify</Button>
-                          <Button size="sm" variant="danger" disabled={reviewingId === doc.id} onClick={() => handleReviewDoc(doc, "REJECTED")}>Reject</Button>
-                        </div>
-                      </>
-                    )}
                   </div>
                 );
               })}

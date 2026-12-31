@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { errorText } from "@/features/batches/types";
 import { ApiError, unwrapData } from "@/lib/api-client";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
-import { documentsApi } from "./types";
+import { documentsApi, type DocumentReference } from "./types";
 
 /** One reply of the API, kept fresh. Wrap `fetch` in useCallback. A failed background refresh keeps the data on the screen. */
 export function useDocumentData<T>(fetch: () => Promise<unknown>) {
@@ -32,8 +32,6 @@ export function useDocumentData<T>(fetch: () => Promise<unknown>) {
   return { data, error, loading, reload };
 }
 
-/** Branches for the filters. */
-export function useDocumentBranches() {
-  const { data } = useDocumentData<{ branches: Array<{ id: string; name: string }> }>(documentsApi.referenceData);
-  return (data?.branches ?? []).map(({ id, name }) => ({ value: id, label: name }));
-}
+const EMPTY: DocumentReference = { branches: [], courses: [], batches: [], types: [] };
+/** Branches, courses, batches and document types for the filters. */
+export const useDocumentReference = () => useDocumentData<DocumentReference>(documentsApi.referenceData).data ?? EMPTY;

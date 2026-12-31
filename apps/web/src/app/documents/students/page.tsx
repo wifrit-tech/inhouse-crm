@@ -1,10 +1,6 @@
-import { AppShell } from "@/components/layout/AppShell";
-import { DocumentStudentList } from "@/features/documents/DocumentStudentList";
+import { redirect } from "next/navigation";
 
+/** The list of students moved to the reports. */
 export default function DocumentStudentsPage() {
-  return (
-    <AppShell>
-      <DocumentStudentList />
-    </AppShell>
-  );
+  redirect("/documents/reports/students");
 }

@@ -1,5 +1,6 @@
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
+import { exceptRestricted } from "../documents/access.js";
 import { assignApplicationSlugs } from "./application-slug.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
@@ -208,6 +209,8 @@ export const getAdmissionApplication = async (input: {
   isAdmin: boolean;
   canAssign?: boolean;
   canUpdateAssignedCollege?: boolean;
+  /** Without it, HIV Reports are left out. */
+  canViewHiv?: boolean;
   applicationId: string;
 }) => {
   const application = await tenantPrisma.collegeApplication.findFirst({
@@ -236,10 +239,11 @@ export const getAdmissionApplication = async (input: {
         state: { select: { name: true } }, user: { select: { email: true } },
         lead: { select: { assignedTo: { select: { id: true, name: true, email: true } } } },
         documents: {
+          where: exceptRestricted(Boolean(input.canViewHiv)),
           orderBy: { createdAt: "desc" },
           select: {
             id: true, fileName: true, kind: true, mimeType: true, version: true, createdAt: true,
-            docType: { select: { label: true, code: true } }, status: { select: { code: true, label: true } }, rejectReason: true,
+            docType: { select: { label: true, code: true } }, status: { select: { code: true, label: true } }, rejectReason: true, verification: true,
           },
         },
       },
@@ -274,6 +278,7 @@ export const findAdmissionApplicationBySlug = (input: {
 type AdmissionPortalApplicationInput = {
   organizationId: string;
   userId: string;
+  canViewHiv: boolean;
   search?: string;
   collegeId?: string;
   statusCode?: string;
@@ -328,7 +333,7 @@ const admissionPortalStudentGroups = async (input: Omit<AdmissionPortalApplicati
           fullName: true,
           registrationId: true,
           phone: true,
-          documents: { select: { docTypeId: true, kind: true, version: true, status: { select: { code: true } } } },
+          documents: { where: exceptRestricted(input.canViewHiv), select: { docTypeId: true, kind: true, version: true, status: { select: { code: true } } } },
         },
       },
     },
@@ -363,7 +368,7 @@ export const summarizeAdmissionPortalGroups = (groups: readonly {
   pendingDocs: groups.filter((group) => latestDocumentVersions(group.student.documents).some((document) => ["UPLOADED", "UNDER_REVIEW", "REJECTED", "RE_UPLOAD_REQUIRED"].includes(document.status?.code ?? ""))).length,
 });
 
-export const admissionPortalOverview = async (input: { organizationId: string; userId: string }) => {
+export const admissionPortalOverview = async (input: { organizationId: string; userId: string; canViewHiv: boolean }) => {
   const groups = await admissionPortalStudentGroups(input);
   return summarizeAdmissionPortalGroups(groups);
 };

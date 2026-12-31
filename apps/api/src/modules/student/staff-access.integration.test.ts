@@ -173,9 +173,9 @@ test("counsellor student access follows permissions and lead assignment", async 
     assert.equal((await studentsApi("reader", `${ownByReader}/cancel-registration`, "POST", { reason: "Test" })).status, 403);
     assert.equal((await studentsApi("reader", `${ownByReader}/documents/any/review`, "PATCH", review)).status, 403);
     assert.equal((await studentsApi("reader", `${ownByReader}/admission-letter`, "POST")).status, 403);
-    // The writer passes the permission check. Only the unassigned student is hidden.
-    assert.deepEqual(await errorOf(await studentsApi("writer", `/${students.writer}/documents/any/review`, "PATCH", review)), { status: 404, message: "Document not found." });
-    assert.deepEqual(await errorOf(await studentsApi("writer", `${ownByReader}/documents/any/review`, "PATCH", review)), { status: 404, message: "Student not found." });
+    // Documents are now checked in the Documents module, because one decision here would skip the second verification.
+    for (const who of ["writer", "admin"] as const)
+      assert.equal((await errorOf(await studentsApi(who, `/${students.writer}/documents/any/review`, "PATCH", review))).status, 410, who);
     assert.equal((await studentsApi("writer", `${ownByReader}/cancel-registration`, "POST", { reason: "Test" })).status, 404);
   });
 

@@ -5,7 +5,7 @@ import { requireStudent } from "./service.js";
 
 type Tx = Prisma.TransactionClient;
 export type UpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVITATION" | "VISA" | "BATCH" | "FLIGHT" | "GENERAL";
-type StudentUpdate = { id: string; type: UpdateType; title: string; description: string; status: string | null; createdAt: Date };
+type StudentUpdate = { id: string; type: UpdateType; title: string; description: string; status: string | null; createdAt: Date; /** A page of the student portal. */ link?: string };
 
 const MAX_UPDATES = 100;
 const newestFirst = { orderBy: { createdAt: "desc" as const }, take: MAX_UPDATES };
@@ -60,36 +60,58 @@ const paymentProofUpdates = async (tx: Tx, organizationId: string, studentId: st
   }));
 };
 
-const documentUpdates = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentUpdate[]> => {
-  const rows = await tx.studentDocument.findMany({
+/** Uploads and decisions of both verifications. Notes that staff wrote on an approval are never selected for the student. */
+const verificationUpdates = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentUpdate[]> => {
+  const rows = await tx.studentDocumentEvent.findMany({
     where: { organizationId, studentId },
     ...newestFirst,
     select: {
-      id: true, fileKey: true, fileName: true, createdAt: true, reviewedAt: true, rejectReason: true,
-      docType: { select: { code: true, label: true } }, status: { select: { code: true } }, uploadedBy: { select: { role: true } },
+      id: true, action: true, level: true, remarks: true, createdAt: true, actor: { select: { role: true } },
+      document: { select: { fileName: true, replacedAt: true, docTypeId: true, docType: { select: { label: true } } } },
+    },
+  });
+  return rows.map(({ id, action, level, remarks, createdAt, actor, document }): StudentUpdate => {
+    const name = document.docType?.label ?? "Document";
+    const update = { id: `document-event-${id}`, type: "DOCUMENT" as const, createdAt };
+    if (action === "UPLOADED")
+      return !actor || actor.role === "STUDENT"
+        ? { ...update, title: `${name} uploaded`, description: document.fileName, status: "UPLOADED" }
+        : { ...update, title: `${name} added for you`, description: document.fileName, status: null };
+    if (action === "REJECTED")
+      return {
+        ...update,
+        title: `${name} rejected in Verification ${level}`,
+        description: `Reason: ${remarks}`,
+        status: "REJECTED",
+        // After a new upload there is nothing left to do.
+        ...(document.docTypeId && !document.replacedAt ? { link: `/student-portal/file-upload?document=${encodeURIComponent(document.docTypeId)}` } : {}),
+      };
+    return level === 1
+      ? { ...update, title: `${name} approved in Verification 1`, description: "It now goes to Verification 2.", status: "APPROVED" }
+      : { ...update, title: `${name} verified`, description: "It passed both verifications.", status: "VERIFIED" };
+  });
+};
+
+/** Admission letters that staff added. They are not verified, so they have no history. */
+const letterUpdates = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentUpdate[]> => {
+  const rows = await tx.studentDocument.findMany({
+    where: { organizationId, studentId, verification: null },
+    ...newestFirst,
+    select: {
+      id: true, fileKey: true, fileName: true, createdAt: true,
+      docType: { select: { code: true, label: true } }, uploadedBy: { select: { role: true } },
     },
   });
   const linkedLetters = new Set((await tx.collegeApplication.findMany({
     where: { organizationId, studentId, letterFileKey: { not: null } },
     select: { letterFileKey: true },
   })).map(({ letterFileKey }) => letterFileKey));
-  const reviewTitles: Record<string, string> = { APPROVED: "approved", VERIFIED: "approved", REJECTED: "rejected", RE_UPLOAD_REQUIRED: "needs a new upload", UNDER_REVIEW: "is under review" };
   return rows.flatMap((row): StudentUpdate[] => {
-    const role = row.uploadedBy?.role;
     // The application history already announces letters uploaded for a college.
-    if (row.docType?.code === "ADMISSION_LETTER" && (role === "ADMISSION" || (row.fileKey && linkedLetters.has(row.fileKey)))) return [];
-    const name = row.docType?.label ?? "Document";
-    const byStudent = !role || role === "STUDENT";
-    const uploaded: StudentUpdate = {
-      id: `document-${row.id}`, type: "DOCUMENT", title: byStudent ? `${name} uploaded` : `${name} added for you`,
-      description: row.fileName, status: byStudent ? "UPLOADED" : null, createdAt: row.createdAt,
-    };
-    const code = row.status?.code ?? "";
-    if (!row.reviewedAt || !reviewTitles[code]) return [uploaded];
-    const rejected = code === "REJECTED" || code === "RE_UPLOAD_REQUIRED";
-    return [uploaded, {
-      id: `document-${row.id}-review`, type: "DOCUMENT", title: `${name} ${reviewTitles[code]}`,
-      description: rejected && row.rejectReason ? `Reason: ${row.rejectReason}` : row.fileName, status: code, createdAt: row.reviewedAt,
+    if (row.docType?.code === "ADMISSION_LETTER" && (row.uploadedBy?.role === "ADMISSION" || (row.fileKey && linkedLetters.has(row.fileKey)))) return [];
+    return [{
+      id: `document-${row.id}`, type: "DOCUMENT", title: `${row.docType?.label ?? "Document"} added for you`,
+      description: row.fileName, status: null, createdAt: row.createdAt,
     }];
   });
 };
@@ -107,6 +129,7 @@ const STUDENT_NOTIFICATIONS: Record<string, [UpdateType, string]> = {
   "admission.flight_ticket_updated": ["FLIGHT", "Flight details updated"],
   "admission.flight_ticket_uploaded": ["FLIGHT", "Flight ticket available"],
   "student.batch_updated": ["BATCH", "Batch updated"],
+  "documents.verification_done": ["DOCUMENT", "Document Verification Done"],
 };
 const messageSchema = z.object({ message: z.string(), status: z.string().optional() });
 
@@ -133,7 +156,8 @@ export const listStudentUpdates = (organizationId: string, userId: string) =>
       applicationUpdates(tx, organizationId, studentId),
       postedUpdates(tx, organizationId, studentId),
       paymentProofUpdates(tx, organizationId, studentId),
-      documentUpdates(tx, organizationId, studentId),
+      verificationUpdates(tx, organizationId, studentId),
+      letterUpdates(tx, organizationId, studentId),
       notificationUpdates(tx, organizationId, userId),
     ]);
     const updates = groups.flat()

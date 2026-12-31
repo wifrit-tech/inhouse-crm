@@ -213,6 +213,21 @@ enum DocumentKind {
   TRANSLATION
 }
 
+/// Where a document stands in the two verifications.
+enum StudentDocumentVerification {
+  PENDING_V1
+  REJECTED_V1
+  PENDING_V2
+  REJECTED_V2
+  VERIFIED
+}
+
+enum StudentDocumentAction {
+  UPLOADED
+  APPROVED
+  REJECTED
+}
+
 enum StudentDocumentStorageProvider {
   LOCAL
   CLOUDINARY
@@ -340,6 +355,7 @@ model Organization {
   agentStudentImportRows                AgentStudentImportRow[]
   agentStudentDuplicateReviews           AgentStudentDuplicateReview[]
   studentDocuments                      StudentDocument[]
+  studentDocumentEvents                 StudentDocumentEvent[]
   payments                              Payment[]
   paymentProofs                         PaymentProof[]
   paymentVerifications                  PaymentVerification[]
@@ -548,6 +564,7 @@ model User {
   agentAssignmentCancellationActors          Student[]                             @relation("AgentStudentAssignmentCancelledBy")
   reviewedStudentDocuments                  StudentDocument[]                     @relation("StudentDocumentReviewedBy")
   uploadedStudentDocuments                  StudentDocument[]                     @relation("StudentDocumentUploadedBy")
+  studentDocumentEvents                     StudentDocumentEvent[]                @relation("StudentDocumentEventActor")
   verifiedPayments                          Payment[]                             @relation("PaymentVerifiedBy")
   uploadedPaymentProofs                     PaymentProof[]                        @relation("PaymentProofUploader")
   paymentVerifications                      PaymentVerification[]                 @relation("PaymentVerificationDecider")
@@ -1792,6 +1809,7 @@ model Student {
   agentCountrySnapshot  Country?             @relation("AgentStudentCountrySnapshot", fields: [agentCountryIdSnapshot], references: [id], onDelete: Restrict)
   agentCollegeSnapshot  College?             @relation("AgentStudentCollegeSnapshot", fields: [agentCollegeIdSnapshot, organizationId], references: [id, organizationId], onDelete: Restrict)
   documents             StudentDocument[]
+  documentEvents        StudentDocumentEvent[]
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
   paymentLinks          PaymentLink[]
@@ -1841,6 +1859,10 @@ model StudentDocument {
   remarks                String?
   rejectReason           String?
   uploadedById           String?
+  /// Empty for admission letters that staff uploaded, because nobody verifies them.
+  verification           StudentDocumentVerification?
+  /// Set when a newer file took its place. The current file of a type has none.
+  replacedAt             DateTime?
   createdAt              DateTime                       @default(now())
   updatedAt              DateTime                       @updatedAt
   organization           Organization                   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1850,10 +1872,35 @@ model StudentDocument {
   translationStatus      LookupValue?                   @relation("StudentDocumentTranslationStatus", fields: [translationStatusId, organizationId], references: [id, organizationId], onDelete: Restrict)
   reviewedBy             User?                          @relation("StudentDocumentReviewedBy", fields: [reviewedById, organizationId], references: [id, organizationId], onDelete: Restrict)
   uploadedBy             User?                          @relation("StudentDocumentUploadedBy", fields: [uploadedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  events                 StudentDocumentEvent[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, docTypeId, kind, version], map: "StudentDocument_organizationId_studentId_docTypeId_kind_version")
   @@index([organizationId, studentId, statusId])
+  @@index([organizationId, verification, createdAt])
+}
+
+/// Every upload and decision, for the history. Rows are never changed or deleted.
+model StudentDocumentEvent {
+  id             String                @id @default(cuid())
+  organizationId String
+  studentId      String
+  documentId     String
+  action         StudentDocumentAction
+  /// 1 or 2. Empty for an upload.
+  level          Int?
+  /// The reason of a rejection, which the student sees, or a note for staff on an approval.
+  remarks        String?
+  actorId        String?
+  createdAt      DateTime              @default(now())
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student               @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  document       StudentDocument       @relation(fields: [documentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  actor          User?                 @relation("StudentDocumentEventActor", fields: [actorId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, studentId, createdAt])
+  @@index([organizationId, documentId, level])
 }
 
 model Payment {

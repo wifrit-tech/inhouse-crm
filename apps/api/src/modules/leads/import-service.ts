@@ -23,6 +23,10 @@ import {
   type Prisma as PrismaTypes,
 } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { ApiError } from "../../lib/errors.js";
+import { RESTRICTED_DOCUMENT_TYPES } from "@crm/shared";
+import { canViewHivReports } from "../documents/access.js";
+import { documentLocked, findRejected, isDoubleUpload, recordUpload, startVerification } from "../documents/history.js";
 import {
   createLeadInTransaction,
   findLeadDuplicateIds,
@@ -1787,6 +1791,7 @@ export const uploadStudentDocument = async (
   _mimeType: string,
 ) => {
   let uploadedAsset: CloudinaryDocumentMetadata | null = null;
+  const canViewHiv = await canViewHivReports(actor.organizationId, actor.userId, false);
   try {
     return await tenantTransaction(actor.organizationId, async (tx) => {
     // Verify the student exists and belongs to this organization
@@ -1805,16 +1810,18 @@ export const uploadStudentDocument = async (
     const sourceFile = await readLegacyStudentDocumentForImport(fileKey, actor.organizationId, student.id);
     if (!sourceFile) throw new LeadApiError(400, "INVALID_FILE_KEY", "The uploaded file does not belong to this student or could not be safely read.");
 
-    // Determine status - default to "PENDING" verification status
-    // LookupValue for StudentDocumentStatus - query by organization only
-    const defaultStatus = await tx.lookupValue.findFirst({
-      where: {
-        organizationId: actor.organizationId,
-      },
-      select: { id: true },
+    const docType = await tx.lookupValue.findFirst({
+      where: { id: docTypeId, organizationId: actor.organizationId, category: "student_document_type", isActive: true },
+      select: { code: true },
     });
-
-    const statusId = defaultStatus?.id;
+    // Without the permission, an HIV Report is the same as a type that does not exist.
+    if (!docType || (RESTRICTED_DOCUMENT_TYPES.includes(docType.code) && !canViewHiv))
+      throw new LeadApiError(400, "VALIDATION_ERROR", "The document type is invalid.");
+    // An admission letter from staff is not a document to verify.
+    const verified = docType.code !== "ADMISSION_LETTER";
+    const place = { organizationId: actor.organizationId, studentId: student.id, docTypeId, kind };
+    if (verified) await findRejected(tx, place);
+    const latest = await tx.studentDocument.findFirst({ where: place, orderBy: { version: "desc" }, select: { version: true } });
 
     // Create the StudentDocument record
     const documentId = randomUUID();
@@ -1827,6 +1834,7 @@ export const uploadStudentDocument = async (
       extension: sourceFile.extension,
     });
     uploadedAsset = asset;
+    const verification = verified ? await startVerification(tx, place) : {};
     const newDocument = await tx.studentDocument.create({
       data: {
         id: documentId,
@@ -1834,12 +1842,13 @@ export const uploadStudentDocument = async (
         studentId,
         docTypeId,
         kind,
-        version: 1,
+        version: (latest?.version ?? 0) + 1,
         fileKey: null,
         ...asset,
         fileName,
         mimeType: sourceFile.mimeType,
-        statusId,
+        uploadedById: actor.userId,
+        ...verification,
       },
       select: {
         id: true,
@@ -1852,6 +1861,9 @@ export const uploadStudentDocument = async (
       },
     });
 
+    if (verified)
+      await recordUpload(tx, { organizationId: actor.organizationId, studentId: student.id, documentId, typeCode: docType.code, actorId: actor.userId });
+
     return {
       success: true,
       message: "Document upload record created successfully",
@@ -1863,6 +1875,8 @@ export const uploadStudentDocument = async (
   } catch (error) {
     const assetToCleanup = uploadedAsset as CloudinaryDocumentMetadata | null;
     if (assetToCleanup) await destroyCloudinaryStudentDocument(assetToCleanup.cloudinaryPublicId, assetToCleanup.cloudinaryResourceType);
+    const refused = isDoubleUpload(error) ? documentLocked() : error;
+    if (refused instanceof ApiError) throw new LeadApiError(refused.status, refused.reason, refused.message);
     throw error;
   }
 };

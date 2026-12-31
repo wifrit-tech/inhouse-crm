@@ -51,6 +51,50 @@ export const getUserEffectivePermissionScope = async (
   });
 };
 
+/**
+ * Which of these users hold every permission, and whether one of them covers only their own records. The rule for one
+ * permission is the one of `getUserEffectivePermissionScope`, but all users are read at once.
+ */
+export const findPermissionHolders = async (
+  db: Pick<import("../../generated/prisma/client.js").PrismaClient, "user" | "roleGrant">,
+  organizationId: string,
+  users: import("../../generated/prisma/client.js").Prisma.UserWhereInput,
+  permissions: readonly string[],
+) => {
+  const wanted = { in: [...permissions] };
+  const [rows, grants] = await Promise.all([
+    db.user.findMany({
+      where: { AND: [users, { organizationId, status: "ACTIVE", deletedAt: null, role: { not: "STUDENT" } }] },
+      select: {
+        id: true,
+        role: true,
+        permissionMode: true,
+        customPermissions: { where: { permissionId: wanted }, select: { permissionId: true, effect: true } },
+        customRole: { select: { active: true, grants: { where: { permission: wanted }, select: { permission: true, scope: true } } } },
+      },
+    }),
+    db.roleGrant.findMany({ where: { organizationId, permission: wanted }, select: { role: true, permission: true, scope: true } }),
+  ]);
+  return rows.flatMap((user): Array<{ id: string; role: string; ownOnly: boolean }> => {
+    if (user.role === "CRM_ORGANIZATION_ADMIN") return [{ id: user.id, role: user.role, ownOnly: false }];
+    const scopes = permissions.map((permission): PermissionScope => {
+      const effect = user.customPermissions.find(({ permissionId }) => permissionId === permission)?.effect;
+      if (effect === "DENY") return "NONE";
+      if (effect === "ALLOW") return "ALL";
+      const granted = user.customRole?.active
+        ? user.customRole.grants.find((grant) => grant.permission === permission)
+        : grants.find((grant) => grant.role === user.role && grant.permission === permission);
+      return effectiveUserPermissionScope({
+        permission,
+        mode: user.permissionMode,
+        selected: user.customPermissions.map(({ permissionId }) => permissionId),
+        departmentScope: granted?.scope ?? "NONE",
+      });
+    });
+    return scopes.includes("NONE") ? [] : [{ id: user.id, role: user.role, ownOnly: scopes.includes("SELF") }];
+  });
+};
+
 export type EffectivePermission = {
   permission: string;
   scope: PermissionScope;

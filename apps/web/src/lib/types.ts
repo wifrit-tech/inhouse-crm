@@ -1,3 +1,5 @@
+import type { DocumentVerification, VerificationLevel } from "@crm/shared/document-steps";
+
 export type WorkspaceType = "SAAS" | "INTERNAL";
 
 export interface OrgSummary {
@@ -268,6 +270,12 @@ export interface StudentDocument {
   docType?: { id?: string; code?: string; name?: string; label?: string } | string | null;
   status?: { code?: string; label?: string } | string | null;
   rejectReason?: string | null;
+  /** Where the two verifications stand. Empty for an admission letter from staff. */
+  verification?: DocumentVerification | null;
+  /** The level that rejected the file. */
+  rejectedLevel?: VerificationLevel | null;
+  /** When a newer file took its place. */
+  replacedAt?: string | null;
   reason?: string | null;
   fileUrl?: string | null;
   uploadedAt?: string;
@@ -383,6 +391,8 @@ export interface StudentUpdateItem {
   status: string | null;
   createdAt: string;
   unread: boolean;
+  /** A page of the student portal. */
+  link?: string;
 }
 
 export interface BatchRecord {

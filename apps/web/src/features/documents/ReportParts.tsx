@@ -16,26 +16,3 @@ export function CountMark({ value, tone }: { value: number; tone: "amber" | "ros
     </span>
   );
 }
-
-export interface Segment { label: string; value: number; className: string }
-
-/** Parts of a whole in one bar. The numbers are in the legend below it, so the colours are never the only sign. */
-export function SegmentBar({ segments, total, label }: { segments: Segment[]; total: number; label: string }) {
-  return (
-    <div>
-      <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-slate-50" role="img" aria-label={`${label}: ${segments.map((item) => `${item.label} ${item.value}`).join(", ")}`}>
-        {segments.filter(({ value }) => value > 0).map((item) => (
-          <div key={item.label} title={`${item.label}: ${share(item.value, total)}`} className={cn("min-w-1", item.className)} style={{ flexGrow: item.value, flexBasis: 0 }} />
-        ))}
-      </div>
-      <ul className="mt-3 grid grid-cols-3 gap-3">
-        {segments.map((item) => (
-          <li key={item.label} className="min-w-0">
-            <p className="flex items-center gap-1.5 text-xs text-ink-secondary"><span className={cn("h-2 w-2 shrink-0 rounded-full", item.className)} aria-hidden />{item.label}</p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">{item.value} <span className="font-normal text-ink-muted">{percent(item.value, total)}%</span></p>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}

@@ -9,7 +9,7 @@ Files made on demand (registration letter PDF, lead export and import report CSV
 ## 2. Who can use it
 The authenticated student can upload and view their own documents. Student staff access is limited to an organization administrator or the counsellor assigned to that student. Every request is scoped to the authenticated organization.
 
-In INTERNAL workspaces, staff with `documents:read` also reach these files through the Documents module, limited to their own students or branches. See [Documents](documents.md). `documents:manage` opens both the upload in the table below and Verify in that module.
+In INTERNAL workspaces, staff with `documents:read`, `documents:verify-1` or `documents:verify-2` also reach these files through the Documents module, limited to their own students or branches. See [Documents](documents.md). `documents:manage` opens only the upload in the table below. HIV Reports need `documents:view-hiv` on every staff route.
 
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |
@@ -27,7 +27,7 @@ Upload multipart form data with a `file` field (and existing document fields). T
 - Student document size limit is 200 KiB (204,800 bytes). Payment proofs are limited to 2 MB, and staff uploads (admission letters, invitation, visa and ticket files) to 5 MB. All staff uploads use the same allowlist and signature check.
 - App previews are available only for PDF, JPG, and PNG. DOC/DOCX display “This document cannot be previewed in the app.” No conversion or external viewer is used.
 - Preview response MIME type comes from the verified file signature and includes `Content-Disposition: inline`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store`.
-- A student can upload a new version of any document type at any stage, including after approval. The new version starts as `UPLOADED`; earlier versions and files are kept.
+- A student can upload a document only when it is missing or rejected. Otherwise the API answers 409 `DOCUMENT_LOCKED`. The new version starts in Verification 1; earlier versions and files are kept. The staff upload follows the same rule, except for admission letters, which are not verified.
 - Legacy files are not rewritten or removed. Preview serving does not apply the new upload size limit, so existing files over 200 KB remain available.
 - New student-uploaded documents use the API-only `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CLOUDINARY_FOLDER` settings. The API validates this configuration before listening and fails startup with a clear message if it is missing or invalid. Use separate Cloudinary credentials and a separate folder prefix per deployment (for example `crm/dev` and `crm/prod`); there is never a local-storage fallback. Do not configure these values in the web app. `.env.example` already contains placeholders for all four settings.
 - Cloudinary assets use `type: authenticated`; JPG/PNG use resource type `image`, and PDF/DOC/DOCX use `raw`. Generated public IDs include the configured folder, organization, student, and document IDs; they never include the original filename. The database records provider, Cloudinary public ID, resource type, format, size, and checksum, or the local file key for legacy/local records. A database constraint ensures each provider has its required location fields.
@@ -93,6 +93,7 @@ The command uses the database chosen by `NODE_ENV`, like the API. Code from befo
 7. Before production deployment, configure production-only credentials and a separate folder such as `crm/prod`; verify upload, inline preview, expiry, and denied access with real Cloudinary credentials. No production files were inspected, moved, or deleted; persistent-disk status is unknown.
 
 ## 11. Change history
+- 2026-12-31: A document can be uploaded again only after a rejection, and each new file goes through two verifications. See [Documents](documents.md).
 - 2026-12-27: Payment proofs, admission letters, invitation, visa and ticket files are now stored privately in Cloudinary instead of on the API server. Admission letters uploaded from the Students page are now checked by file type. Added a migration command with a dry run for older local files. No schema change.
 - 2026-12-26: Removed the rule that a document could be replaced only after rejection.
 - 2026-12-17: Superseded new student-document local storage with private Cloudinary storage, retaining LOCAL legacy serving and unchanged payment-proof/admission-letter storage. Added Cloudinary metadata and migration, tenant-scoped inline preview, and safe conversion of the legacy lead-import fileKey path.

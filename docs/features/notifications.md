@@ -25,6 +25,8 @@ Any staff account can access only notifications addressed to their user ID in th
 - A lead reminder (`lead.reminder`, INTERNAL only) is sent once to the person who added it and once to the active employee the lead is assigned to when it falls due. The same person gets it only once. It is sent within about 15 seconds of its time, and the bell shows it at its next refresh, up to 15 seconds later. The message holds the lead's name and the note.
 - Unread lead reminders also show as a toast at the top right, up to three with a count of the rest. A toast stays until it is closed, and closing it marks the reminder as read. Someone who signs in after the time still sees it. Toasts come from the latest 50 notifications.
 
+- Document verification (INTERNAL only): `documents.waiting_1` and `documents.waiting_2` tell everyone who can verify that level and reaches the student, except the person who caused it. There is one unread alert per student and level. `documents.rejected` tells the assigned counsellor. None of them reaches somebody who may not know about an HIV Report. Students see decisions in Updates.
+
 ## 6. Error cases
 | Code | Meaning | What to do |
 |---|---|---|
@@ -47,6 +49,7 @@ Organization and user IDs come from the authenticated session. Messages contain 
 Run `npm test --workspace=apps/api` after the test database guard passes. Verify own-only notification listing and update scoping. In browser, check the bell and unread count on the staff, Accounts and Admission screens, mark a notification as read, and verify the count decreases.
 
 ## 11. Change history
+- 2026-12-31: Added the document verification alerts.
 - 2026-12-29: Lead reminders also go to the assigned employee and show as a toast.
 - 2026-12-29: Added `lead.reminder`.
 - 2026-12-28: Added `admission.application_available` for eligible officers and `student.batch_updated`. Students still have no bell; their Updates page shows a fixed list of types.

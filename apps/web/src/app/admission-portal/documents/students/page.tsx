@@ -1,5 +1,6 @@
-import { DocumentStudentList } from "@/features/documents/DocumentStudentList";
+import { redirect } from "next/navigation";
 
+/** The list of students moved to the reports. */
 export default function AdmissionDocumentStudentsPage() {
-  return <DocumentStudentList />;
+  redirect("/admission-portal/documents/reports/students");
 }

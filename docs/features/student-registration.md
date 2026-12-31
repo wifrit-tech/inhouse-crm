@@ -5,7 +5,7 @@
 The employee Students API lists registered students with registration timestamps and Active/Cancelled status. The Internal CRM Students page supports name, phone, and Student ID search, pagination, and a staff detail view. Registration time comes from `Student.createdAt` and is displayed in IST. Course is read from the linked Lead; missing values display as an em dash. Staff can cancel an unpaid registration with a required reason. Only an organization administrator can cancel one that has payments. Organization administrators can restore a cancelled registration. Cancellation preserves the student and all related records.
 
 ## 2. Who can use it
-Only authenticated employees in an INTERNAL workspace may access the staff Students API. Organization administrators can manage students in their organization. Counsellors need `students:read` to view students, and `students:write` to cancel a registration, review documents or upload an admission letter. With either permission they still reach only students whose lead is assigned to them. Only organization administrators can restore registrations.
+Only authenticated employees in an INTERNAL workspace may access the staff Students API. Organization administrators can manage students in their organization. Counsellors need `students:read` to view students, and `students:write` to cancel a registration or upload an admission letter. With either permission they still reach only students whose lead is assigned to them. Only organization administrators can restore registrations.
 
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |
@@ -15,7 +15,7 @@ Only authenticated employees in an INTERNAL workspace may access the staff Stude
 | GET | `/api/organization/students/:studentId/documents/:documentId/file` | Organization admin, or assigned counsellor with `students:read` | No | Preview a same-tenant document after current assignment authorization |
 | POST | `/api/organization/students/:studentId/cancel-registration` | Organization admin, or assigned counsellor with `students:write` | Yes | Cancel a registration; requires a reason. A paid one needs the organization admin and `confirmPaid` |
 | POST | `/api/organization/students/:studentId/restore-registration` | Organization admin | Yes | Restore a cancelled registration |
-| PATCH | `/api/organization/students/:studentId/documents/:documentId/review` | Assigned counsellor with `students:write` | Yes | Verify or reject a document |
+| PATCH | `/api/organization/students/:studentId/documents/:documentId/review` | Assigned counsellor with `students:write` | Yes | Closed. Answers 410, because documents are checked in [Verification 1 and 2](documents.md) |
 | POST | `/api/organization/students/:studentId/admission-letter` | Organization admin, or assigned counsellor with `students:write` | Yes | Upload an admission letter |
 
 ## 4. Request / Response examples

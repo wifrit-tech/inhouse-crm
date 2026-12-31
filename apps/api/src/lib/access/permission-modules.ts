@@ -6,12 +6,13 @@ import {
 } from "../workspace-modules.js";
 
 const BATCH_ACTIONS: ReadonlySet<string> = new Set(BATCH_ACTION_PERMISSIONS);
+const DOCUMENT_ACTIONS: ReadonlySet<string> = new Set(["documents:export", "documents:verify-1", "documents:verify-2", "documents:view-hiv"]);
 
 export const PERMISSION_MODULES: Readonly<Record<string, WorkspaceModule>> =
   Object.fromEntries(
     CRM_PERMISSIONS.map((permission) => [
       permission,
-      permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || permission === "documents:export" || permission === "admission-cell:read" || BATCH_ACTIONS.has(permission)
+      permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || DOCUMENT_ACTIONS.has(permission) || permission === "admission-cell:read" || BATCH_ACTIONS.has(permission)
         ? "study_abroad"
         : permission.startsWith("payments:") || permission.startsWith("consultancy:") || permission.startsWith("student:updates:")
           ? "study_abroad"

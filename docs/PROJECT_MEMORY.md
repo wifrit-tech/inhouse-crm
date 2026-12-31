@@ -65,12 +65,16 @@
 - Ledgers and bank accounts are added by the Admin and never written in code or a migration. Razorpay stays in environment settings only.
 - `20261229210000_consultancy` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on the five tables) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code. `crm_dev` also has one made-up ledger, "Razorpay Test (Sample)", which must never reach the live database.
 
-## Documents (verifying soft copies)
-- INTERNAL only, in `apps/api/src/modules/documents`. See `docs/features/documents.md`. The steps and the codes that count as verified are only in `packages/shared/src/document-steps.ts`.
-- Use `documentUser()` in every route and `reachableStudents` or `documentStudentWhere` for every student: Admin all, counsellor or SELF scope own students, everybody else their branches. The two are the same rule in Prisma and SQL, so change both together. A new route also goes into `admission-role-boundary.ts` and the table in `documents.integration.test.ts`.
-- `newestDocuments` (SQL) and `currentDocuments` (TypeScript) decide which file of a type counts. Do not write the "no file" condition with NOT IN or NOT EXISTS: with 5,000 students it ran for more than 4 seconds.
-- `documents:manage` also opens `POST /api/crm/leads/students/document`.
+## Documents (two-level verification of soft copies)
+- INTERNAL only, in `apps/api/src/modules/documents`. See `docs/features/documents.md`. The required and restricted types, the statuses and the overall status are only in `packages/shared/src/document-steps.ts`. The overall status has the same rule in SQL (`overallStatus` in `progress.ts`), so change both together.
+- `StudentDocument.verification` is the truth. `statusId` only follows it for older screens. Null means the file is not verified (admission letters from staff). Every upload goes through `findRejected`, `startVerification` and `recordUpload` in `history.ts`, and every decision through `decideDocument`. `StudentDocumentEvent` is insert-only.
+- Every staff query that reads `StudentDocument` must add `exceptRestricted(canViewHiv)`, so HIV Reports stay hidden without `documents:view-hiv`.
+- Use `documentStaff()` in every route (`documentUser()` is for the Admission Cell) and `reachableStudents` or `documentStudentWhere` for every student: Admin all, counsellor or SELF scope own students, everybody else their branches. The two are the same rule in Prisma and SQL, so change both together. A new route also goes into `admission-role-boundary.ts` and the table in `documents.integration.test.ts`.
+- The current file of a type is the one without `replacedAt`; a partial unique index keeps it to one. Do not write the "no file" condition with NOT IN or NOT EXISTS: with 5,000 students it ran for more than 4 seconds.
+- Verification 1 and 2 list students, not documents (since 2026-12-31): `readLevelStudents` in `level-students.ts`. The student status is `studentLevelStatusOf` in `document-steps.ts`, with the same rule in SQL in `tabCondition`, so change both together. In Verification 2 nobody is Approved until every required document passed Verification 1.
+- `documents:manage` opens only `POST /api/crm/leads/students/document`. Verifying needs `documents:verify-1` or `documents:verify-2`, and each works without `documents:read`.
 - `20261230120000_documents_export_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database.
+- `20261231120000_two_level_document_verification`: applied to `crm_permissions_test` and local `crm_dev` on 2026-12-31, not to the live database. On live, count the documents that move to Pending V2 first, and run `ANALYZE` on both tables afterwards: right after a bulk load the level lists ran for more than 90 seconds until the statistics were fresh.
 - Hard Copy and Visa / Apostille are not built. Do not guess their pages; the owner will send screenshots.
 
 ## Admission Cell (1st and 2nd College Apply)

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { DocumentsHome } from "@/features/documents/DocumentsHome";
 
 export default function AdmissionDocumentsPage() {
-  redirect("/admission-portal/documents/students");
+  return <DocumentsHome />;
 }

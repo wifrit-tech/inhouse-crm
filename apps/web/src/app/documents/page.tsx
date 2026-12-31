@@ -1,5 +1,10 @@
-import { redirect } from "next/navigation";
+import { AppShell } from "@/components/layout/AppShell";
+import { DocumentsHome } from "@/features/documents/DocumentsHome";
 
 export default function DocumentsPage() {
-  redirect("/documents/students");
+  return (
+    <AppShell>
+      <DocumentsHome />
+    </AppShell>
+  );
 }

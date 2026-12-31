@@ -1,31 +1,50 @@
 "use client";
 
 import React, { useState } from "react";
+import type { VerificationLevel } from "@crm/shared/document-steps";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { errorText } from "@/features/batches/types";
-import { documentsApi, type StudentFile } from "./types";
+import { ApiError } from "@/lib/api-client";
+import { documentsApi } from "./types";
 
-export function ReviewModal({ studentId, file, onClose, onSaved }: { studentId: string; file: StudentFile; onClose: () => void; onSaved: () => void }) {
+export interface Review {
+  level: VerificationLevel;
+  decision: "APPROVED" | "REJECTED";
+  documentId: string;
+  /** Such as "Passport Front". */
+  name: string;
+  student: string;
+}
+
+/** Confirms one decision of one level. A rejection needs a reason. */
+export function ReviewModal({ review, onClose, onSaved }: { review: Review; onClose: () => void; onSaved: () => void }) {
+  const { level, decision, documentId, name, student } = review;
   const toast = useToast();
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState<"VERIFIED" | "REJECTED" | null>(null);
+  const [saving, setSaving] = useState(false);
+  const rejecting = decision === "REJECTED";
 
-  const save = async (decision: "VERIFIED" | "REJECTED") => {
+  const save = async () => {
     const note = remarks.trim();
-    if (decision === "REJECTED" && !note) return setError("Write the reason. The student will see it.");
-    setSaving(decision);
+    if (rejecting && !note) return setError("Write the reason. The student will see it.");
+    setSaving(true);
     try {
-      await documentsApi.review(studentId, file.id, { decision, ...(note ? { remarks: note } : {}) });
-      toast.success(decision === "VERIFIED" ? "Document verified" : "Document rejected");
+      await documentsApi.decide(level, documentId, { decision, ...(note ? { remarks: note } : {}) });
+      toast.success(rejecting ? "Document rejected" : level === 1 ? "Approved. It is now in Verification 2" : "Document verified");
       onSaved();
       onClose();
     } catch (failure) {
       toast.error("The decision was not saved", errorText(failure));
-      setSaving(null);
+      setSaving(false);
+      // Somebody else decided it, or a newer file came. The page then shows the state of now.
+      if (failure instanceof ApiError && failure.status === 409) {
+        onSaved();
+        onClose();
+      }
     }
   };
 
@@ -33,23 +52,23 @@ export function ReviewModal({ studentId, file, onClose, onSaved }: { studentId: 
     <Modal
       open
       size="sm"
-      title={`Verify ${file.name}`}
-      subtitle={file.fileName}
+      title={`${rejecting ? "Reject" : "Approve"} ${name}`}
+      subtitle={`${student} · Verification ${level}`}
       onClose={() => !saving && onClose()}
       footer={
         <>
-          <Button variant="danger" loading={saving === "REJECTED"} disabled={Boolean(saving)} onClick={() => void save("REJECTED")}>Reject</Button>
-          <Button loading={saving === "VERIFIED"} disabled={Boolean(saving)} onClick={() => void save("VERIFIED")}>Verify</Button>
+          <Button variant="secondary" disabled={saving} onClick={onClose}>Back</Button>
+          <Button variant={rejecting ? "danger" : "primary"} loading={saving} onClick={() => void save()}>{rejecting ? "Reject" : "Approve"}</Button>
         </>
       }
     >
       <Textarea
-        label="Remarks"
-        aria-label="Remarks"
+        label={rejecting ? "Reason" : "Note (optional)"}
+        required={rejecting}
         maxLength={1000}
         value={remarks}
         error={error}
-        hint="Required to reject. The student sees the reason of a rejection."
+        hint={rejecting ? "The student sees this reason and can upload the document again." : "Only staff see this note."}
         onChange={(event) => {
           setRemarks(event.target.value);
           setError("");

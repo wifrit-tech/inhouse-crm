@@ -42,14 +42,17 @@ const isAdmissionBatchApiAllowed = (method: string, path: string) => {
 };
 
 /**
- * The Documents module. As with batches, passing here gives no access: each route needs documents:read, and shows only
- * students of the employee's own branches.
+ * The Documents module. As with batches, passing here gives no access: each route needs its own documents
+ * permission, and shows only students of the employee's own branches.
  */
 const isAdmissionDocumentApiAllowed = (method: string, path: string) => {
   const base = "/api/organization/documents";
-  if (method === "GET") return [`${base}/reference-data`, `${base}/students`, `${base}/export/students`, `${base}/reports/steps`, `${base}/reports/documents`].includes(path)
+  if (method === "GET") return [`${base}/reference-data`, `${base}/students`, `${base}/export/students`, `${base}/export/documents`, `${base}/reports/documents`].includes(path)
+    || /^\/api\/organization\/documents\/(reports\/)?verification\/[12]$/.test(path)
+    || /^\/api\/organization\/documents\/verification\/[12]\/students\/[^/]+$/.test(path)
+    || /^\/api\/organization\/documents\/export\/verification-[12]$/.test(path)
     || /^\/api\/organization\/documents\/students\/[^/]+(\/files\/[^/]+)?$/.test(path);
-  return method === "PATCH" && /^\/api\/organization\/documents\/students\/[^/]+\/files\/[^/]+\/review$/.test(path);
+  return method === "PATCH" && /^\/api\/organization\/documents\/verification\/[12]\/[^/]+$/.test(path);
 };
 
 /** The Admission Cell lists. Each route needs admission-cell:read, and shows only applications the employee can also open. */

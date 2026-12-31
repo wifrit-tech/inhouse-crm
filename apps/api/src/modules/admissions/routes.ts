@@ -25,6 +25,8 @@ import {
 import { paymentsRouter } from "../payments/routes.js";
 import { registerAdmissionApplicationMutationRoutes } from "./application-mutation-routes.js";
 import { admissionEmployee, asyncRoute, organizationAdmin } from "./route-support.js";
+import { canViewHivReports, exceptRestricted } from "../documents/access.js";
+import { reviewMoved } from "../documents/history.js";
 
 export const admissionRouter = Router();
 export const accountPaymentRouter = paymentsRouter;
@@ -70,7 +72,7 @@ admissionRouter.get(
   withTenant("applications:read"),
   asyncRoute(async (req, res) => {
     const a = await admissionEmployee(req);
-    const data = await admissionPortalOverview({ organizationId: a.organizationId, userId: a.userId });
+    const data = await admissionPortalOverview({ organizationId: a.organizationId, userId: a.userId, canViewHiv: await canViewHivReports(a.organizationId, a.userId, a.isAdmin) });
     sendResponse(res, 200, "Admission portal overview retrieved.", data);
   }),
 );
@@ -86,6 +88,7 @@ admissionRouter.get(
     const data = await listAdmissionPortalApplications({
       organizationId: a.organizationId,
       userId: a.userId,
+      canViewHiv: await canViewHivReports(a.organizationId, a.userId, a.isAdmin),
       search: parsed.data.search,
       collegeId: parsed.data.collegeId,
       statusCode: parsed.data.status,
@@ -108,12 +111,14 @@ admissionRouter.get(
     const a = await admissionEmployee(req);
     const assigned = await listAssignedAdmissionApplicationsForStudent(a.organizationId, a.userId, String(req.params.studentId));
     if (!assigned.length) throw new ApiError(404, "NOT_FOUND", "Student application not found.");
+    const canViewHiv = await canViewHivReports(a.organizationId, a.userId, a.isAdmin);
     const applications = (await Promise.all(assigned.map(({ id }) => getAdmissionApplication({
       organizationId: a.organizationId,
       userId: a.userId,
       isAdmin: false,
       canAssign: false,
       canUpdateAssignedCollege: false,
+      canViewHiv,
       applicationId: id,
     })))).filter((application): application is NonNullable<typeof application> => Boolean(application));
     if (!applications.length) throw new ApiError(404, "NOT_FOUND", "Student application not found.");
@@ -281,6 +286,7 @@ admissionRouter.get(
       isAdmin: a.isAdmin,
       canAssign: a.canAssign,
       canUpdateAssignedCollege: a.canUpdateAssignedCollege,
+      canViewHiv: await canViewHivReports(a.organizationId, a.userId, a.isAdmin),
       applicationId: String(req.params.applicationId),
     });
     if (!application)
@@ -480,6 +486,7 @@ admissionRouter.get(
         id: String(req.params.documentId),
         organizationId: a.organizationId,
         studentId: application.studentId,
+        ...exceptRestricted(await canViewHivReports(a.organizationId, a.userId, a.isAdmin)),
       },
       select: {
         storageProvider: true,
@@ -497,151 +504,9 @@ admissionRouter.get(
 admissionRouter.patch(
   "/applications/:applicationId/documents/:documentId/review",
   withTenant(["applications:manage", "students:write"]),
-  asyncRoute(async (req, res) => {
-    const a = await admissionEmployee(req, true);
-    const parsed = z
-      .object({
-        status: z.enum([
-          "UNDER_REVIEW",
-          "APPROVED",
-          "REJECTED",
-          "RE_UPLOAD_REQUIRED",
-        ]),
-        reason: z.string().trim().max(2000).optional(),
-      })
-      .strict()
-      .safeParse(req.body);
-    if (!parsed.success)
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "Choose a document status and provide a reason when rejecting or requesting re-upload.",
-      );
-    if (
-      ["REJECTED", "RE_UPLOAD_REQUIRED"].includes(parsed.data.status) &&
-      !parsed.data.reason?.trim()
-    )
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "Choose a document status and provide a reason when rejecting or requesting re-upload.",
-      );
-    const application = await tenantPrisma.collegeApplication.findFirst({
-      where: {
-        id: String(req.params.applicationId),
-        organizationId: a.organizationId,
-        withdrawnAt: null,
-      },
-      select: { id: true, studentId: true },
-    });
-    if (!application)
-      throw new ApiError(404, "NOT_FOUND", "Application not found.");
-    const result = await tenantTransaction(a.organizationId, async (tx) => {
-      const accessible = await tx.collegeApplication.findFirst({
-        where: {
-          ...buildAdmissionApplicationUpdateWhere({
-            organizationId: a.organizationId,
-            userId: a.userId,
-            isAdmin: a.isAdmin,
-            canAssign: a.canAssign,
-            canUpdateAssignedCollege: a.canUpdateAssignedCollege,
-          }),
-          id: application.id,
-        },
-        select: { id: true },
-      });
-      if (!accessible)
-        throw new ApiError(
-          403,
-          "FORBIDDEN",
-          "You must be assigned to this application and have access to its college to review documents.",
-        );
-      const document = await tx.studentDocument.findFirst({
-        where: {
-          id: String(req.params.documentId),
-          organizationId: a.organizationId,
-          studentId: application.studentId,
-        },
-        select: {
-          id: true,
-          status: { select: { code: true } },
-          student: {
-            select: { userId: true, lead: { select: { assignedToId: true } } },
-          },
-        },
-      });
-      if (!document)
-        throw new ApiError(404, "NOT_FOUND", "Document not found.");
-      const status = await tx.lookupValue.findFirst({
-        where: {
-          organizationId: a.organizationId,
-          category: "student_document_status",
-          code: parsed.data.status,
-          isActive: true,
-        },
-        select: { id: true, code: true, label: true },
-      });
-      if (!status)
-        throw new ApiError(
-          409,
-          "CONFIGURATION_ERROR",
-          `Document status ${parsed.data.status} is not configured for this organization.`,
-        );
-      await tx.studentDocument.update({
-        where: { id: document.id, organizationId: a.organizationId },
-        data: {
-          statusId: status.id,
-          reviewedById: a.userId,
-          reviewedAt: new Date(),
-          rejectReason: ["REJECTED", "RE_UPLOAD_REQUIRED"].includes(status.code)
-            ? parsed.data.reason!.trim()
-            : null,
-          remarks: parsed.data.reason?.trim() ?? null,
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          organizationId: a.organizationId,
-          actorUserId: a.userId,
-          action: "admission.student_document_reviewed",
-          recordType: "StudentDocument",
-          recordId: document.id,
-          metadata: {
-            from: document.status?.code ?? null,
-            to: status.code,
-            reason: parsed.data.reason?.trim() ?? null,
-            applicationId: application.id,
-          },
-        },
-      });
-      const recipients = [
-        document.student.userId,
-        document.student.lead?.assignedToId,
-      ];
-      if (recipients.some(Boolean))
-        await tx.notification.createMany({
-          data: [
-            ...new Set(recipients.filter((id): id is string => Boolean(id))),
-          ].map((userId) => ({
-            organizationId: a.organizationId,
-            userId,
-            type: "admission.student_document_reviewed",
-            payload: {
-              applicationId: application.id,
-              documentId: document.id,
-              status: status.code,
-              reason: parsed.data.reason?.trim() ?? "",
-              message: `A student document was marked ${status.label}.${parsed.data.reason?.trim() ? ` Reason: ${parsed.data.reason.trim()}` : ""}`,
-            },
-          })),
-        });
-      return {
-        id: document.id,
-        status: { code: status.code, label: status.label },
-        reason: parsed.data.reason?.trim() ?? null,
-      };
-    });
-    sendResponse(res, 200, "Student document review saved.", result);
+  asyncRoute(async (req) => {
+    await admissionEmployee(req, true);
+    throw reviewMoved();
   }),
 );
 

@@ -22,6 +22,8 @@ import {
 } from "../payments/link-service.js";
 import { readRegistrationFee, toPublicFee } from "../payments/registration-fee.js";
 import { batchAdmin } from "../batches/routes.js";
+import { canViewHivReports, exceptRestricted } from "../documents/access.js";
+import { reviewMoved } from "../documents/history.js";
 import { setStudentBatch, studentBatchSchema } from "../batches/service.js";
 import {
   internalCollegeCreateSchema,
@@ -370,6 +372,7 @@ studentStaffRouter.get(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await allowed(req, "students:read");
+    const canViewHiv = await canViewHivReports(a.organizationId, a.userId, a.role === "CRM_ORGANIZATION_ADMIN");
     const student = await tenantPrisma.student.findFirst({
       where: studentWhere(
         a.organizationId,
@@ -399,6 +402,7 @@ studentStaffRouter.get(
         branch: { select: { branchName: true } },
         user: { select: { email: true } },
         documents: {
+          where: exceptRestricted(canViewHiv),
           orderBy: { createdAt: "desc" },
           select: {
             id: true,
@@ -406,6 +410,8 @@ studentStaffRouter.get(
             version: true,
             createdAt: true,
             rejectReason: true,
+            verification: true,
+            replacedAt: true,
             docType: { select: { code: true, label: true, isRequired: true } },
             status: { select: { code: true, label: true } },
           },
@@ -445,83 +451,9 @@ studentStaffRouter.put(
 studentStaffRouter.patch(
   "/:studentId/documents/:documentId/review",
   withTenant(),
-  asyncRoute(async (req, res) => {
-    const a = await allowed(req, "students:write");
-    if (a.role !== "COUNSELLOR")
-      throw new ApiError(
-        403,
-        "FORBIDDEN",
-        "Only the assigned counsellor can review documents.",
-      );
-    const body = z
-      .object({
-        decision: z.enum(["VERIFIED", "REJECTED"]),
-        reason: z.string().trim().max(1000).optional(),
-      })
-      .safeParse(req.body);
-    if (
-      !body.success ||
-      (body.data.decision === "REJECTED" && !body.data.reason)
-    )
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "Provide a reason when rejecting a document.",
-      );
-    const result = await tenantTransaction(a.organizationId, async (tx) => {
-      const student = await tx.student.findFirst({
-        where: studentWhere(
-          a.organizationId,
-          a.userId,
-          a.role,
-          String(req.params.studentId),
-        ),
-        select: { id: true },
-      });
-      if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-      const doc = await tx.studentDocument.findFirst({
-        where: {
-          id: String(req.params.documentId),
-          organizationId: a.organizationId,
-          studentId: student.id,
-        },
-        select: { id: true },
-      });
-      if (!doc) throw new ApiError(404, "NOT_FOUND", "Document not found.");
-      const status = await tx.lookupValue.findFirst({
-        where: {
-          organizationId: a.organizationId,
-          category: "student_document_status",
-          code: body.data.decision,
-        },
-        select: { id: true },
-      });
-      if (!status)
-        throw new ApiError(
-          500,
-          "CONFIGURATION_ERROR",
-          "Document statuses are not configured.",
-        );
-      return tx.studentDocument.update({
-        where: { id: doc.id, organizationId: a.organizationId },
-        data: {
-          statusId: status.id,
-          reviewedById: a.userId,
-          reviewedAt: new Date(),
-          rejectReason:
-            body.data.decision === "REJECTED" ? body.data.reason!.trim() : null,
-          remarks:
-            body.data.decision === "REJECTED" ? body.data.reason!.trim() : null,
-        },
-        select: {
-          id: true,
-          status: { select: { label: true } },
-          rejectReason: true,
-          reviewedAt: true,
-        },
-      });
-    });
-    sendResponse(res, 200, "Document review saved.", result);
+  asyncRoute(async (req) => {
+    await allowed(req, "students:write");
+    throw reviewMoved();
   }),
 );
 studentStaffRouter.get(
@@ -536,6 +468,7 @@ studentStaffRouter.get(
         organizationId: a.organizationId,
         studentId,
         student: studentWhere(a.organizationId, a.userId, a.role),
+        ...exceptRestricted(await canViewHivReports(a.organizationId, a.userId, a.role === "CRM_ORGANIZATION_ADMIN")),
       },
       select: {
         storageProvider: true,

@@ -22,6 +22,7 @@ const [
   { studentStaffRouter },
   { documentRouter },
   { admissionCellRouter },
+  { studentRouter },
 ] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../middleware/admission-role-boundary.js"),
@@ -31,6 +32,7 @@ const [
   import("../student/staff-routes.js"),
   import("../documents/routes.js"),
   import("../admission-cell/routes.js"),
+  import("../student/routes.js"),
 ]);
 const client = new PrismaClient({
   adapter: new PrismaPg({ connectionString: databaseUrl }),
@@ -95,6 +97,7 @@ app.use("/api/organization/consultancy", consultancyRouter);
 app.use("/api/organization/students", studentStaffRouter);
 app.use("/api/organization/documents", documentRouter);
 app.use("/api/organization/admission-cell", admissionCellRouter);
+app.use("/api/student", studentRouter);
 app.use(errorHandler);
 const server = app.listen(0);
 const address = server.address();
@@ -405,6 +408,7 @@ after(async () => {
         "paymentAttempt",
         "paymentReceivingAccount",
         "payment",
+        "studentDocumentEvent",
         "studentDocument",
         "lookupValue",
         "collegeApplication",

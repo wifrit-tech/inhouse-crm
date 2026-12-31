@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentBadge } from "@/features/documents/VerificationBadge";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, Plane, RefreshCw, Upload } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -8,7 +9,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DateInput } from "@/components/ui/DateInput";
-import { Input, Select, Textarea } from "@/components/ui/Input";
+import { Input, Select } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
@@ -112,9 +113,6 @@ export function ApplicationDrawer({
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replaceCollegeId, setReplaceCollegeId] = useState("");
 
-  // Doc review state
-  const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
-
   // Exam state
   const [examStatus, setExamStatus] = useState("PENDING");
   const [examTypeId, setExamTypeId] = useState("");
@@ -122,7 +120,6 @@ export function ApplicationDrawer({
   const [examAt, setExamAt] = useState("");
   const [examResult, setExamResult] = useState("");
   const [examRemarks, setExamRemarks] = useState("");
-  const [reviewingId, setReviewingId] = useState("");
 
   // Visa & Invitation state
   const [visaStatus, setVisaStatus] = useState("PENDING");
@@ -222,29 +219,6 @@ export function ApplicationDrawer({
       toast.error("Status update failed", err instanceof Error ? err.message : "Error");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const reviewDoc = async (doc: StudentDocument, decision: string) => {
-    if (!app) return;
-    const reason = (reviewReasons[doc.id] || "").trim();
-    if ((decision === "REJECTED" || decision === "RE_UPLOAD_REQUIRED") && !reason) {
-      toast.error("Reason is required", "Please provide a reason before rejecting or requesting re-upload.");
-      return;
-    }
-    setReviewingId(doc.id);
-    try {
-      await admissionsApi.reviewDocument(app.id, doc.id, {
-        status: decision,
-        ...(reason ? { reason } : {}),
-      });
-      toast.success("Document decision saved");
-      void reload();
-      onChanged();
-    } catch (err) {
-      toast.error("Review failed", err instanceof Error ? err.message : "Error");
-    } finally {
-      setReviewingId("");
     }
   };
 
@@ -570,11 +544,11 @@ export function ApplicationDrawer({
 
             {tab === "documents" && (
               <div className="space-y-3">
+                <p className="text-xs text-ink-muted">Documents are checked under Documents, in Verification 1 and 2.</p>
                 {docGroups.length === 0 ? (
                   <p className="py-8 text-center text-xs text-ink-muted">No documents uploaded yet.</p>
                 ) : (
                   docGroups.map(({ latest: doc, older }) => {
-                    const st = typeof doc.status === "string" ? doc.status : doc.status?.code || doc.status?.label;
                     const typeName = typeof doc.docType === "string" ? doc.docType : doc.docType?.label || doc.docType?.name;
                     return (
                       <div key={doc.id} className="rounded-xl border border-borderline p-4 space-y-3">
@@ -592,7 +566,7 @@ export function ApplicationDrawer({
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <StatusBadge status={st} />
+                            <DocumentBadge document={doc} />
                             <a
                               href={doc.fileUrl || `/api/organization/admissions/applications/${app.id}/documents/${doc.id}/file`}
                               onClick={async (e) => {
@@ -609,25 +583,6 @@ export function ApplicationDrawer({
                             </a>
                           </div>
                         </div>
-                        <Textarea
-                          placeholder="Reason / remarks (required for Reject or Re-upload)…"
-                          className="min-h-[56px]"
-                          value={reviewReasons[doc.id] || ""}
-                          onChange={(e) =>
-                            setReviewReasons((prev) => ({ ...prev, [doc.id]: e.target.value }))
-                          }
-                        />
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="soft" loading={reviewingId === doc.id} onClick={() => reviewDoc(doc, "APPROVED")}>
-                            Approve
-                          </Button>
-                          <Button size="sm" variant="secondary" disabled={reviewingId === doc.id} onClick={() => reviewDoc(doc, "RE_UPLOAD_REQUIRED")}>
-                            Request Re-upload
-                          </Button>
-                          <Button size="sm" variant="danger" disabled={reviewingId === doc.id} onClick={() => reviewDoc(doc, "REJECTED")}>
-                            Reject
-                          </Button>
-                        </div>
                         {older.length > 0 && (
                           <details className="border-t border-borderline pt-3 text-xs text-ink-secondary">
                             <summary className="cursor-pointer font-medium">Older versions ({older.length})</summary>
@@ -636,7 +591,7 @@ export function ApplicationDrawer({
                                 <li key={old.id} className="flex flex-wrap items-center justify-between gap-2">
                                   <span>{old.fileName || "Document"}{old.createdAt ? ` · ${formatDateTime(old.createdAt)}` : ""}</span>
                                   <span className="flex items-center gap-2">
-                                    <StatusBadge status={old.status} />
+                                    <DocumentBadge document={old} />
                                     <button type="button" className="font-medium text-brand hover:underline" onClick={() => void previewFile(old.fileUrl || `/api/organization/admissions/applications/${app.id}/documents/${old.id}/file`)}>Preview</button>
                                   </span>
                                 </li>

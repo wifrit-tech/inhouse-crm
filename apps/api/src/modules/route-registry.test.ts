@@ -464,14 +464,23 @@ test("the Documents module exposes only its approved routes", () => {
   assert.deepEqual(
     routeRegistry(documentRouter as unknown as RouterLike, "/api/organization/documents"),
     [
+      "GET /api/organization/documents/export/documents",
       "GET /api/organization/documents/export/students",
+      "GET /api/organization/documents/export/verification-1",
+      "GET /api/organization/documents/export/verification-2",
       "GET /api/organization/documents/reference-data",
       "GET /api/organization/documents/reports/documents",
-      "GET /api/organization/documents/reports/steps",
+      "GET /api/organization/documents/reports/verification/1",
+      "GET /api/organization/documents/reports/verification/2",
       "GET /api/organization/documents/students",
       "GET /api/organization/documents/students/:studentId",
       "GET /api/organization/documents/students/:studentId/files/:documentId",
-      "PATCH /api/organization/documents/students/:studentId/files/:documentId/review",
+      "GET /api/organization/documents/verification/1",
+      "GET /api/organization/documents/verification/1/students/:studentId",
+      "GET /api/organization/documents/verification/2",
+      "GET /api/organization/documents/verification/2/students/:studentId",
+      "PATCH /api/organization/documents/verification/1/:documentId",
+      "PATCH /api/organization/documents/verification/2/:documentId",
     ].sort(),
   );
 });

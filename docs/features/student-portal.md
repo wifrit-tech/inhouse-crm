@@ -33,6 +33,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - The unread count uses `Student.updatesSeenAt`, which only moves forward. Opening the page marks updates as seen; new ones stay highlighted until the student leaves.
 - `payments[].remarks` is returned only for rejected payments, because other remarks are Accounts' own notes.
 - Document types are returned from tenant lookup configuration; unavailable types are not fabricated.
+- File Upload shows Upload for a missing document and Re-upload, with the level and the reason, for a rejected one. A document that is being checked or is verified has no upload button. An update about a rejection opens this page at that document (`?document=<type ID>`). Required documents are those in `packages/shared/src/document-steps.ts`.
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file an amount of at least ₹0.01, a UTR and the payment date.
 - Saving the registration form opens the Payment section of the dashboard. Registration receipts are sent there; the receipt popup is for the Remaining Fee only.

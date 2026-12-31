@@ -1,99 +1,80 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { FileCheck2 } from "lucide-react";
-import { DOCUMENT_PROGRESS_STATUSES, DOCUMENT_STEPS, type DocumentProgressStatus, type DocumentStepId } from "@crm/shared/document-steps";
+import { DOCUMENT_STATUS_LABELS, DOCUMENT_STATUSES, LEVEL_STATUS_LABELS, levelStatusOf, OVERALL_STATUS_LABELS, VERIFICATION_LEVELS, type DocumentStatus } from "@crm/shared/document-steps";
 import { useAuth } from "@/components/AuthProvider";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Card } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
 import { DataTable } from "@/components/ui/DataTable";
-import { Input, Select } from "@/components/ui/Input";
-import { MultiSelect } from "@/components/ui/MultiSelect";
 import { Pagination } from "@/components/ui/Pagination";
 import { BatchTableToolbar, type BatchColumn } from "@/features/batches/BatchTableToolbar";
 import { numberColumn } from "@/features/batches/columns";
-import { useBatchList } from "@/features/batches/hooks";
 import { personColumns, text } from "@/features/consultancy/columns";
-import type { BatchQuery } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { canUseDocuments } from "@/lib/nav-access";
-import { forgetList, rememberedList, rememberList } from "./list-return";
+import { FilterCard } from "./DocumentFilters";
 import { documentsBase } from "./nav";
-import { ProgressBar } from "./ProgressBar";
-import { documentsApi, PROGRESS_STATUS, type DocumentStudent } from "./types";
-import { useDocumentBranches } from "./useDocumentData";
+import { documentsApi, LEVEL_TONE, OVERALL_TONE, type DocumentStudent, type DocumentType } from "./types";
+import { useDocumentReference } from "./useDocumentData";
+import { emptyText, useDocumentList } from "./useDocumentList";
 
-const COLUMNS: BatchColumn<DocumentStudent>[] = [
-  { ...personColumns.registeredAt, header: "Date" },
-  personColumns.counsellor,
-  { ...personColumns.source, header: "Source" },
-  personColumns.branch,
+/** One document of a student: what each level decided. */
+function BothLevels({ status }: { status: DocumentStatus }) {
+  if (status === "NOT_UPLOADED") return <Badge>{DOCUMENT_STATUS_LABELS[status]}</Badge>;
+  return (
+    <span className="flex flex-col items-start gap-1">
+      {VERIFICATION_LEVELS.map((level) => {
+        const decided = levelStatusOf(level, status);
+        return decided && <Badge key={level} tone={LEVEL_TONE[decided]}>V{level} {LEVEL_STATUS_LABELS[decided]}</Badge>;
+      })}
+    </span>
+  );
+}
+
+const FIRST: BatchColumn<DocumentStudent>[] = [
+  personColumns.registeredAt,
   personColumns.registrationId,
   personColumns.fullName,
-  personColumns.fatherName,
   personColumns.phone,
-  personColumns.country,
-  { key: "college", header: "College", sortKey: "college", render: (r) => <span className="line-clamp-2 min-w-32">{text(r.college)}</span> },
-  {
-    key: "uploaded",
-    header: "File Upload Status",
-    sortKey: "uploaded",
-    render: ({ progress }) => <ProgressBar tone="brand" value={progress.uploaded} total={progress.required} label={`${progress.uploaded}/${progress.required} Files`} />,
-  },
-  {
-    key: "verified",
-    header: "Verified",
-    sortKey: "verified",
-    render: ({ progress, status }) => (
-      <ProgressBar tone="emerald" value={progress.verified} total={progress.required} label={`${PROGRESS_STATUS[status].label} (${progress.verified}/${progress.required})`} />
-    ),
-  },
+  { key: "course", header: "Course", sortKey: "course", render: (r) => text(r.course) },
+  { key: "batch", header: "Batch", render: (r) => text(r.batch) },
+  personColumns.branch,
+  personColumns.counsellor,
+  { key: "overall", header: "Overall Status", sortKey: "overall", render: (r) => <Badge tone={OVERALL_TONE[r.overall]}>{OVERALL_STATUS_LABELS[r.overall]}</Badge> },
 ];
-const STATUS_OPTIONS = DOCUMENT_PROGRESS_STATUSES.map((value) => ({ value, label: PROGRESS_STATUS[value].label }));
+const typeColumn = ({ id, label }: DocumentType): BatchColumn<DocumentStudent> => ({ key: id, header: label, render: (r) => <BothLevels status={r.documents[id] ?? "NOT_UPLOADED"} /> });
 
-/** Verifying Step 1 and 2, and All Student List when there is no step. Give it a key, so that each list starts with its own filters. */
-export function DocumentStudentList({ step }: { step?: DocumentStepId }) {
-  const auth = useAuth(), pathname = usePathname(), base = documentsBase(pathname);
-  const userId = auth.session?.user.id;
-  // After Back from File Verify, the list opens as it was left.
-  const [start] = useState(() => rememberedList(pathname, userId));
-  useEffect(forgetList, []);
-  const index = DOCUMENT_STEPS.findIndex(({ id }) => id === step);
-  const branches = useDocumentBranches();
-  const [status, setStatus] = useState<DocumentProgressStatus | "">(start?.status ?? "");
-  const [failed, setFailed] = useState(false);
-  const [hidden, setHidden] = useState<string[]>(start?.hidden ?? []);
-
-  const fetchPage = useCallback(async (query: BatchQuery) => {
-    try {
-      const reply = await documentsApi.students({ ...query, step, status });
-      setFailed(false);
-      return reply;
-    } catch (error) {
-      setFailed(true);
-      throw error;
-    }
-  }, [status, step]);
-  const list = useBatchList<DocumentStudent>(fetchPage, true, start);
-  const { filters, setFilters } = list;
+/** Student-wise report: every active student with each document and the overall status. */
+export function DocumentStudentList() {
+  const auth = useAuth(), base = documentsBase(usePathname()), reference = useDocumentReference();
+  // The document-wise report opens this list for one document and one status.
+  const params = useSearchParams(), typeId = params.get("type"), documentStatus = params.get("documentStatus") ?? "";
+  const list = useDocumentList<DocumentStudent>(documentsApi.students, {
+    typeIds: typeId ? [typeId] : [],
+    documentStatus: DOCUMENT_STATUSES.some((status) => status === documentStatus) ? documentStatus : "",
+  });
+  const { typeIds } = list.filterProps.extra;
+  const types = typeIds.length ? reference.types.filter(({ id }) => typeIds.includes(id)) : reference.types;
 
   const columns: BatchColumn<DocumentStudent>[] = [
     numberColumn(list.page, list.pageSize),
-    ...COLUMNS,
+    ...FIRST,
+    ...types.map(typeColumn),
     {
       key: "actions",
       header: "Actions",
       fixed: true,
       render: (r) => (
         <Link
-          href={`${base}/students/${encodeURIComponent(r.studentId)}${step ? `?from=${step}` : ""}`}
-          onClick={() => userId && rememberList(pathname, userId, { filters, sort: list.sort, page: list.page, pageSize: list.pageSize, status, hidden })}
-          aria-label={`File Verify: ${r.fullName}`}
+          href={`${base}/students/${encodeURIComponent(r.studentId)}`}
+          onClick={list.remember}
+          aria-label={`Open the documents of ${r.fullName}`}
           className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-100 bg-brand-soft px-3 text-xs font-medium text-brand hover:bg-indigo-100"
         >
-          <FileCheck2 className="h-3.5 w-3.5" /> File Verify
+          <FileCheck2 className="h-3.5 w-3.5" /> Open
         </Link>
       ),
     },
@@ -101,55 +82,25 @@ export function DocumentStudentList({ step }: { step?: DocumentStepId }) {
 
   return (
     <>
-      <PageHeader
-        title={index < 0 ? "All Student List" : `Verifying ${DOCUMENT_STEPS[index]!.label}`}
-        subtitle={
-          index < 0
-            ? "Every active student, with the documents of all steps."
-            : index === 0
-              ? "Check the documents that students have uploaded."
-              : `Students whose documents of ${DOCUMENT_STEPS.slice(0, index).map(({ label }) => label).join(" and ")} are all verified.`
-        }
-      />
-      <Card className="mb-4 grid gap-3 p-4 sm:grid-cols-3">
-        <MultiSelect label="Branch" placeholder="All branches" options={branches} values={filters.branchIds} onChange={(branchIds) => setFilters({ ...filters, branchIds })} />
-        <Select
-          label="Status"
-          placeholder="All statuses"
-          options={STATUS_OPTIONS}
-          value={status}
-          onChange={(event) => {
-            setStatus(event.target.value as DocumentProgressStatus | "");
-            list.setPage(1);
-          }}
-        />
-        <Input
-          label="Search"
-          type="search"
-          maxLength={100}
-          placeholder="Name, father name, student ID or mobile"
-          value={filters.search}
-          onChange={(event) => setFilters({ ...filters, search: event.target.value })}
-        />
-      </Card>
+      <PageHeader title="Student-wise Report" subtitle="Every active student, with what each verification decided. Only the required documents count for the overall status." />
+      <FilterCard reference={reference} {...list.filterProps} dates="Registered" statuses />
       <BatchTableToolbar
-        exportFile={{ name: step ? `documents-${step}` : "documents-all-students", path: documentsApi.exportPath }}
+        exportFile={{ name: "documents-student-wise", path: documentsApi.studentExportPath }}
         columns={columns}
-        hidden={hidden}
-        onHidden={setHidden}
-        conditions={{ ...list.conditions, step, status }}
+        hidden={list.hidden}
+        onHidden={list.setHidden}
+        conditions={list.conditions}
         total={list.total}
-        canExport={canUseDocuments(auth, "documents:export")}
+        canExport={canUseDocuments(auth, "documents:read", "documents:export")}
       />
       <DataTable
-        columns={columns.filter(({ key }) => !hidden.includes(key)).map((column) => ({ ...column, className: cn("px-2.5", column.className) }))}
+        columns={columns.filter(({ key }) => !list.hidden.includes(key)).map((column) => ({ ...column, className: cn("px-2.5", column.className) }))}
         rows={list.rows}
         rowKey={({ studentId }) => studentId}
         loading={list.loading}
         sort={list.sort}
         onSort={list.toggleSort}
-        emptyTitle={failed ? "The list could not be loaded" : "No students found"}
-        emptyDescription={failed ? "Check your connection. The list tries again on its own every few seconds." : "Change the filters and try again."}
+        {...emptyText(list.failed, "students")}
       />
       <Pagination page={list.page} pageSize={list.pageSize} total={list.total} onPage={list.setPage} onPageSize={list.setPageSize} />
     </>

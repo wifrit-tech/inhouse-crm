@@ -40,10 +40,12 @@ test("Clash Leads permission is available only to INTERNAL workspaces", () => {
   );
 });
 
-test("Documents export permission is available only to INTERNAL workspaces", () => {
-  assert.equal(CRM_PERMISSIONS.includes("documents:export"), true);
-  assert.equal(isPermissionEnabledForWorkspace("INTERNAL", "documents:export"), true);
-  assert.equal(isPermissionEnabledForWorkspace("SAAS", "documents:export"), false);
+test("Documents export, verification and HIV permissions are available only to INTERNAL workspaces", () => {
+  for (const permission of ["documents:export", "documents:verify-1", "documents:verify-2", "documents:view-hiv"] as const) {
+    assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);
+  }
 });
 
 test("Admission Cell permission is available only to INTERNAL workspaces", () => {
