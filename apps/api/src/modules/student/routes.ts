@@ -6,9 +6,14 @@ import { withTenant } from "../../middleware/with-tenant.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { checkOwnPaymentLink } from "../payments/link-service.js";
+import { checkPayment, getRegistrationPayment, reportFailure, retryPayment, startPayment } from "../payments/attempt-service.js";
+import { findAttemptQr, submitAttemptProof } from "../payments/attempt-proof.js";
+import { addPaymentProof } from "./payment-proof.js";
 import * as service from "./service.js";
+import { inRupees, REGISTRATION_FEE } from "../payments/registration-fee.js";
 import {
   getParsedStudentDocument,
+  MAX_PAYMENT_PROOF_BYTES,
   parseSingleFile,
   parseStudentDocumentUpload,
 } from "./upload.js";
@@ -338,7 +343,7 @@ studentRouter.post(
       paymentProof: true,
     });
     const { organizationId, userId } = actor(req);
-    const payment = await service.addPaymentProof(
+    const payment = await addPaymentProof(
       organizationId,
       userId,
       upload,
@@ -368,6 +373,86 @@ studentRouter.post(
     requireInternalWorkspace(req);
     const { organizationId, userId } = actor(req);
     sendResponse(res, 200, "Payment status checked.", await checkOwnPaymentLink(organizationId, userId));
+  }),
+);
+
+/** The registration fee, in one or more parts. The student only names the amount; the server chooses the account. */
+studentRouter.get(
+  "/me/registration-payment",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    sendResponse(res, 200, "Registration fee retrieved.", await getRegistrationPayment(actor(req)));
+  }),
+);
+
+studentRouter.post(
+  "/me/registration-payment",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = z.object({ amount: z.number().min(1).max(REGISTRATION_FEE).multipleOf(0.01) }).strict().safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", `Enter an amount from ₹1 to ${inRupees(REGISTRATION_FEE)}, with at most two decimals.`);
+    sendResponse(res, 201, "Payment started.", await startPayment(actor(req), parsed.data.amount));
+  }),
+);
+
+studentRouter.post(
+  "/me/registration-payment/:attemptId/retry",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = z.object({ option: z.enum(["SAME", "OTHER"]) }).strict().safeParse(req.body);
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "Choose the same account or another account.");
+    sendResponse(res, 201, "Payment started again.", await retryPayment(actor(req), String(req.params.attemptId), parsed.data.option));
+  }),
+);
+
+studentRouter.post(
+  "/me/registration-payment/:attemptId/fail",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const parsed = z.object({ reason: z.string().trim().max(300).default("") }).strict().safeParse(req.body ?? {});
+    if (!parsed.success)
+      throw new ApiError(400, "VALIDATION_ERROR", "Describe what went wrong in up to 300 characters.");
+    sendResponse(res, 200, "Payment updated.", await reportFailure(actor(req), String(req.params.attemptId), parsed.data.reason));
+  }),
+);
+
+/** The result always comes from Razorpay's own record, never from the browser. */
+studentRouter.post(
+  "/me/registration-payment/:attemptId/check",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    sendResponse(res, 200, "Payment status checked.", await checkPayment(actor(req), String(req.params.attemptId)));
+  }),
+);
+
+studentRouter.post(
+  "/me/registration-payment/:attemptId/proof",
+  withTenant(),
+  paymentCheckLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    const upload = await parseSingleFile(req, { maxBytes: MAX_PAYMENT_PROOF_BYTES, paymentProof: true });
+    sendResponse(res, 201, "Payment details sent to Accounts.", await submitAttemptProof(actor(req), String(req.params.attemptId), upload));
+  }),
+);
+
+studentRouter.get(
+  "/me/registration-payment/:attemptId/qr",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    await sendStoredFile(res, await findAttemptQr(actor(req), String(req.params.attemptId)));
   }),
 );
 

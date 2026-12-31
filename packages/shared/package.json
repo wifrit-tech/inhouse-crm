@@ -8,7 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./roles": "./src/roles.ts",
-    "./password": "./src/password.ts"
+    "./password": "./src/password.ts",
+    "./ist": "./src/ist.ts",
+    "./document-steps": "./src/document-steps.ts"
   },
   "scripts": { "build": "tsc --noEmit", "lint": "tsc --noEmit" },
   "dependencies": { "zod": "^4.6.0" },

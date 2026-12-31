@@ -13,6 +13,8 @@ export const TENANT_SCOPED_MODELS = [
 /** Prisma models with organizationId that must execute in organization context. */
 export const ORGANIZATION_SCOPED_MODELS = [
   "User",
+  "EmployeePassword",
+  "OrganizationEmployeeNumberCounter",
   "RoleGrant",
   "Team",
   "TeamMember",
@@ -37,6 +39,8 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "StudentDocument",
   "Payment",
   "PaymentLink",
+  "PaymentReceivingAccount",
+  "PaymentAttempt",
   "CollegeApplication",
   "CollegeApplicationHistory",
   "CollegeApplicationAssignmentHistory",
@@ -54,6 +58,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "LeadImportJob",
   "LeadImportRow",
   "LeadClashAttempt",
+  "LeadReminder",
   "IntegrationAccount",
   "IntegrationConnection",
   "WebhookEvent",
@@ -68,6 +73,11 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "LeadAssignmentCursor",
   "FieldBinding",
   "YouTuber",
+  "ConsultancyAccount",
+  "ConsultancyLedger",
+  "ConsultancyEntry",
+  "ConsultancyRemark",
+  "ConsultancyReceiptCounter",
 ] as const;
 export const CRM_ROLES = [
   "CRM_ORGANIZATION_ADMIN",
@@ -113,6 +123,20 @@ export const BATCH_ACTION_PERMISSIONS = [
   "batches:apply",
   "batches:export",
 ] as const;
+/** Consultancy fees. Three pages, then the actions on them. INTERNAL workspaces only. */
+export const CONSULTANCY_PERMISSIONS = [
+  "consultancy:students",
+  "consultancy:receivables",
+  "consultancy:cancelled",
+  "consultancy:edit-fee",
+  "consultancy:remarks",
+  "consultancy:collect",
+  "consultancy:concession",
+  "consultancy:statement",
+  "consultancy:reverse",
+  "consultancy:export",
+  "consultancy:manage-ledgers",
+] as const;
 export const CRM_PERMISSIONS = [
   "leads:read",
   "branches:read",
@@ -154,9 +178,12 @@ export const CRM_PERMISSIONS = [
   "agents:manage",
   "documents:read",
   "documents:manage",
+  "documents:export",
+  "admission-cell:read",
   "batches:read",
   "batches:manage",
   ...BATCH_ACTION_PERMISSIONS,
+  ...CONSULTANCY_PERMISSIONS,
 ] as const;
 
 export type CrmPermission = (typeof CRM_PERMISSIONS)[number];

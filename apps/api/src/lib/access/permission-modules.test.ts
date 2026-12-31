@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BATCH_ACTION_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
 import {
   assertPermissionsEnabledForWorkspace,
   filterPermissionsForWorkspace,
@@ -41,9 +41,30 @@ test("Clash Leads permission is available only to INTERNAL workspaces", () => {
   );
 });
 
+test("Documents export permission is available only to INTERNAL workspaces", () => {
+  assert.equal(CRM_PERMISSIONS.includes("documents:export"), true);
+  assert.equal(isPermissionEnabledForWorkspace("INTERNAL", "documents:export"), true);
+  assert.equal(isPermissionEnabledForWorkspace("SAAS", "documents:export"), false);
+});
+
+test("Admission Cell permission is available only to INTERNAL workspaces", () => {
+  assert.equal(CRM_PERMISSIONS.includes("admission-cell:read"), true);
+  assert.equal(isPermissionEnabledForWorkspace("INTERNAL", "admission-cell:read"), true);
+  assert.equal(isPermissionEnabledForWorkspace("SAAS", "admission-cell:read"), false);
+});
+
 test("Batch actions are available only to INTERNAL workspaces", () => {
   assert.equal(BATCH_ACTION_PERMISSIONS.length, 7);
   for (const permission of BATCH_ACTION_PERMISSIONS) {
+    assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);
+  }
+});
+
+test("Consultancy permissions are available only to INTERNAL workspaces", () => {
+  assert.equal(CONSULTANCY_PERMISSIONS.length, 11);
+  for (const permission of CONSULTANCY_PERMISSIONS) {
     assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
     assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
     assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);

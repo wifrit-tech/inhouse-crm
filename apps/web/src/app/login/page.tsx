@@ -39,13 +39,8 @@ export default function LoginPage() {
         toast.warning("MFA code required", "Enter the 6-digit code from your authenticator app.");
         return;
       }
-      const loginUser = (res as { data?: { user?: { role?: string; mustChangePassword?: boolean } } })?.data?.user;
+      const loginUser = (res as { data?: { user?: { role?: string } } })?.data?.user;
       await refresh();
-      if (loginUser?.mustChangePassword) {
-        toast.warning("Password change required", "Set a new password to continue.");
-        router.push("/settings/security");
-        return;
-      }
       toast.success("Signed in successfully", "Session is now active.");
       router.push(loginUser?.role?.toUpperCase() === "STUDENT" ? "/student-portal" : loginUser?.role?.toUpperCase() === "ADMISSION" ? "/admission-portal" : loginUser?.role?.toUpperCase() === "ACCOUNTS" ? "/accounts-portal" : loginUser?.role?.toUpperCase() === "YOUTUBER" ? "/youtuber-portal" : "/");
     } catch (err) {
@@ -60,14 +55,9 @@ export default function LoginPage() {
     setMfaLoading(true);
     try {
       const mfaRes = await authApi.verifyMfa(mfaCode.trim());
-      const mfaUser = (mfaRes as { data?: { user?: { role?: string; mustChangePassword?: boolean } } })?.data?.user;
+      const mfaUser = (mfaRes as { data?: { user?: { role?: string } } })?.data?.user;
       await refresh();
       setMfaOpen(false);
-      if (mfaUser?.mustChangePassword) {
-        toast.warning("Password change required", "Set a new password to continue.");
-        router.push("/settings/security");
-        return;
-      }
       toast.success("MFA verified", "Welcome back to EduFlow CRM.");
       router.push(mfaUser?.role?.toUpperCase() === "STUDENT" ? "/student-portal" : mfaUser?.role?.toUpperCase() === "ADMISSION" ? "/admission-portal" : mfaUser?.role?.toUpperCase() === "ACCOUNTS" ? "/accounts-portal" : mfaUser?.role?.toUpperCase() === "YOUTUBER" ? "/youtuber-portal" : "/");
     } catch (err) {

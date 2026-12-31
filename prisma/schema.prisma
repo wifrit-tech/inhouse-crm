@@ -237,6 +237,23 @@ enum PaymentLinkStatus {
   REVIEW
 }
 
+enum PaymentAccountKind {
+  RAZORPAY
+  BANK
+}
+
+/// STARTED: shown where to pay. PROCESSING: Razorpay waits for the bank. SUBMITTED: Accounts must check the receipt.
+/// CLOSED: nothing was paid in time. REVIEW: money arrived that could not be counted.
+enum PaymentAttemptStatus {
+  STARTED
+  PROCESSING
+  SUBMITTED
+  PAID
+  FAILED
+  CLOSED
+  REVIEW
+}
+
 enum PaymentStatus {
   PENDING
   VERIFIED
@@ -295,6 +312,7 @@ model Organization {
   customRoles                           CustomRole[]
   branches                              Branch[]
   branchNumberCounter                   OrganizationBranchNumberCounter?
+  employeeNumberCounter                 OrganizationEmployeeNumberCounter?
   branchAreas                           BranchArea[]
   branchAreaValues                      BranchAreaValue[]
   branchLeadCursors                     BranchLeadAssignmentCursor[]
@@ -313,6 +331,7 @@ model Organization {
   integrationSyncLogs                   IntegrationSyncLog[]
   leadImportJobs                        LeadImportJob[]
   leadClashAttempts                     LeadClashAttempt[]
+  leadReminders                         LeadReminder[]
   notifications                         Notification[]
   webhookEvents                         WebhookEvent[]
   leadAssignmentCursor                  LeadAssignmentCursor?
@@ -329,6 +348,8 @@ model Organization {
   paymentProofs                         PaymentProof[]
   paymentVerifications                  PaymentVerification[]
   paymentLinks                          PaymentLink[]
+  paymentReceivingAccounts              PaymentReceivingAccount[]
+  paymentAttempts                       PaymentAttempt[]
   paymentLedgers                        PaymentLedger[]
   studentUpdates                        StudentUpdate[]
   collegeApplications                   CollegeApplication[]
@@ -336,8 +357,15 @@ model Organization {
   collegeApplicationAssignmentHistories CollegeApplicationAssignmentHistory[]
   documentMovements                     DocumentMovement[]
   documentTranslations                  DocumentTranslation[]
+  examBatches                           ExamBatch[]
+  examBatchStudents                     ExamBatchStudent[]
   batches                               Batch[]
   batchStudents                         BatchStudent[]
+  consultancyAccounts                   ConsultancyAccount[]
+  consultancyLedgers                    ConsultancyLedger[]
+  consultancyEntries                    ConsultancyEntry[]
+  consultancyRemarks                    ConsultancyRemark[]
+  consultancyReceiptCounter             ConsultancyReceiptCounter?
 
   @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
 }
@@ -356,6 +384,13 @@ model OrganizationBranchNumberCounter {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 }
 
+model OrganizationEmployeeNumberCounter {
+  organizationId     String       @id
+  nextEmployeeNumber Int
+  updatedAt          DateTime     @default(now()) @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
 model BranchLeadAssignmentCursor {
   organizationId     String
   branchId           String
@@ -364,6 +399,7 @@ model BranchLeadAssignmentCursor {
   organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   branch             Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
   lastAssignedUser   User? @relation(fields: [lastAssignedUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
   @@id([organizationId, branchId])
 }
 
@@ -380,6 +416,7 @@ model BranchArea {
   branch         Branch @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
   values         BranchAreaValue[]
   leads          Lead[]
+
   @@unique([id, organizationId])
   @@index([organizationId, branchId, isActive])
 }
@@ -396,6 +433,7 @@ model BranchAreaValue {
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   area           BranchArea @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
   @@unique([id, organizationId])
   @@index([organizationId, areaId, isActive])
 }
@@ -454,6 +492,11 @@ model User {
   passwordHash                              String?
   passwordSetAt                             DateTime?
   mustChangePassword                        Boolean                               @default(true)
+  /// Never reused. Set for staff of INTERNAL workspaces only.
+  employeeNumber                            Int?
+  designation                               String?                               @db.VarChar(120)
+  /// Set when an employee is deleted. The row stays, so their history keeps a name.
+  deletedAt                                 DateTime?
   role                                      Role                                  @default(SALES_REPRESENTATIVE)
   permissionMode                            UserPermissionMode                   @default(INHERIT)
   customRoleId                              String?
@@ -469,6 +512,7 @@ model User {
   mfaFactor                                 MfaFactor?
   temporaryPassword                         StudentTemporaryPassword?
   youTuberProfile                           YouTuber?
+  employeePassword                          EmployeePassword?
   recoveryCodes                             MfaRecoveryCode[]
   teamLinks                                 TeamMember[]
   leads                                     Lead[]                                @relation("LeadOwner")
@@ -499,6 +543,7 @@ model User {
   recordingEmployees                        CallRecording[]                       @relation("CallRecordingEmployee")
   createdLeadImports                        LeadImportJob[]                       @relation("LeadImportCreator")
   leadClashAttempts                         LeadClashAttempt[]                    @relation("LeadClashAttemptActor")
+  leadReminders                             LeadReminder[]                        @relation("LeadReminderCreator")
   createdAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportUploader")
   assignedAgentStudentImportBatches           AgentStudentImportBatch[]             @relation("AgentStudentImportDefaultAssignee")
   resolvedAgentStudentReviews                AgentStudentDuplicateReview[]         @relation("AgentStudentDuplicateReviewResolver")
@@ -527,8 +572,13 @@ model User {
   managedBatches                            Batch[]                               @relation("BatchManager")
   appliedDocumentTranslations               DocumentTranslation[]                 @relation("DocumentTranslationAppliedBy")
   receivedDocumentTranslations              DocumentTranslation[]                 @relation("DocumentTranslationReceivedBy")
+  createdExamBatches                        ExamBatch[]
+  consultancyEntries                        ConsultancyEntry[]                    @relation("ConsultancyEntryCreator")
+  consultancyChequeChanges                  ConsultancyEntry[]                    @relation("ConsultancyChequeStatusChanger")
+  consultancyRemarks                        ConsultancyRemark[]                   @relation("ConsultancyRemarkCreator")
 
   @@unique([id, organizationId])
+  @@unique([organizationId, employeeNumber])
   @@index([organizationId, role])
   @@index([organizationId, status])
   @@index([organizationId, customRoleId])
@@ -610,6 +660,17 @@ model StudentTemporaryPassword {
   organizationId String
   passwordCipher String
   expiresAt      DateTime
+  user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+/// Encrypted copy of an employee's password for the Organization Admin. INTERNAL workspaces only. Sign-in uses the hash.
+model EmployeePassword {
+  userId         String   @id
+  organizationId String
+  passwordCipher String
+  updatedAt      DateTime @default(now()) @updatedAt
   user           User     @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@unique([userId, organizationId])
@@ -750,6 +811,7 @@ model Lead {
   clashCount          Int                     @default(0)
   lastClashAt         DateTime?
   clashAttempts       LeadClashAttempt[]
+  reminders           LeadReminder[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, normalizedPhone])
@@ -766,6 +828,26 @@ model Lead {
   @@index([organizationId, nextFollowUpAt])
   @@index([organizationId, youTuberId])
   @@index([organizationId, lastClashAt])
+}
+
+/// A reminder on a lead for the employee who created it. INTERNAL workspaces only.
+model LeadReminder {
+  id             String       @id @default(cuid())
+  organizationId String
+  leadId         String
+  createdById    String
+  remindAt       DateTime
+  note           String?      @db.VarChar(500)
+  /// Empty until the creator has been notified, so a reminder is sent only once.
+  notifiedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Lead         @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy      User         @relation("LeadReminderCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, leadId, remindAt])
+  @@index([organizationId, notifiedAt, remindAt])
 }
 
 /// One blocked attempt to add a lead that already exists. Rows are never changed or removed.
@@ -1690,6 +1772,8 @@ model Student {
   hsMarks               Decimal?             @db.Decimal(6, 2)
   neetScore             Int?
   declarationAcceptedAt DateTime?
+  /// Set once, when the registration fee is complete. Admission, Batch and Consultancy open from it.
+  registrationCompletedAt      DateTime?
   dob                   DateTime?            @db.Date
   gender                String?
   phone                 String
@@ -1740,10 +1824,13 @@ model Student {
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
   paymentLinks          PaymentLink[]
+  paymentAttempts              PaymentAttempt[]
   studentUpdates        StudentUpdate[]
   applications          CollegeApplication[]
   movements             DocumentMovement[]
   batchLinks            BatchStudent[]
+  consultancyAccount    ConsultancyAccount?
+  consultancyRemarks    ConsultancyRemark[]
   agentStudentDuplicateReviews AgentStudentDuplicateReview[] @relation("AgentStudentDuplicateReviewStudent")
   agentStudentImportRows AgentStudentImportRow[] @relation("AgentStudentImportCreatedStudent")
 
@@ -1757,6 +1844,7 @@ model Student {
   @@index([organizationId, statusId])
   @@index([organizationId, agentId, agentAssignmentCancelledAt])
   @@index([organizationId, agentAdmissionAssigneeId, agentAssignmentCancelledAt])
+  @@index([organizationId, createdAt])
 }
 
 model StudentDocument {
@@ -1826,6 +1914,7 @@ model Payment {
   proofs          PaymentProof[]
   verifications   PaymentVerification[]
   paymentLink     PaymentLink?
+  paymentAttempt  PaymentAttempt?
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, stage, attemptNo])
@@ -1862,6 +1951,70 @@ model PaymentLink {
   @@unique([organizationId, studentId, stage], map: "PaymentLink_one_active_per_student_stage", where: raw("\"status\" IN ('CREATING', 'ACTIVE')"))
   @@index([organizationId, studentId, createdAt])
   @@index([organizationId, status, lastCheckedAt])
+}
+
+/// Where students pay the registration fee: the Razorpay account of the server settings, and bank or UPI accounts.
+model PaymentReceivingAccount {
+  id             String             @id @default(cuid())
+  organizationId String
+  kind           PaymentAccountKind
+  name           String             @db.VarChar(120)
+  accountHolder  String?            @db.VarChar(120)
+  bankName       String?            @db.VarChar(120)
+  accountNumber  String?            @db.VarChar(34)
+  ifsc           String?            @db.VarChar(11)
+  upiId          String?            @db.VarChar(120)
+  qrFileKey      String?
+  /// The most it may receive in one day, by the Indian calendar. Needed before it can be switched on.
+  dailyLimit     Decimal?           @db.Decimal(12, 2)
+  sortOrder      Int                @default(0)
+  isActive       Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  attempts       PaymentAttempt[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId], map: "PaymentReceivingAccount_one_razorpay", where: raw("\"kind\" = 'RAZORPAY'"))
+  @@index([organizationId, sortOrder])
+}
+
+/// One row for every attempt to pay the registration fee. crm_app cannot delete them.
+model PaymentAttempt {
+  id                String                  @id @default(cuid())
+  organizationId    String
+  studentId         String
+  /// Attempts for the same payment share it, so an account that failed is not offered again.
+  groupId           String
+  accountId         String
+  amount            Decimal                 @db.Decimal(12, 2)
+  status            PaymentAttemptStatus    @default(STARTED)
+  failReason        String?                 @db.VarChar(500)
+  reviewReason      String?                 @db.VarChar(60)
+  /// Trying the same account again uses the same order, which Razorpay lets a student pay only once.
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  reference         String?                 @db.VarChar(100)
+  paymentId         String?
+  /// The day in India whose account limit this amount uses once it is submitted or paid. Open attempts always count.
+  countedOn         DateTime                @db.Date
+  lastCheckedAt     DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  organization      Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student           Student                 @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  account           PaymentReceivingAccount @relation(fields: [accountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  payment           Payment?                @relation(fields: [paymentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([paymentId, organizationId])
+  @@unique([organizationId, studentId], map: "PaymentAttempt_one_open_per_student", where: raw("\"status\" IN ('STARTED', 'PROCESSING')"))
+  @@unique([razorpayOrderId], map: "PaymentAttempt_order_settled_once", where: raw("\"status\" IN ('PAID', 'REVIEW') AND \"razorpayOrderId\" IS NOT NULL"))
+  @@index([organizationId, studentId, createdAt])
+  @@index([organizationId, accountId, countedOn])
+  @@index([organizationId, status, lastCheckedAt])
+  @@index([organizationId, razorpayOrderId])
 }
 
 model PaymentProof {
@@ -1959,6 +2112,8 @@ model CollegeApplication {
   invitationFileKey  String?
   /// The date the student may enter the country.
   invitationEntryDate DateTime?                             @db.Date
+  /// The last day of the invitation.
+  invitationExpiryDate DateTime?                            @db.Date
   visaStatusId       String?
   visaFileKey        String?
   visaValidityDays   Int?
@@ -1980,6 +2135,7 @@ model CollegeApplication {
   studentUpdates     StudentUpdate[]
   assignmentHistory  CollegeApplicationAssignmentHistory[]
   translation        DocumentTranslation?
+  examBatches        ExamBatchStudent[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
@@ -2025,6 +2181,57 @@ model CollegeApplicationAssignmentHistory {
   @@unique([id, organizationId])
   @@index([organizationId, applicationId, createdAt])
   @@index([organizationId, newAssigneeId, createdAt])
+}
+
+enum ExamBatchType {
+  WRITTEN
+  INTERVIEW
+}
+
+enum ExamBatchResult {
+  PENDING
+  PASSED
+  FAILED
+}
+
+/// Students who sit the same written exam or interview at the same time.
+model ExamBatch {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String
+  type           ExamBatchType
+  examAt         DateTime
+  meetingUrl     String?
+  instructions   String?
+  createdById    String
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy      User               @relation(fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  students       ExamBatchStudent[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, examAt])
+}
+
+model ExamBatchStudent {
+  id               String             @id @default(cuid())
+  organizationId   String
+  examBatchId      String
+  applicationId    String
+  result           ExamBatchResult    @default(PENDING)
+  /// Both are cleared when the exam details change, because the student then needs a new message.
+  emailSentAt      DateTime?
+  whatsappOpenedAt DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  examBatch        ExamBatch          @relation(fields: [examBatchId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  application      CollegeApplication @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([examBatchId, applicationId])
+  @@index([organizationId, applicationId])
 }
 
 enum DocumentTranslationStatus {
@@ -2150,4 +2357,137 @@ model BatchStudent {
   @@unique([organizationId, batchId, studentId])
   @@index([organizationId, studentId, statusId])
   @@index([organizationId, batchId, cancelledAt])
+}
+
+enum ConsultancyEntryType {
+  FEE
+  PAYMENT
+  CONCESSION
+  REVERSAL
+}
+
+enum ConsultancyPaymentMode {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CHEQUE
+  CARD
+}
+
+/// One row per student, created when the total fee is first added.
+enum ConsultancyChequeStatus {
+  PENDING
+  CLEARED
+  BOUNCED
+}
+
+model ConsultancyAccount {
+  studentId       String             @id
+  organizationId  String
+  /// Includes the registration fee.
+  totalFee        Decimal            @db.Decimal(12, 2)
+  /// Payments that were not reversed. Registration money is not in here; it is read from Payment.
+  paidTotal       Decimal            @default(0) @db.Decimal(12, 2)
+  concessionTotal Decimal            @default(0) @db.Decimal(12, 2)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student         Student            @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entries         ConsultancyEntry[]
+
+  @@unique([studentId, organizationId])
+  @@index([organizationId])
+}
+
+/// A bank or cash account that receives money. The migration also keeps name and bank account unique together.
+model ConsultancyLedger {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String             @db.VarChar(120)
+  bankAccount    String?            @db.VarChar(120)
+  company        String?            @db.VarChar(120)
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  entries        ConsultancyEntry[]
+
+  @@unique([id, organizationId])
+}
+
+/// Statement lines. crm_app can add them and set reversedAt, and nothing else. The migration keeps the UTR of
+/// payments that were not reversed unique in the organization.
+model ConsultancyEntry {
+  id              String                  @id @default(cuid())
+  organizationId  String
+  studentId       String
+  type            ConsultancyEntryType
+  entryDate       DateTime                @db.Date
+  particulars     String                  @db.VarChar(120)
+  /// Negative only when the total fee is lowered.
+  amount          Decimal                 @db.Decimal(12, 2)
+  narration       String?                 @db.VarChar(500)
+  receiptNumber   Int?
+  mode            ConsultancyPaymentMode?
+  ledgerId        String?
+  utr             String?                 @db.VarChar(100)
+  fileKeys        String[]                @default([])
+  /// When the money was taken. Empty on payments saved before these details existed, like the fields below.
+  paidAt           DateTime?
+  /// Who took the payment. createdBy is who entered it.
+  receivedBy       String?                  @db.VarChar(120)
+  senderName       String?                  @db.VarChar(120)
+  cardType         String?                  @db.VarChar(10)
+  /// Never store the full card number or the CVV.
+  cardLast4        String?                  @db.VarChar(4)
+  approvalNumber   String?                  @db.VarChar(12)
+  chequeNumber     String?                  @db.VarChar(12)
+  chequeDate       DateTime?                @db.Date
+  chequeBank       String?                  @db.VarChar(120)
+  /// A cheque counts as paid only when it is cleared.
+  chequeStatus     ConsultancyChequeStatus?
+  chequeStatusAt   DateTime?
+  chequeStatusById String?
+  reversesEntryId String?
+  /// Set on the original line when it is reversed. This frees its UTR.
+  reversedAt      DateTime?
+  /// The form's one-time ID, so a repeated submission is not saved twice.
+  requestId       String                  @db.VarChar(64)
+  createdById     String
+  createdAt       DateTime                @default(now())
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  account         ConsultancyAccount      @relation(fields: [studentId, organizationId], references: [studentId, organizationId], onDelete: Restrict)
+  ledger          ConsultancyLedger?      @relation(fields: [ledgerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy       User                    @relation("ConsultancyEntryCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  chequeStatusBy   User?                    @relation("ConsultancyChequeStatusChanger", fields: [chequeStatusById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  reverses        ConsultancyEntry?       @relation("ConsultancyEntryReversal", fields: [reversesEntryId, studentId, organizationId], references: [id, studentId, organizationId], onDelete: Restrict)
+  reversal        ConsultancyEntry?       @relation("ConsultancyEntryReversal")
+
+  @@unique([id, studentId, organizationId])
+  @@unique([reversesEntryId, studentId, organizationId])
+  @@unique([organizationId, receiptNumber])
+  @@unique([organizationId, requestId, type])
+  @@index([organizationId, studentId, entryDate])
+  @@index([organizationId, ledgerId])
+}
+
+model ConsultancyRemark {
+  id             String       @id @default(cuid())
+  organizationId String
+  studentId      String
+  remark         String       @db.VarChar(1000)
+  createdById    String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student      @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdBy      User         @relation("ConsultancyRemarkCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, studentId, createdAt])
+}
+
+model ConsultancyReceiptCounter {
+  organizationId    String       @id
+  nextReceiptNumber Int          @default(1)
+  updatedAt         DateTime     @default(now())
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 }

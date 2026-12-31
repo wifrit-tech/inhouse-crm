@@ -26,25 +26,35 @@ export function useBatchReference(enabled = true) {
   return { reference, reload };
 }
 
-export const useBatchList = <T,>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true) =>
-  useServerList<T, FilterValues>(fetchPage, EMPTY_FILTERS, filterQuery, enabled);
+/** What a list starts with, when it reopens as the user left it. */
+export interface ListStart<F> {
+  filters: F;
+  sort: TableSort | null;
+  page: number;
+  pageSize: number;
+}
+export type BatchListStart = ListStart<FilterValues>;
 
-/** Filters, sorting and pages of one server-side list. `fetchPage` and `toQuery` must not change on every render. */
+export const useBatchList = <T,>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true, start?: BatchListStart) =>
+  useServerList<T, FilterValues>(fetchPage, EMPTY_FILTERS, filterQuery, enabled, start);
+
+/** Filters, sorting and pages of one server-side list. `fetchPage` and `toQuery` must not change on every render. `start` is read only once. */
 export function useServerList<T, F extends { search: string }>(
   fetchPage: (query: BatchQuery) => Promise<unknown>,
   initialFilters: F,
   toQuery: (values: F) => BatchQuery,
   enabled = true,
+  start?: ListStart<F>,
 ) {
   const toast = useToast();
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilterValues] = useState<F>(initialFilters);
-  const [search, setSearch] = useState(initialFilters.search);
-  const [sort, setSort] = useState<TableSort | null>(null);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeValue] = useState(20);
+  const [filters, setFilterValues] = useState<F>(start?.filters ?? initialFilters);
+  const [search, setSearch] = useState((start?.filters ?? initialFilters).search);
+  const [sort, setSort] = useState<TableSort | null>(start?.sort ?? null);
+  const [page, setPage] = useState(start?.page ?? 1);
+  const [pageSize, setPageSizeValue] = useState(start?.pageSize ?? 20);
 
   // The list waits until typing pauses, so a search does not send one request per letter.
   useEffect(() => {

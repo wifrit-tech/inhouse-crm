@@ -4,6 +4,7 @@ import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import test from "node:test";
 import express from "express";
+import sharp from "sharp";
 import cookieParser from "cookie-parser";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client.js";
@@ -127,7 +128,7 @@ test("student files are stored privately in Cloudinary and older local files sti
     body.set("file", new Blob([new Uint8Array(file)]), name);
     return body;
   };
-  const submitProof = (who: Who, utr: string, file = png) => request(who, "student/me/payments/proof", form(file, "proof.png", { amount: "100", utr, paidOn: "2026-12-01" }));
+  const submitProof = (who: Who, utr: string, file = png) => request(who, "student/me/payments/proof", form(file, "proof.png", { amount: "100", utr, paidOn: "2026-12-01", stage: "REMAINING" }));
   const uploadLetter = (who: Who, file = pdf, name = "letter.pdf") => request(who, `organization/students/${studentId}/admission-letter`, form(file, name));
   const paymentsOf = (id: string) => inOrg(orgA, (tx) => tx.payment.findMany({ where: { studentId: id }, include: { proofs: true } })) as Promise<any[]>;
   const documents = () => inOrg(orgA, (tx) => tx.studentDocument.findMany({ where: { studentId }, orderBy: { version: "asc" } })) as Promise<any[]>;
@@ -136,6 +137,8 @@ test("student files are stored privately in Cloudinary and older local files sti
   await t.test("a payment proof opens only for its student and for Accounts of the same organization", async () => {
     assert.equal((await submitProof("student", "UTR-1")).status, 201);
     const [payment] = await paymentsOf(studentId);
+    // Accounts opens registration receipts only.
+    await inOrg(orgA, (tx) => tx.payment.update({ where: { id: payment.id }, data: { stage: "REGISTRATION" } }));
     assert.ok(parseStoredFileKey(payment.proofFileKey));
     assert.equal(payment.proofs[0].storageKey, payment.proofFileKey);
     assert.equal(cloud.files.size, 1);
@@ -192,6 +195,74 @@ test("student files are stored privately in Cloudinary and older local files sti
     assert.equal((await request("counsellor", path)).status, 200);
     assert.equal((await request("otherCounsellor", path)).status, 404);
     assert.equal((await request("foreignAdmin", path)).status, 404);
+  });
+
+  await t.test("the admin uploads a document for a student, who sees it in the portal", async () => {
+    const [marksheet, foreignType] = [randomUUID(), randomUUID()];
+    for (const [id, organizationId] of [[marksheet, orgA], [foreignType, orgB]] as const)
+      await inOrg(organizationId, (tx) => tx.lookupValue.create({ data: { id, organizationId, category: "student_document_type", code: "MARKSHEET_10", label: "10th Marksheet" } }));
+    const upload = (who: Who, docTypeId: string | null = marksheet, file = pdf, name = "10th.pdf", id = otherStudentId) =>
+      request(who, `organization/students/${id}/documents`, form(file, name, docTypeId ? { docTypeId } : {}));
+    const saved = () => inOrg(orgA, (tx) => tx.studentDocument.findMany({ where: { studentId: otherStudentId }, orderBy: { version: "asc" } })) as Promise<any[]>;
+    const before = cloud.files.size;
+    for (const who of ["counsellor", "accounts", "student", "otherStudent"] as const) assert.equal((await upload(who)).status, 403, who);
+    assert.equal((await upload("foreignAdmin")).status, 404);
+    assert.equal((await upload("admin", marksheet, pdf, "10th.pdf", randomUUID())).status, 404);
+    for (const type of [null, letterType, foreignType, randomUUID()]) assert.equal((await upload("admin", type)).status, 400);
+    assert.equal((await upload("admin", marksheet, Buffer.from("plain text"), "10th.pdf")).status, 415);
+    assert.equal((await upload("admin", marksheet, Buffer.concat([pdf, Buffer.alloc(10 * 1024 * 1024)]))).status, 413);
+    assert.equal(cloud.files.size, before);
+    assert.deepEqual(await saved(), []);
+
+    const uploaded = await upload("admin");
+    assert.equal(uploaded.status, 201, await uploaded.clone().text());
+    assert.equal((await uploaded.text()).includes("cloudinary"), false);
+    assert.equal((await upload("admin", marksheet, png, "10th.png")).status, 201);
+    const [first, second] = await saved();
+    assert.deepEqual([first.version, second.version, second.uploadedById, second.kind], [1, 2, users.admin.id, "UPLOAD"]);
+    assert.equal(await inOrg(orgA, (tx) => tx.auditLog.count({ where: { action: "student.document_uploaded_by_admin", recordId: otherStudentId, actorUserId: users.admin.id } })), 2);
+
+    const portal = ((await (await request("otherStudent", "student/me")).json()) as any).data;
+    assert.equal(portal.documents[0].id, second.id, "the portal shows the newest version");
+    assert.equal(portal.documents[0].fileName, "10th.png");
+    const opened = await request("otherStudent", `student/me/documents/${second.id}/file`);
+    assert.equal(opened.status, 200);
+    assert.deepEqual(Buffer.from(await opened.arrayBuffer()), png);
+    assert.equal((await request("student", `student/me/documents/${second.id}/file`)).status, 404, "other students cannot open it");
+
+    const photo = await sharp({ create: { width: 3600, height: 2700, channels: 3, background: "white", noise: { type: "gaussian", mean: 150, sigma: 25 } } }).jpeg({ quality: 95 }).toBuffer();
+    assert.ok(photo.length > 1024 * 1024 && photo.length < 10 * 1024 * 1024);
+    const large = await upload("admin", marksheet, photo, "10th.jpeg");
+    assert.equal(large.status, 201, await large.clone().text());
+    const stored = (await saved()).at(-1)!;
+    assert.ok(stored.sizeBytes < photo.length / 2, "a large photo is stored compressed");
+    assert.equal(cloud.files.get(stored.cloudinaryPublicId)!.length, stored.sizeBytes);
+    // The registration is cancelled while the file is uploading.
+    const count = cloud.files.size;
+    cloud.duringUpload = () => inOrg(orgA, (tx) => tx.student.update({ where: { id: otherStudentId }, data: { cancelledAt: new Date(), cancelledById: users.admin.id, cancelReason: "Test" } }));
+    assert.equal((await upload("admin")).status, 409);
+    cloud.duringUpload = undefined;
+    assert.equal(cloud.files.size, count, "the unsaved file is removed");
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: otherStudentId }, data: { cancelledAt: null, cancelledById: null, cancelReason: null } }));
+
+    const docx = Buffer.from("PK\x03\x04[Content_Types].xml word/document.xml");
+    assert.equal((await upload("admin", marksheet, docx, "10th.docx")).status, 201);
+    const wordPath = `organization/students/${otherStudentId}/documents/${(await saved()).at(-1)!.id}/file`;
+    assert.equal((await request("admin", wordPath)).status, 415, "Word files have no preview");
+    const downloaded = await request("admin", `${wordPath}?download=1`);
+    assert.equal(downloaded.status, 200);
+    assert.match(downloaded.headers.get("content-disposition")!, /^attachment/);
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), docx);
+    for (const who of ["foreignAdmin", "otherCounsellor"] as const) assert.equal((await request(who, `${wordPath}?download=1`)).status, 404, who);
+    assert.equal((await request("accounts", `${wordPath}?download=1`)).status, 403);
+
+    const detail = async (who: Who, id: string) => ((await (await request(who, `organization/students/${id}`)).json()) as any).data;
+    assert.deepEqual((await detail("admin", otherStudentId)).documentTypes.map(({ id }: any) => id), [marksheet]);
+    assert.equal((await detail("counsellor", studentId)).documentTypes, undefined);
+
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: otherStudentId }, data: { cancelledAt: new Date(), cancelledById: users.admin.id, cancelReason: "Test" } }));
+    assert.equal((await upload("admin")).status, 409, "a cancelled registration takes no documents");
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: otherStudentId }, data: { cancelledAt: null, cancelledById: null, cancelReason: null } }));
   });
 
   await t.test("the migration moves older local files, keeps the originals and can be repeated", async () => {

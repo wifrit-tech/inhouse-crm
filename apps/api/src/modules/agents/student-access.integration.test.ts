@@ -98,7 +98,7 @@ const addStudentRow = (data: Record<string, unknown> = {}) => inOrg(orgA, async 
   return tx.student.findUnique({ where: { id } }) as Promise<{ id: string; phone: string; email: string; fullName: string }>;
 });
 const studentRow = (id: string) => inOrg(orgA, (tx) => tx.student.findUnique({ where: { id } })) as Promise<Record<string, unknown>>;
-const verifyPayment = (studentId: string) => inOrg(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId, stage: "REGISTRATION", amount: 1, proofFileKey: "test", attemptNo: 1, status: "VERIFIED" } }));
+const completeRegistration = (studentId: string) => inOrg(orgA, (tx) => tx.student.update({ where: { id: studentId }, data: { registrationCompletedAt: new Date() } }));
 /** Imports one row that matches an existing student and returns its pending review. */
 const reviewFor = async (who: Who, matched: { id: string; phone: string }) => {
   assert.equal((await dataOf(await csv(who, [matched.phone], who === "admin" ? users.staff.id : undefined), 201)).review, 1);
@@ -257,8 +257,8 @@ test("Agent Student access for Admin, Admission and everyone else", async (t) =>
 
   await t.test("status updates: Admin and managers for all, staff only for assigned students", async () => {
     const update = (who: Who, id: string, statusId: string) => agentStudents(who, `/${id}`, "PATCH", { statusId, remarks: `by ${who}` });
-    assert.equal((await update("admin", created.byAdmin, statuses.first)).status, 409, "the registration payment is not verified");
-    for (const id of Object.values(created)) await verifyPayment(id);
+    assert.equal((await update("admin", created.byAdmin, statuses.first)).status, 409, "the registration fee is not complete");
+    for (const id of Object.values(created)) await completeRegistration(id);
     assert.equal((await dataOf(await update("admin", created.byAdmin, statuses.first))).statusId, statuses.first);
     assert.equal((await dataOf(await update("staff", created.byAdmin, statuses.second))).statusId, statuses.second);
     assert.equal((await dataOf(await update("manager", created.ofOther, statuses.first))).statusId, statuses.first);

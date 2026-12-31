@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
+import bcrypt from "bcrypt";
 import cookieParser from "cookie-parser";
 import express from "express";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -8,12 +9,13 @@ import { PrismaClient } from "../../generated/prisma/client.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
-const [{ accessToken, tokenHash }, { prisma }, { authRouter }, service, { getLead, listLeads }] = await Promise.all([
+const [{ accessToken, tokenHash }, { prisma }, { authRouter }, service, { getLead, listLeads }, { withTenant }] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../lib/prisma.js"),
   import("./routes.js"),
   import("./service.js"),
   import("../leads/service.js"),
+  import("../../middleware/with-tenant.js"),
 ]);
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 const orgA = randomUUID();
@@ -50,7 +52,7 @@ const originalTransaction = (prisma as any).$transaction;
   ? (await originalTransaction.call(prisma, run, options)).map(present)
   : originalTransaction.call(prisma, (tx: any) => run(new Proxy(tx, {
       get: (target, key) => key !== "lead" && key !== "user" ? target[key] : new Proxy(target[key], {
-        get: (model, method) => method !== "findFirst" ? model[method] : async (args: any) => present(await model.findFirst(args)),
+        get: (model, method) => method !== "findFirst" && method !== "findUnique" ? model[method] : async (args: any) => present(await model[method](args)),
       }),
     })), options);
 
@@ -58,6 +60,7 @@ const app = express();
 app.use(express.json());
 app.use(cookieParser());
 app.use("/api/auth", authRouter);
+app.get("/api/student/ping", withTenant(), (_req, res) => { res.json({ ok: true }); });
 const server = app.listen(0);
 const address = server.address();
 assert.ok(address && typeof address !== "string");
@@ -69,6 +72,16 @@ const post = (who: Who, body: Record<string, unknown>) => fetch(`http://127.0.0.
 const saved = () => inOrg<any>(orgA, (tx) => tx.studentTemporaryPassword.findUnique({ where: { userId: users.student.id } }));
 const accesses = () => inOrg<any[]>(orgA, (tx) => tx.auditLog.findMany({ where: { organizationId: orgA, action: "auth.student_password_accessed" }, orderBy: { createdAt: "asc" } }));
 const loginStatus = async () => (await getLead({ organizationId: orgA, userId: users.counsellor.id, workspaceType: "INTERNAL", scope: "ALL" }, leadId)).studentProfiles[0]!.loginStatus;
+/** The local test login may not run the sign-in lookup function, so answer that one query here. */
+const withLookup = async (run: () => Promise<void>) => {
+  const originalQueryRaw = (prisma as any).$queryRaw;
+  (prisma as any).$queryRaw = async () => [{ organizationId: orgA }];
+  try {
+    await run();
+  } finally {
+    (prisma as any).$queryRaw = originalQueryRaw;
+  }
+};
 
 after(async () => {
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -76,7 +89,7 @@ after(async () => {
     await inOrg(organizationId, async (tx) => {
       const where = { organizationId };
       await tx.authToken.deleteMany({ where: { user: where } });
-      for (const model of ["auditLog", "student", "lead", "branch", "refreshToken", "user"])
+      for (const model of ["auditLog", "notification", "student", "lead", "branch", "refreshToken", "user"])
         await tx[model].deleteMany({ where: model === "refreshToken" ? { user: where } : where });
       await tx.organization.deleteMany({ where: { id: organizationId } });
     });
@@ -166,23 +179,55 @@ test("student temporary password", async (t) => {
     }
   });
 
-  await t.test("an expired password or cancelled registration cannot be shared", async () => {
-    const { expiresAt } = await saved();
-    await inOrg(orgA, (tx) => tx.studentTemporaryPassword.update({ where: { userId: users.student.id }, data: { expiresAt: new Date(Date.now() - 1000) } }));
-    assert.equal(await loginStatus(), "EXPIRED");
-    assert.equal((await post("counsellor", { share: "VIEW" })).status, 409);
+  await t.test("a temporary password older than 72 hours still signs in, opens the portal and can be shared", async () => {
+    const old = new Date(Date.now() - 100 * 60 * 60 * 1000);
     await inOrg(orgA, async (tx) => {
-      await tx.studentTemporaryPassword.update({ where: { userId: users.student.id }, data: { expiresAt } });
-      await tx.student.update({ where: { id: studentId }, data: { cancelledAt: new Date(), cancelledById: users.counsellor.id, cancelReason: "Test" } });
+      await tx.user.update({ where: { id: users.student.id }, data: { passwordSetAt: old } });
+      await tx.studentTemporaryPassword.update({ where: { userId: users.student.id }, data: { expiresAt: old } });
     });
+    assert.equal(await loginStatus(), "TEMPORARY");
+    assert.equal((await post("counsellor", { share: "VIEW" })).status, 200);
+    await withLookup(async () => {
+      const session = await service.login(`${users.student.id}@test.invalid`, password, {});
+      assert.equal(session.mfaRequired, false);
+      assert.equal("mustChangePassword" in (session as { user: object }).user, false);
+      await assert.rejects(service.login(`${users.student.id}@test.invalid`, "Wrong#Pass1", {}), /INVALID_PASSWORD/);
+    });
+    const portal = await fetch(`http://127.0.0.1:${address.port}/api/student/ping`, { headers: { Cookie: `crm_access=${encodeURIComponent(tokens.get("student")!)}` } });
+    assert.equal(portal.status, 200, "a student who never changed the password is not blocked");
+  });
+
+  await t.test("a cancelled registration cannot be shared", async () => {
+    await inOrg(orgA, (tx) => tx.student.update({ where: { id: studentId }, data: { cancelledAt: new Date(), cancelledById: users.counsellor.id, cancelReason: "Test" } }));
     assert.equal(await loginStatus(), "CANCELLED");
     assert.equal((await post("counsellor", { share: "VIEW" })).status, 409);
     assert.equal((await post("counsellor", { password })).status, 404);
     await inOrg(orgA, (tx) => tx.student.update({ where: { id: studentId }, data: { cancelledAt: null, cancelledById: null, cancelReason: null } }));
   });
 
+  await t.test("employees cannot change their own password, and the Organization Admin can", async () => {
+    const passwordHash = await bcrypt.hash(password, 4);
+    const change = (who: Who, currentPassword: string) => fetch(`http://127.0.0.1:${address.port}/api/auth/change-password`, {
+      method: "POST",
+      headers: { Cookie: `crm_access=${encodeURIComponent(tokens.get(who)!)}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword, newPassword: "Changed#Pass1" }),
+    });
+    const hashOf = async (id: string) => (await inOrg<any>(orgA, (tx) => tx.user.findUnique({ where: { id } }))).passwordHash as string;
+    await inOrg(orgA, (tx) => tx.user.updateMany({ where: { id: { in: [users.admin.id, users.counsellor.id, users.accounts.id, users.admission.id] } }, data: { passwordHash } }));
+    for (const who of ["counsellor", "accounts", "admission"] as const) {
+      assert.equal((await change(who, password)).status, 403, who);
+      assert.equal(await hashOf(users[who].id), passwordHash, "unchanged");
+    }
+    assert.equal((await change("admin", "Wrong#Pass1")).status, 401);
+    assert.equal((await change("admin", password)).status, 200);
+    assert.ok(await bcrypt.compare("Changed#Pass1", await hashOf(users.admin.id)));
+  });
+
   await t.test("the saved password is deleted when the student changes or resets their own", async () => {
-    await service.changeOwnStudentPassword(users.student.id, orgA, password, "Students#Own1Pass", {});
+    await assert.rejects(service.changeOwnPassword(users.student.id, orgA, "Wrong#Pass1", "Students#Own1Pass", {}), /INVALID_PASSWORD/);
+    await service.changeOwnPassword(users.student.id, orgA, password, "Students#Own0Pass", {});
+    // Changing it is optional and can be done again at any time.
+    await service.changeOwnPassword(users.student.id, orgA, "Students#Own0Pass", "Students#Own1Pass", {});
     assert.equal(await saved(), null);
     assert.equal(await loginStatus(), "SET_BY_STUDENT");
     assert.equal((await post("admin", { share: "VIEW" })).status, 409);
@@ -191,10 +236,7 @@ test("student temporary password", async (t) => {
     assert.equal(await loginStatus(), "TEMPORARY");
     const raw = randomUUID() + randomUUID();
     await inOrg(orgA, (tx) => tx.authToken.create({ data: { userId: users.student.id, type: "PASSWORD_RESET", tokenHash: tokenHash(raw), expiresAt: new Date(Date.now() + 60_000) } }));
-    // The local test login may not run the sign-in lookup function, so answer that one query here.
-    const originalQueryRaw = (prisma as any).$queryRaw;
-    (prisma as any).$queryRaw = async () => [{ organizationId: orgA }];
-    try {
+    await withLookup(async () => {
       await service.resetPassword(raw, "Students#Own2Pass");
       await assert.rejects(service.resetPassword(raw, "Students#Own3Pass"), "a reset link works once");
 
@@ -209,9 +251,7 @@ test("student temporary password", async (t) => {
       const pending = await inOrg<any[]>(orgA, (tx) => tx.authToken.findMany({ where: { userId: users.student.id, type: "PASSWORD_RESET", usedAt: null } }));
       assert.equal(pending.length, 1, "a real reset was created");
       assert.deepEqual(await forgot("nobody@test.invalid"), known);
-    } finally {
-      (prisma as any).$queryRaw = originalQueryRaw;
-    }
+    });
     assert.equal(await saved(), null);
     assert.equal(await loginStatus(), "SET_BY_STUDENT");
   });

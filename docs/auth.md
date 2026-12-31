@@ -18,7 +18,7 @@ State-changing endpoints require the CSRF cookie and matching `X-CSRF-Token` hea
 | POST | `/api/auth/accept-invite` | Invitation token | Accept invitation and create session |
 | POST | `/api/auth/forgot-password` | Public | Request password reset (generic response) |
 | POST | `/api/auth/reset-password` | Reset token | Set password and clear sessions |
-| POST | `/api/auth/invite` | Tenant session + `users:manage` | Invite employee |
+| POST | `/api/auth/invite` | Tenant session + `users:manage` | Invite employee (SAAS only) |
 | GET | `/api/auth/me` | Tenant session | Read profile and permissions |
 | POST | `/api/auth/mfa/setup` | Tenant session + `security:mfa` | Begin MFA setup |
 | POST | `/api/auth/mfa/confirm` | Tenant session + `security:mfa` | Confirm MFA setup and issue recovery codes |

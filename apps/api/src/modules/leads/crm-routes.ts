@@ -4,7 +4,10 @@ import {
   bulkUpdateLeadStatusSchema,
   createCrmLeadSchema,
   createLeadFollowUpSchema,
+  createLeadReminderSchema,
   leadIdParamSchema,
+  leadReportExportQuerySchema,
+  leadReportQuerySchema,
   listLeadActivitiesQuerySchema,
   listLeadClashAttemptsQuerySchema,
   listLeadClashesQuerySchema,
@@ -15,6 +18,7 @@ import {
   updateLeadSchema,
 } from "@crm/shared";
 import type { AuthRequest } from "../../middleware/require-auth.js";
+import { tenantTransaction } from "../../lib/prisma.js";
 import {
   assertMarkLostPermission,
   hasLeadPermission,
@@ -23,6 +27,9 @@ import {
 import { crmLeadImportRouter } from "./import-routes.js";
 import * as service from "./service.js";
 import { CLASH_VIEW_PERMISSION, listClashLeads, listLeadClashAttempts } from "./clash-service.js";
+import { createLeadReminder } from "./reminder-service.js";
+import { exportLeadReport } from "./report-export.js";
+import { getLeadReport, getLeadReportOptions } from "./report-service.js";
 import {
   leadErrorHandler,
   LeadApiError,
@@ -141,6 +148,57 @@ crmLeadRouter.get(
   asyncRoute(async (req, res) => {
     const result = await service.getLeadStats(actor(req), parseStats(req.query));
     sendLeadSuccess(res, 200, "Lead statistics fetched successfully", result);
+  }),
+);
+
+/** The Lead Report exists only in INTERNAL workspaces. Leads stay limited to the ones the user may read. */
+const assertLeadReport = async (req: Request, ...permissions: string[]) => {
+  const user = actor(req);
+  const scopes = user.workspaceType === "INTERNAL"
+    ? await tenantTransaction(user.organizationId, async (tx) => {
+        const found: Array<"ALL" | "TEAM" | "SELF" | "NONE"> = [];
+        for (const permission of ["reports:read", ...permissions]) found.push(await service.permissionScope(tx, user, permission));
+        return found;
+      })
+    : [];
+  if (!scopes.length || scopes.includes("NONE"))
+    throw new LeadApiError(403, "FORBIDDEN", "You do not have permission to perform this action");
+  return scopes.slice(1);
+};
+
+crmLeadRouter.get(
+  "/report",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    await assertLeadReport(req);
+    const query = parse(leadReportQuerySchema, req.query);
+    sendLeadSuccess(res, 200, "Lead report fetched successfully", await getLeadReport(actor(req), query));
+  }),
+);
+
+crmLeadRouter.get(
+  "/report/options",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    await assertLeadReport(req);
+    sendLeadSuccess(res, 200, "Lead report filters fetched successfully", await getLeadReportOptions(actor(req)));
+  }),
+);
+
+crmLeadRouter.get(
+  "/report/export",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const [exportScope] = await assertLeadReport(req, "leads:export");
+    const query = parse(leadReportExportQuerySchema, req.query);
+    const file = await exportLeadReport(actor(req), exportScope!, query);
+    res
+      .set({
+        "Content-Type": file.contentType,
+        "Content-Disposition": `attachment; filename="${file.fileName}"`,
+        "Cache-Control": "private, no-store",
+      })
+      .send(file.body);
   }),
 );
 
@@ -320,6 +378,19 @@ crmLeadRouter.post(
       input,
     );
     sendLeadSuccess(res, 201, "Follow-up scheduled successfully", followUpResponse(item));
+  }),
+);
+
+// INTERNAL workspaces only. Any lead the user may update can have reminders, whatever its status.
+crmLeadRouter.post(
+  "/:id/reminders",
+  withLeadPermission("leads:update"),
+  asyncRoute(async (req, res) => {
+    const user = actor(req);
+    if (user.workspaceType !== "INTERNAL")
+      throw new LeadApiError(403, "FORBIDDEN", "You do not have permission to perform this action");
+    const input = parse(createLeadReminderSchema, req.body);
+    sendLeadSuccess(res, 201, "Reminder saved", await createLeadReminder(user, id(req.params.id), input));
   }),
 );
 

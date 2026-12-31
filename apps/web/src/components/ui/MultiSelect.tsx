@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Loader2, Plus, Search } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Field } from "./Input";
 
@@ -14,7 +14,7 @@ export interface SelectOption {
 const MAX_SHOWN = 100;
 
 /** A dropdown with a search box. With `single`, choosing an option replaces the earlier one and closes the list. */
-export function MultiSelect({ label, options, values, onChange, placeholder = "All", single, required, disabled, hint, error, className }: {
+export function MultiSelect({ label, options, values, onChange, placeholder = "All", single, required, disabled, hint, error, className, onCreate, inline }: {
   label: string;
   options: SelectOption[];
   values: string[];
@@ -26,9 +26,14 @@ export function MultiSelect({ label, options, values, onChange, placeholder = "A
   hint?: string;
   error?: string;
   className?: string;
+  /** Lets the user add the typed text as a new option. Resolves to true when it was saved. */
+  onCreate?: (label: string) => Promise<boolean>;
+  /** Opens the list in the page flow, for popups that would cut off a floating list. */
+  inline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [creating, setCreating] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,6 +55,16 @@ export function MultiSelect({ label, options, values, onChange, placeholder = "A
       onChange(values.includes(value) && !required ? [] : [value]);
       setOpen(false);
     } else onChange(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
+  };
+
+  const newLabel = search.trim().replace(/\s+/g, " ");
+  const canCreate = Boolean(onCreate && newLabel) && !options.some((option) => option.label.toLowerCase() === newLabel.toLowerCase());
+  const create = async () => {
+    if (!onCreate || creating) return;
+    setCreating(true);
+    const saved = await onCreate(newLabel);
+    setCreating(false);
+    if (saved) setOpen(false);
   };
 
   return (
@@ -84,7 +99,7 @@ export function MultiSelect({ label, options, values, onChange, placeholder = "A
           <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
         </button>
         {open && (
-          <div className="absolute left-0 z-40 mt-1 w-full min-w-[220px] rounded-lg border border-borderline bg-white shadow-floating">
+          <div className={cn("mt-1 w-full rounded-lg border border-borderline bg-white", inline ? "shadow-card" : "absolute left-0 z-40 min-w-[220px] shadow-floating")}>
             <div className="relative border-b border-borderline p-2">
               <Search className="pointer-events-none absolute left-4 top-4 h-3.5 w-3.5 text-ink-muted" />
               <input
@@ -97,8 +112,10 @@ export function MultiSelect({ label, options, values, onChange, placeholder = "A
                   // Enter picks the only match and never submits the form around the list.
                   event.preventDefault();
                   if (found.length === 1) choose(found[0]!.value);
+                  else if (!found.length && canCreate) void create();
                 }}
-                placeholder="Search…"
+                maxLength={100}
+                placeholder={onCreate ? "Search or type a new name…" : "Search…"}
                 aria-label={`Search ${label}`}
                 className="h-8 w-full rounded-md border border-borderline pl-7 pr-2 text-sm focus:border-brand focus:outline-none"
               />
@@ -122,9 +139,22 @@ export function MultiSelect({ label, options, values, onChange, placeholder = "A
                   </li>
                 );
               })}
-              {!found.length && <li className="px-3 py-3 text-center text-xs text-ink-muted">Nothing found</li>}
+              {!found.length && !canCreate && <li className="px-3 py-3 text-center text-xs text-ink-muted">{onCreate && !wanted ? "Type a name to add the first one." : "Nothing found"}</li>}
               {found.length > MAX_SHOWN && <li className="px-3 py-2 text-xs text-ink-muted">Type to search {found.length - MAX_SHOWN} more.</li>}
             </ul>
+            {canCreate && (
+              <div className="border-t border-borderline p-1">
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => void create()}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand transition-colors hover:bg-brand-soft focus:bg-brand-soft focus:outline-none disabled:opacity-60"
+                >
+                  {creating ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Plus className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="min-w-0 truncate">Add “{newLabel}”</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

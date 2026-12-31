@@ -426,11 +426,7 @@ function LeadsContent() {
       <LeadModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onSaved={() => {
-          void reload();
-          // A new object makes an open drawer load the edited lead again.
-          setActiveLead((lead) => lead && { ...lead });
-        }}
+        onSaved={() => void reload()}
         lead={editingLead}
       />
 

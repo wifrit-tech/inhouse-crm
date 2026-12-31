@@ -89,7 +89,12 @@ const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
 const { batchRouter } = await import("./batches/routes.js");
 const { translationRouter } = await import("./translations/routes.js");
+const { examBatchRouter } = await import("./exam-batches/routes.js");
+const { invitationRouter } = await import("./invitations/routes.js");
 const { youTuberPortalRouter, youTuberRouter } = await import("./youtubers/routes.js");
+const { consultancyRouter } = await import("./consultancy/routes.js");
+const { documentRouter } = await import("./documents/routes.js");
+const { admissionCellRouter } = await import("./admission-cell/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -110,8 +115,13 @@ test("registered permission middleware is marked as using the shared resolver", 
     branchRouter,
     batchRouter,
     translationRouter,
+    examBatchRouter,
+    invitationRouter,
     youTuberRouter,
     youTuberPortalRouter,
+    consultancyRouter,
+    documentRouter,
+    admissionCellRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -159,6 +169,9 @@ test("leads routers expose the registered CRM handlers", () => {
       "POST /api/crm/leads",
       "GET /api/crm/leads",
       "GET /api/crm/leads/stats",
+      "GET /api/crm/leads/report",
+      "GET /api/crm/leads/report/options",
+      "GET /api/crm/leads/report/export",
       "GET /api/crm/leads/dashboard",
       "GET /api/crm/leads/:id",
       "GET /api/crm/leads/clashes",
@@ -169,6 +182,7 @@ test("leads routers expose the registered CRM handlers", () => {
       "PATCH /api/crm/leads/bulk/status",
       "PATCH /api/crm/leads/:id",
       "POST /api/crm/leads/:id/follow-ups",
+      "POST /api/crm/leads/:id/reminders",
       "PATCH /api/crm/leads/:id/follow-ups/:followUpId",
       "GET /api/crm/follow-ups",
       "GET /api/crm/leads/:id/activities",
@@ -257,10 +271,20 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       "/api/organization/employees",
     ),
     [
+      "DELETE /api/organization/employees/:employeeId",
       "GET /api/organization/employees",
       "GET /api/organization/employees/:employeeId/permissions",
+      "GET /api/organization/employees/:employeeId/summary",
       "GET /api/organization/employees/admission-assignees",
+      "GET /api/organization/employees/manage",
+      "GET /api/organization/employees/manage/options",
+      "PATCH /api/organization/employees/:employeeId",
+      "POST /api/organization/employees",
+      "POST /api/organization/employees/:employeeId/login-details",
+      "POST /api/organization/employees/:employeeId/password/reveal",
+      "PUT /api/organization/employees/:employeeId/password",
       "PUT /api/organization/employees/:employeeId/permissions",
+      "PUT /api/organization/employees/:employeeId/status",
     ],
   );
   assert.deepEqual(
@@ -323,10 +347,17 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
     ),
     [
       "GET /api/organization/payments",
+      "GET /api/organization/payments/accounts",
+      "GET /api/organization/payments/accounts/:accountId/qr",
+      "GET /api/organization/payments/attempts",
       "GET /api/organization/payments/counts",
       "GET /api/organization/payments/:paymentId/online-details",
       "GET /api/organization/payments/:paymentId/proof",
       "PATCH /api/organization/payments/:paymentId/verify",
+      "PATCH /api/organization/payments/accounts/:accountId",
+      "POST /api/organization/payments/accounts",
+      "PUT /api/organization/payments/accounts/:accountId/qr",
+      "PUT /api/organization/payments/accounts/order",
     ].sort(),
   );
   assert.deepEqual(
@@ -400,6 +431,7 @@ test("staff student routes include only the approved payment link actions", () =
       "PATCH /api/organization/students/:studentId/documents/:documentId/review",
       "POST /api/organization/students/:studentId/admission-letter",
       "POST /api/organization/students/:studentId/cancel-registration",
+      "POST /api/organization/students/:studentId/documents",
       "POST /api/organization/students/:studentId/payment-links",
       "POST /api/organization/students/:studentId/payment-links/:linkId/cancel",
       "POST /api/organization/students/:studentId/payment-links/:linkId/check",
@@ -459,6 +491,43 @@ test("the Batch module exposes only its approved routes", () => {
   );
 });
 
+test("the Invitation module exposes only its approved routes", () => {
+  const base = "/api/organization/invitations";
+  assert.deepEqual(
+    routeRegistry(invitationRouter as unknown as RouterLike, base),
+    [
+      `GET ${base}`,
+      `GET ${base}/summary`,
+      `POST ${base}/:applicationId/file`,
+      `POST ${base}/status`,
+      `PUT ${base}/:applicationId/dates`,
+    ],
+  );
+});
+
+test("the Exam Batch module exposes only its approved routes", () => {
+  const base = "/api/organization/exam-batches";
+  assert.deepEqual(
+    routeRegistry(examBatchRouter as unknown as RouterLike, base),
+    [
+      `DELETE ${base}/:batchId`,
+      `DELETE ${base}/:batchId/students/:memberId`,
+      `GET ${base}`,
+      `GET ${base}/:batchId`,
+      `GET ${base}/eligible`,
+      `GET ${base}/students`,
+      `GET ${base}/summary`,
+      `POST ${base}`,
+      `POST ${base}/:batchId/send-email`,
+      `POST ${base}/:batchId/students`,
+      `POST ${base}/:batchId/students/:memberId/move`,
+      `POST ${base}/:batchId/students/:memberId/result`,
+      `POST ${base}/:batchId/whatsapp-opened`,
+      `PUT ${base}/:batchId`,
+    ],
+  );
+});
+
 test("the Document Translation module exposes only its approved routes", () => {
   assert.deepEqual(
     routeRegistry(translationRouter as unknown as RouterLike, "/api/organization/translations"),
@@ -475,6 +544,64 @@ test("the Document Translation module exposes only its approved routes", () => {
   );
 });
 
+test("the Documents module exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(documentRouter as unknown as RouterLike, "/api/organization/documents"),
+    [
+      "GET /api/organization/documents/export/students",
+      "GET /api/organization/documents/reference-data",
+      "GET /api/organization/documents/reports/documents",
+      "GET /api/organization/documents/reports/steps",
+      "GET /api/organization/documents/students",
+      "GET /api/organization/documents/students/:studentId",
+      "GET /api/organization/documents/students/:studentId/files/:documentId",
+      "PATCH /api/organization/documents/students/:studentId/files/:documentId/review",
+    ].sort(),
+  );
+});
+
+test("the Admission Cell exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(admissionCellRouter as unknown as RouterLike, "/api/organization/admission-cell"),
+    [
+      "GET /api/organization/admission-cell/applications",
+      "GET /api/organization/admission-cell/reference-data",
+    ].sort(),
+  );
+});
+
+test("the Consultancy module exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(consultancyRouter as unknown as RouterLike, "/api/organization/consultancy"),
+    [
+      "GET /api/organization/consultancy/cancelled",
+      "GET /api/organization/consultancy/cancelled/summary",
+      "GET /api/organization/consultancy/export/cancelled",
+      "GET /api/organization/consultancy/export/receivables",
+      "GET /api/organization/consultancy/export/students",
+      "GET /api/organization/consultancy/ledgers",
+      "GET /api/organization/consultancy/receivables",
+      "GET /api/organization/consultancy/receivables/summary",
+      "GET /api/organization/consultancy/reference-data",
+      "GET /api/organization/consultancy/students",
+      "GET /api/organization/consultancy/students/:studentId/fee",
+      "GET /api/organization/consultancy/students/:studentId/payment-form",
+      "GET /api/organization/consultancy/students/:studentId/payments/:entryId/files/:index",
+      "GET /api/organization/consultancy/students/:studentId/photo",
+      "GET /api/organization/consultancy/students/:studentId/remarks",
+      "GET /api/organization/consultancy/students/:studentId/statement",
+      "GET /api/organization/consultancy/students/summary",
+      "PATCH /api/organization/consultancy/ledgers/:ledgerId",
+      "PATCH /api/organization/consultancy/students/:studentId/payments/:entryId/cheque",
+      "POST /api/organization/consultancy/ledgers",
+      "POST /api/organization/consultancy/students/:studentId/entries/:entryId/reversal",
+      "POST /api/organization/consultancy/students/:studentId/payments",
+      "POST /api/organization/consultancy/students/:studentId/remarks",
+      "PUT /api/organization/consultancy/students/:studentId/fee",
+    ].sort(),
+  );
+});
+
 test("students can read their updates and mark them as seen, and nothing else about them", () => {
   const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
   assert.deepEqual(routes.filter((route) => route.includes("updates")), ["GET /api/student/me/updates", "POST /api/student/me/updates/seen"]);
@@ -483,6 +610,14 @@ test("students can read their updates and mark them as seen, and nothing else ab
 test("a student can check a payment link but not choose, create or cancel one", () => {
   const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
   assert.deepEqual(routes.filter((route) => route.includes("payment-link")), ["POST /api/student/me/payment-link/check"]);
+});
+
+test("a student pays the registration fee without naming an account", () => {
+  const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
+  const base = "/api/student/me/registration-payment";
+  assert.deepEqual(routes.filter((route) => route.includes("registration-payment")), [
+    `GET ${base}`, `GET ${base}/:attemptId/qr`, `POST ${base}`, `POST ${base}/:attemptId/check`, `POST ${base}/:attemptId/fail`, `POST ${base}/:attemptId/proof`, `POST ${base}/:attemptId/retry`,
+  ].sort());
 });
 
 test("notification handlers expose list and mark-as-read endpoints", () => {

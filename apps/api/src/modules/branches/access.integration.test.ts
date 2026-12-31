@@ -137,6 +137,20 @@ test("branch fields, filters, roles and organizations", async () => {
     assert.deepEqual([cleared.json.data.city, cleared.json.data.openingDate, cleared.json.data.address], [null, null, "MG Road"]);
     assert.equal((await call("admin", `/${id}`, "PUT", { branchName: " legacy " })).status, 409);
 
+    // People already on a team stay on it, whatever their role or status. New members are still checked.
+    const team = { inactive: randomUUID(), counsellor: randomUUID() };
+    await inOrg(orgA, async (tx) => {
+      for (const [name, status] of [["inactive", "DISABLED"], ["counsellor", "ACTIVE"]] as const)
+        await tx.user.create({ data: { id: team[name], organizationId: orgA, email: `${team[name]}@test.invalid`, name, role: "COUNSELLOR", status, mustChangePassword: false } });
+    });
+    for (const userId of [team.inactive, users.reader.id, users.foreignAdmin.id])
+      assert.equal((await call("admin", `/${id}/team`, "PUT", { userIds: [userId] })).status, 400, "cannot be added");
+    await inOrg(orgA, (tx) => tx.branchUser.createMany({ data: [team.inactive, users.reader.id].map((userId) => ({ organizationId: orgA, branchId: id, userId })) }));
+    assert.equal((await call("admin", `/${id}/team`, "PUT", { userIds: [team.inactive, users.reader.id, team.counsellor] })).status, 200);
+    assert.equal((await call("admin", `/${id}/team`)).json.data.length, 3);
+    assert.equal((await call("reader", `/${id}/team`, "PUT", { userIds: [] })).status, 403);
+    assert.equal((await call("foreignAdmin", `/${id}/team`, "PUT", { userIds: [] })).status, 404);
+
     // Deactivating keeps the row.
     assert.equal((await call("admin", `/${id}`, "PUT", { isActive: false })).status, 200);
     assert.deepEqual(await titles("?status=INACTIVE"), ["Pune"]);
@@ -156,7 +170,7 @@ test("branch fields, filters, roles and organizations", async () => {
     for (const organizationId of [orgA, orgB])
       await inOrg(organizationId, async (tx) => {
         const where = { organizationId };
-        for (const model of ["auditLog", "branch", "organizationBranchNumberCounter", "lookupValue", "roleGrant", "refreshToken", "user"])
+        for (const model of ["auditLog", "branchUser", "branch", "organizationBranchNumberCounter", "lookupValue", "roleGrant", "refreshToken", "user"])
           await tx[model].deleteMany({ where: model === "refreshToken" ? { user: where } : where });
         await tx.organization.deleteMany({ where: { id: organizationId } });
       });

@@ -218,11 +218,7 @@ export default function ClashLeadsPage() {
       <LeadModal
         open={Boolean(editingLead)}
         onClose={() => setEditingLead(null)}
-        onSaved={() => {
-          void reload();
-          // A new object makes the open drawer load the edited lead again.
-          setActiveLead((lead) => lead && { ...lead });
-        }}
+        onSaved={() => void reload()}
         lead={editingLead}
       />
     </AppShell>

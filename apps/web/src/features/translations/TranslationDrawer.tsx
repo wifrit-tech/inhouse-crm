@@ -1,18 +1,26 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { CheckCircle2, FileText, Undo2 } from "lucide-react";
+import { FileText, Loader2 } from "lucide-react";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
+import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
-import { ConfirmModal } from "@/features/batches/ConfirmModal";
 import { errorText } from "@/features/batches/types";
 import { CollegeTypeBadge } from "@/features/colleges/CollegeTypeBadge";
 import { translationsApi } from "@/lib/api";
 import { openBlob, unwrapData } from "@/lib/api-client";
+import { cn } from "@/lib/cn";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
-import { momentText, STATUS_LABELS, STATUS_TONES, type TranslationDetail, type TranslationRow } from "./types";
+import { momentText, STATUS_LABELS, STATUS_TONES, type TranslationDetail, type TranslationReference, type TranslationRow } from "./types";
+import { TranslatorSelect, useTranslator } from "./TranslatorSelect";
+
+type SentStatus = "APPLIED" | "RECEIVED";
+const STATUSES: Array<{ value: SentStatus; label: string; active: string }> = [
+  { value: "APPLIED", label: "Applied", active: "bg-emerald-700 text-white" },
+  { value: "RECEIVED", label: "Received", active: "bg-sky-700 text-white" },
+];
 
 const historyText = ({ action, metadata }: TranslationDetail["history"][number]) => {
   const translator = metadata?.translator || "the translator";
@@ -21,11 +29,12 @@ const historyText = ({ action, metadata }: TranslationDetail["history"][number])
   return metadata?.to === "APPLIED" ? "Received was undone" : `Sending to ${translator} was undone`;
 };
 
-export function TranslationDrawer({ row, onClose, onChanged }: { row: TranslationRow; onClose: () => void; onChanged: () => void }) {
+export function TranslationDrawer({ row, translators, onClose, onChanged }: { row: TranslationRow; translators: TranslationReference["translators"]; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const [detail, setDetail] = useState<TranslationDetail | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [undoing, setUndoing] = useState(false);
+  const [saving, setSaving] = useState<SentStatus | null>(null);
+  const [remarks, setRemarks] = useState("");
+  const translator = useTranslator(translators);
   const { applicationId } = row;
 
   const load = useCallback(async (run: LiveRun) => {
@@ -38,18 +47,21 @@ export function TranslationDrawer({ row, onClose, onChanged }: { row: Translatio
   }, [applicationId, toast]);
   const reload = useLiveData(load);
   const shown = detail ?? row;
+  const pending = shown.status === "PENDING";
 
-  const change = async (action: () => Promise<unknown>, done: string) => {
-    setBusy(true);
+  const setStatus = async (to: SentStatus) => {
+    setSaving(to);
     try {
-      await action();
-      toast.success(done);
+      // A pending student is first recorded as sent, so that the history shows the translator.
+      if (pending) await translationsApi.apply({ applicationIds: [applicationId], translatorId: translator.translatorId, remarks: remarks.trim() || null });
+      if (to === "RECEIVED") await translationsApi.receive([applicationId]);
+      else if (!pending) await translationsApi.undo(applicationId, "RECEIVED");
+      toast.success(`Status changed to ${STATUS_LABELS[to]}`);
     } catch (error) {
-      toast.error("Nothing was saved", errorText(error));
+      toast.error("Could not change the status", errorText(error));
     } finally {
-      setBusy(false);
-      setUndoing(false);
-      void reload();
+      await reload();
+      setSaving(null);
       onChanged();
     }
   };
@@ -66,13 +78,38 @@ export function TranslationDrawer({ row, onClose, onChanged }: { row: Translatio
     <>
       <Drawer open onClose={onClose} title={shown.fullName} subtitle={shown.registrationId} headerExtra={<Badge tone={STATUS_TONES[shown.status]}>{STATUS_LABELS[shown.status]}</Badge>}>
         <div className="space-y-6">
-          {shown.status !== "PENDING" && (
-            <div className="flex flex-wrap gap-2">
-              {shown.status === "APPLIED" && (
-                <Button size="sm" loading={busy} icon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={() => void change(() => translationsApi.receive([applicationId]), "Translation received")}>Mark Received</Button>
+          {detail && (
+            <section className="rounded-xl border border-borderline bg-subtle/60 p-4">
+              {pending && (
+                <div className="mb-4 space-y-4">
+                  <TranslatorSelect choice={translator} onAdded={onChanged} />
+                  <Input label="Remarks (Optional)" maxLength={500} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+                </div>
               )}
-              <Button size="sm" variant="secondary" disabled={busy} icon={<Undo2 className="h-3.5 w-3.5" />} onClick={() => setUndoing(true)}>Undo {STATUS_LABELS[shown.status]}</Button>
-            </div>
+              <p id="translation-status" className="mb-1.5 text-xs font-medium text-ink">Translation Status</p>
+              <div role="group" aria-labelledby="translation-status" className="grid grid-cols-2 gap-1 rounded-xl border border-borderline bg-white p-1">
+                {STATUSES.map(({ value, label, active }) => {
+                  const current = shown.status === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={current}
+                      disabled={current || saving !== null || (pending && !translator.translatorId)}
+                      onClick={() => void setStatus(value)}
+                      className={cn(
+                        "flex h-9 items-center justify-center gap-1.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-brand/25",
+                        current ? active : "text-ink-secondary enabled:hover:bg-subtle enabled:hover:text-ink disabled:opacity-50",
+                      )}
+                    >
+                      {saving === value && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {pending && <p className="mt-2 text-xs text-ink-muted">{translator.translatorId ? "Now Pending. Click the new status to save it." : "Choose a translator first."}</p>}
+            </section>
           )}
           <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
             {facts.map(([label, value]) => (
@@ -121,17 +158,6 @@ export function TranslationDrawer({ row, onClose, onChanged }: { row: Translatio
           </section>
         </div>
       </Drawer>
-      {undoing && shown.status !== "PENDING" && (
-        <ConfirmModal
-          title={`Undo ${STATUS_LABELS[shown.status]}?`}
-          confirmLabel="Undo"
-          busy={busy}
-          onClose={() => setUndoing(false)}
-          onConfirm={() => void change(() => translationsApi.undo(applicationId, shown.status as "APPLIED" | "RECEIVED"), "The last step was undone")}
-        >
-          {shown.fullName} goes back to {shown.status === "RECEIVED" ? "Applied" : "Pending Apply"}. The history keeps this change.
-        </ConfirmModal>
-      )}
     </>
   );
 }

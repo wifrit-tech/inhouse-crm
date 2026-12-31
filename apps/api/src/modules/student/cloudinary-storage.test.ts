@@ -124,7 +124,7 @@ test("oversized files and missing Cloudinary configuration fail before SDK uploa
       organizationId: "org-a",
       studentId: "student-a",
       fileName: "large.pdf",
-      file: Buffer.alloc(200 * 1024 + 1, 0x25),
+      file: Buffer.alloc(10 * 1024 * 1024 + 1, 0x25),
       extension: ".pdf",
     }),
     (error: { status?: number }) => error.status === 413,

@@ -44,7 +44,7 @@ export const officerIdsForStudent = async (tx: Tx, organizationId: string, stude
 };
 
 const REGISTRATION_ELIGIBLE = {
-  payments: { some: { stage: "REGISTRATION" as const, status: "VERIFIED" as const } },
+  registrationCompletedAt: { not: null },
 };
 
 const STAFF_LETTER_ROLES = ["COUNSELLOR", "CRM_ORGANIZATION_ADMIN"];

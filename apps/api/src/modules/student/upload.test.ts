@@ -100,7 +100,7 @@ const parseStudentDocument = (file: Buffer, name: string) =>
     studentDocument: true,
   });
 
-test("student-uploaded documents at or below 200 KB are accepted by signature", async () => {
+test("student-uploaded documents at or below 10 MB are accepted by signature", async () => {
   const atLimit = Buffer.concat([
     validPdf,
     Buffer.alloc(MAX_STUDENT_DOCUMENT_BYTES - validPdf.length),
@@ -111,7 +111,7 @@ test("student-uploaded documents at or below 200 KB are accepted by signature", 
   assert.equal(png.mimeType, "image/png");
 });
 
-test("student-uploaded documents larger than 200 KB are rejected", async () => {
+test("student-uploaded documents larger than 10 MB are rejected", async () => {
   const oversized = Buffer.concat([
     pdfSignature,
     Buffer.alloc(MAX_STUDENT_DOCUMENT_BYTES),
@@ -119,7 +119,7 @@ test("student-uploaded documents larger than 200 KB are rejected", async () => {
   await assert.rejects(
     parseStudentDocument(oversized, "large.pdf"),
     (error: { status?: number; message?: string }) =>
-      error.status === 413 && /200 KB/.test(error.message ?? ""),
+      error.status === 413 && /10 MB/.test(error.message ?? ""),
   );
 });
 
@@ -183,7 +183,7 @@ test("student route memory upload rejects oversize and spoofed files", async () 
   const tooLargePayload = (await tooLargeResponse.json()) as {
     message?: string;
   };
-  assert.match(tooLargePayload.message ?? "", /200 KB/);
+  assert.match(tooLargePayload.message ?? "", /10 MB/);
 
   const spoofedResponse = await postStudentDocumentThroughMemoryUpload(
     Buffer.from("MZ executable"),
@@ -373,6 +373,9 @@ test("staff list, detail, and document endpoints enforce assigned counsellor sco
     (prisma.prisma as any).$transaction = async (callback: any) =>
       callback({
         $executeRaw: async () => {},
+        payment: { findMany: async () => [] },
+        paymentAttempt: { aggregate: async () => ({ _sum: { amount: null } }) },
+        paymentLink: { aggregate: async () => ({ _sum: { amount: null } }) },
         refreshToken: {
           findFirst: async () => ({
             id: "session",
@@ -605,7 +608,7 @@ test("student and staff preview endpoints require an authenticated session", asy
   }
 });
 
-test("legacy previews over 200 KB are served inline and database paths cannot traverse storage", async () => {
+test("legacy previews over 10 MB are served inline and database paths cannot traverse storage", async () => {
   const fileKey = "student/org-a/student-a/documents/legacy.pdf";
   const absolutePath = join(testStorageRoot, ...fileKey.split("/"));
   await mkdir(join(absolutePath, ".."), { recursive: true });

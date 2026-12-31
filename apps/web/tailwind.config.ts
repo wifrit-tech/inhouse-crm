@@ -25,6 +25,12 @@ const config: Config = {
           soft: "#EEF2FF",
         },
       },
+      keyframes: {
+        pop: { "0%": { transform: "scale(0)" }, "60%": { transform: "scale(1.3)" }, "100%": { transform: "scale(1)" } },
+      },
+      animation: {
+        pop: "pop 300ms ease-out",
+      },
       borderRadius: {
         card: "12px",
         modal: "16px",

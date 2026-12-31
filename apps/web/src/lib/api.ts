@@ -3,6 +3,8 @@
 import { apiRequest } from "./api-client";
 import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
 
+export type LeadReportQuery = Record<string, string | number | undefined>;
+
 export const authApi = {
   me: () => apiRequest<SessionInfo>("/api/auth/me"),
   login: (body: { email: string; password: string }) =>
@@ -106,6 +108,15 @@ export const leadsApi = {
     apiRequest("/api/crm/leads/dashboard", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
+  report: (query: LeadReportQuery) => apiRequest("/api/crm/leads/report", { query }),
+  reportOptions: () => apiRequest("/api/crm/leads/report/options"),
+  /** For saveBlob. Without `page` the file holds every matching lead. */
+  reportExportPath: (format: "xlsx" | "csv", query: LeadReportQuery) => {
+    const params = new URLSearchParams({ format });
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    return `/api/crm/leads/report/export?${params}`;
+  },
   clashes: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads/clashes", { query }),
   clashHistory: (id: string, query?: Record<string, string | number>) =>
@@ -125,6 +136,9 @@ export const leadsApi = {
     apiRequest(`/api/crm/leads/${id}/activities`, { query }),
   addFollowUp: (id: string, body: Record<string, unknown>) =>
     apiRequest(`/api/crm/leads/${id}/follow-ups`, { method: "POST", body }),
+  /** The date and time are India time. */
+  addReminder: (id: string, body: { date: string; time: string; note?: string }) =>
+    apiRequest(`/api/crm/leads/${id}/reminders`, { method: "POST", body }),
   updateFollowUp: (
     id: string,
     followUpId: string,
@@ -335,6 +349,51 @@ export const batchesApi = {
     apiRequest(`/api/organization/students/${studentId}/batch`, { method: "PUT", body: { batchId } }),
 };
 
+const EXAM_BATCHES = "/api/organization/exam-batches";
+interface ExamBatchDetails { name: string; examAt: string; meetingUrl: string | null; instructions: string | null }
+
+export const examBatchesApi = {
+  list: (query?: BatchQuery) => apiRequest(EXAM_BATCHES, { query }),
+  summary: () => apiRequest(`${EXAM_BATCHES}/summary`),
+  students: (query?: BatchQuery) => apiRequest(`${EXAM_BATCHES}/students`, { query }),
+  eligible: (type: "WRITTEN" | "INTERVIEW", query?: BatchQuery) => apiRequest(`${EXAM_BATCHES}/eligible`, { query: { ...query, type } }),
+  detail: (id: string) => apiRequest(`${EXAM_BATCHES}/${id}`),
+  create: (body: ExamBatchDetails & { type: "WRITTEN" | "INTERVIEW"; applicationIds: string[] }) => apiRequest(EXAM_BATCHES, { method: "POST", body }),
+  update: (id: string, body: ExamBatchDetails) => apiRequest(`${EXAM_BATCHES}/${id}`, { method: "PUT", body }),
+  remove: (id: string) => apiRequest(`${EXAM_BATCHES}/${id}`, { method: "DELETE" }),
+  addStudents: (id: string, applicationIds: string[]) => apiRequest(`${EXAM_BATCHES}/${id}/students`, { method: "POST", body: { applicationIds } }),
+  removeStudent: (id: string, memberId: string) => apiRequest(`${EXAM_BATCHES}/${id}/students/${memberId}`, { method: "DELETE" }),
+  moveStudent: (id: string, memberId: string, toBatchId: string) =>
+    apiRequest(`${EXAM_BATCHES}/${id}/students/${memberId}/move`, { method: "POST", body: { toBatchId } }),
+  setResult: (id: string, memberId: string, result: "PENDING" | "PASSED" | "FAILED") =>
+    apiRequest(`${EXAM_BATCHES}/${id}/students/${memberId}/result`, { method: "POST", body: { result } }),
+  /** Up to 10 students per call. */
+  sendEmail: (id: string, memberIds: string[]) => apiRequest(`${EXAM_BATCHES}/${id}/send-email`, { method: "POST", body: { memberIds } }),
+  whatsappOpened: (id: string, memberIds: string[]) => apiRequest(`${EXAM_BATCHES}/${id}/whatsapp-opened`, { method: "POST", body: { memberIds } }),
+};
+
+const INVITATIONS = "/api/organization/invitations";
+type InvitationStep = "PENDING" | "REQUESTED" | "RECEIVED";
+interface InvitationDates { entryDate: string; expiryDate: string }
+
+export const invitationsApi = {
+  list: (query?: BatchQuery) => apiRequest(INVITATIONS, { query }),
+  summary: () => apiRequest(`${INVITATIONS}/summary`),
+  /** The dates are needed for RECEIVED, and only then. */
+  setStatus: (applicationIds: string[], from: InvitationStep, to: InvitationStep, dates?: InvitationDates) =>
+    apiRequest(`${INVITATIONS}/status`, { method: "POST", body: { applicationIds, from, to, ...(dates ? { dates } : {}) } }),
+  setDates: (applicationId: string, dates: InvitationDates) => apiRequest(`${INVITATIONS}/${applicationId}/dates`, { method: "PUT", body: dates }),
+  uploadFile: (applicationId: string, file: File, dates: InvitationDates, onUploadProgress?: (percent: number) => void) => {
+    const fd = new FormData();
+    fd.append("entryDate", dates.entryDate);
+    fd.append("expiryDate", dates.expiryDate);
+    fd.append("file", file);
+    return apiRequest(`${INVITATIONS}/${applicationId}/file`, { method: "POST", body: fd, onUploadProgress });
+  },
+  /** For openBlob. */
+  filePath: (applicationId: string) => `/api/organization/admissions/applications/${applicationId}/invitation/file`,
+};
+
 const TRANSLATIONS = "/api/organization/translations";
 
 export const translationsApi = {
@@ -448,7 +507,7 @@ export const studentsApi = {
     }),
   updateProfile: (body: Record<string, unknown>) =>
     apiRequest("/api/student/me/profile", { method: "PUT", body }),
-  uploadDocument: (file: File, kind: string, docTypeId?: string) => {
+  uploadDocument: (file: File, kind: string, docTypeId?: string, onUploadProgress?: (percent: number) => void) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("kind", kind);
@@ -456,6 +515,7 @@ export const studentsApi = {
     return apiRequest("/api/student/me/documents", {
       method: "POST",
       body: fd,
+      onUploadProgress,
     });
   },
   uploadPaymentProof: (
@@ -477,19 +537,15 @@ export const studentsApi = {
   listStaff: (query?: { search?: string; page?: number; pageSize?: number }) =>
     apiRequest("/api/organization/students", { query }),
   getStaff: (id: string) => apiRequest(`/api/organization/students/${id}`),
-  createPaymentLink: (studentId: string, amount: number) =>
-    apiRequest(`/api/organization/students/${studentId}/payment-links`, {
-      method: "POST",
-      body: { amount },
-    }),
   updatePaymentLink: (studentId: string, linkId: string, action: "check" | "cancel") =>
     apiRequest(`/api/organization/students/${studentId}/payment-links/${linkId}/${action}`, {
       method: "POST",
     }),
-  cancelRegistration: (studentId: string, reason: string) =>
+  /** `confirmPaid` is needed for a student who has paid. */
+  cancelRegistration: (studentId: string, reason: string, confirmPaid: boolean) =>
     apiRequest(`/api/organization/students/${studentId}/cancel-registration`, {
       method: "POST",
-      body: { reason },
+      body: { reason, confirmPaid },
     }),
   restoreRegistration: (studentId: string) =>
     apiRequest(`/api/organization/students/${studentId}/restore-registration`, {
@@ -504,6 +560,12 @@ export const studentsApi = {
       `/api/organization/students/${studentId}/documents/${documentId}/review`,
       { method: "PATCH", body },
     ),
+  uploadDocumentForStudent: (studentId: string, file: File, docTypeId: string, onUploadProgress?: (percent: number) => void) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("docTypeId", docTypeId);
+    return apiRequest(`/api/organization/students/${studentId}/documents`, { method: "POST", body: fd, onUploadProgress });
+  },
   uploadAdmissionLetter: (studentId: string, file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -602,6 +664,36 @@ export const orgApi = {
     }),
   employees: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/organization/employees", { query }),
+  managedEmployees: (query: { page: number; limit: number; search?: string; type?: string; status?: string }) =>
+    apiRequest("/api/organization/employees/manage", { query }),
+  employeeOptions: () => apiRequest("/api/organization/employees/manage/options"),
+  employeeSummary: (id: string) => apiRequest(`/api/organization/employees/${id}/summary`),
+  createEmployee: (body: {
+    name: string;
+    email: string;
+    phone: string;
+    department: string;
+    branchIds: string[];
+    password: string;
+    designation: string | null;
+    managerId: string | null;
+    permissions: string[];
+  }) => apiRequest("/api/organization/employees", { method: "POST", body }),
+  /** Emails the saved password to the employee again. */
+  sendEmployeeLogin: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}/login-details`, { method: "POST" }),
+  updateEmployee: (
+    id: string,
+    body: { name: string; phone: string | null; designation: string | null; managerId: string | null; branchIds: string[] },
+  ) => apiRequest(`/api/organization/employees/${id}`, { method: "PATCH", body }),
+  setEmployeeStatus: (id: string, status: "ACTIVE" | "INACTIVE") =>
+    apiRequest(`/api/organization/employees/${id}/status`, { method: "PUT", body: { status } }),
+  resetEmployeePassword: (id: string, password: string) =>
+    apiRequest(`/api/organization/employees/${id}/password`, { method: "PUT", body: { password } }),
+  revealEmployeePassword: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}/password/reveal`, { method: "POST" }),
+  deleteEmployee: (id: string) =>
+    apiRequest(`/api/organization/employees/${id}`, { method: "DELETE" }),
   employeePermissions: (id: string) =>
     apiRequest(`/api/organization/employees/${id}/permissions`),
   updateEmployeePermissions: (

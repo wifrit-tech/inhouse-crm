@@ -6,7 +6,8 @@ import multer, { MulterError } from "multer";
 import { ApiError } from "../../lib/errors.js";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-export const MAX_STUDENT_DOCUMENT_BYTES = 200 * 1024;
+/** The size a person may choose. Files are made smaller before they are stored, see compress-file.ts. */
+export const MAX_STUDENT_DOCUMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_PAYMENT_PROOF_BYTES = 2 * 1024 * 1024;
 
 export const STUDENT_DOCUMENT_TYPES = {
@@ -91,7 +92,7 @@ export const parseStudentDocumentUpload: RequestHandler = (req, res, next) => {
             new ApiError(
               413,
               "FILE_TOO_LARGE",
-              "Please reduce the file to 200 KB or less and upload it again.",
+              "Please reduce the file to 10 MB or less and upload it again.",
             ),
           );
           return;
@@ -131,14 +132,14 @@ export const parseStudentDocumentUpload: RequestHandler = (req, res, next) => {
         new ApiError(
           413,
           "FILE_TOO_LARGE",
-          "Please reduce the file to 200 KB or less and upload it again.",
+          "Please reduce the file to 10 MB or less and upload it again.",
         ),
       );
       return;
     }
 
     const detected = detectStudentDocumentType(file.buffer);
-    const extension = extname(file.originalname).toLowerCase();
+    const extension = extname(file.originalname).toLowerCase().replace(/^\.jpeg$/, ".jpg");
     if (!detected || detected.extension !== extension) {
       next(
         new ApiError(
@@ -241,7 +242,7 @@ export const parseSingleFile = (
             413,
             "FILE_TOO_LARGE",
             options.studentDocument && maxBytes === MAX_STUDENT_DOCUMENT_BYTES
-              ? "Please reduce the file to 200 KB or less and upload it again."
+              ? "Please reduce the file to 10 MB or less and upload it again."
               : `File is too large (max ${Math.floor(maxBytes / 1024)} KB).`,
           ),
         ),
@@ -291,7 +292,7 @@ export const parseSingleFile = (
             413,
             "FILE_TOO_LARGE",
             options.studentDocument && maxBytes === MAX_STUDENT_DOCUMENT_BYTES
-              ? "Please reduce the file to 200 KB or less and upload it again."
+              ? "Please reduce the file to 10 MB or less and upload it again."
               : `File is too large (max ${Math.floor(maxBytes / 1024)} KB).`,
           ),
         );
@@ -383,7 +384,7 @@ export const readLegacyStudentDocumentForImport = async (
         throw new ApiError(
           413,
           "FILE_TOO_LARGE",
-          "Please reduce the file to 200 KB or less and upload it again.",
+          "Please reduce the file to 10 MB or less and upload it again.",
         );
       }
       file = await handle.readFile();

@@ -38,7 +38,7 @@ export default function FormUpdatePage() {
     setBusy(true);
     try {
       await studentsApi.updateProfile({ ...values, fatherMobile: portal?.profile?.fatherMobile || null, motherMobile: portal?.profile?.motherMobile || null, collegeIds, countryIds: countries, hsPassYear: values.hsPassYear || null, hsMarks: values.hsMarks || null, neetScore: values.neetScore || null, declarationAccepted: true });
-      toast.success("Registration details saved"); router.push("/student-portal");
+      toast.success("Registration details saved"); router.push("/student-portal#payment");
     } catch (error) { toast.error("Could not save changes", error instanceof Error ? error.message : "Please check the fields and try again."); }
     finally { setBusy(false); }
   };

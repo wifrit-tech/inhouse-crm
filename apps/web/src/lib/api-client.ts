@@ -181,7 +181,28 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
   isPlatform?: boolean;
   skipRefresh?: boolean;
   rawResponse?: boolean;
+  /** Called with 0 to 100 while the request body is sent. */
+  onUploadProgress?: (percent: number) => void;
 }
+
+/** `fetch` cannot report how much of a file was sent, so uploads with a progress bar use XMLHttpRequest. */
+const sendWithProgress = (url: string, method: string, headers: Headers, body: FormData, onProgress: (percent: number) => void) =>
+  new Promise<Response>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    xhr.withCredentials = true;
+    headers.forEach((value, key) => xhr.setRequestHeader(key, value));
+    xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+      if (lengthComputable) onProgress(Math.round((loaded / total) * 100));
+    };
+    xhr.onload = () =>
+      resolve(new Response(xhr.status === 204 ? null : xhr.responseText, {
+        status: xhr.status,
+        headers: { "content-type": xhr.getResponseHeader("content-type") ?? "" },
+      }));
+    xhr.onerror = () => reject(new TypeError("Could not reach the server. Check your connection and try again."));
+    xhr.send(body);
+  });
 
 function buildUrl(path: string, query?: RequestOptions["query"]): string {
   const url = path.startsWith("/") ? path : `/${path}`;
@@ -281,8 +302,10 @@ export async function apiRequest<T = unknown>(
     : ORGANIZATION_REFRESH_URL;
   const completedAtStart = refreshStates[refreshUrl]!.completed;
 
-  const res = await fetch(buildUrl(path, options.query), {
-    ...options,
+  const { onUploadProgress, ...fetchOptions } = options;
+  const url = buildUrl(path, options.query);
+  const res = onUploadProgress && isFormData ? await sendWithProgress(url, method, headers, options.body as FormData, onUploadProgress) : await fetch(url, {
+    ...fetchOptions,
     method,
     headers,
     credentials: "include",

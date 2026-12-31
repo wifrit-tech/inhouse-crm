@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CalendarClock, Edit2, KeyRound, Phone, UserPlus } from "lucide-react";
+import { BellPlus, CalendarClock, Edit2, KeyRound, Phone, UserPlus } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
@@ -14,6 +14,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, formatDateTime, humanizeEnum } from "@/lib/cn";
 import { canViewClashes, isOrgAdmin } from "@/lib/nav-access";
+import { ReminderModal, reminderTime } from "./ReminderModal";
 import { StudentLoginDialog } from "./StudentLoginDialog";
 import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "./callResult";
 import type { ActivityRecord, FollowUpRecord, LeadClashAttempt, LeadClashChannel, LeadCreator, LeadRecord } from "@/lib/types";
@@ -81,6 +82,7 @@ export function LeadDetailDrawer({
   const [savingFu, setSavingFu] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const [fuActionFor, setFuActionFor] = useState<FollowUpRecord | null>(null);
   const [fuAction, setFuAction] = useState("COMPLETE");
   const [fuResult, setFuResult] = useState(EMPTY_CALL_RESULT);
@@ -120,6 +122,7 @@ export function LeadDetailDrawer({
       setClashes(null);
       setTab(initialTab);
       setLoginOpen(false);
+      setReminderOpen(false);
     }
   }, [lead, initialTab]);
   const reloadDetail = useLiveData(loadDetail, Boolean(lead));
@@ -208,6 +211,7 @@ export function LeadDetailDrawer({
   // In INTERNAL workspaces the API accepts only the counsellor this lead is assigned to, not even an admin.
   const assignedToMe = Boolean(session) && (current?.assignedToId ?? current?.assignedTo?.id) === session?.user.id;
   const isLeadCounsellor = isInternal && session?.user.role === "COUNSELLOR" && assignedToMe;
+  const reminders = current?.reminders ?? [];
   const student = current?.studentProfiles?.[0];
   const loginStatus = student?.loginStatus;
   const canSendLogin = loginStatus === "TEMPORARY" && isInternal && (isLeadCounsellor || isOrgAdmin(session));
@@ -280,12 +284,26 @@ export function LeadDetailDrawer({
             <div className="flex flex-wrap gap-2">
               {canUpdate && (
                 <>
-                  <Button size="sm" variant="secondary" icon={<Edit2 className="h-3.5 w-3.5" />} onClick={() => onEdit(current)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Edit2 className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      // The edit form replaces this panel instead of opening on top of it.
+                      onClose();
+                      onEdit(current);
+                    }}
+                  >
                     Edit Lead
                   </Button>
                   <Button size="sm" variant="soft" icon={<CalendarClock className="h-3.5 w-3.5" />} onClick={() => setTab("followups")}>
                     Log Follow-up
                   </Button>
+                  {isInternal && (
+                    <Button size="sm" variant="soft" icon={<BellPlus className="h-3.5 w-3.5" />} onClick={() => setReminderOpen(true)}>
+                      Add Reminder
+                    </Button>
+                  )}
                 </>
               )}
               {student && (canSendLogin || canSetPassword) && (
@@ -303,7 +321,6 @@ export function LeadDetailDrawer({
               <p className="text-xs text-ink-secondary">
                 Registered · {student.registrationId || "—"}
                 {loginStatus === "SET_BY_STUDENT" && " · Password set by student"}
-                {loginStatus === "EXPIRED" && " · Temporary password expired"}
                 {loginStatus === "CANCELLED" && " · Registration cancelled"}
               </p>
             )}
@@ -316,6 +333,7 @@ export function LeadDetailDrawer({
                 { id: "overview", label: "Overview" },
                 { id: "activities", label: "Activities", count: activities.length },
                 { id: "followups", label: "Follow-ups", count: followUps.length },
+                ...(isInternal ? [{ id: "reminders", label: "Reminders", count: reminders.length }] : []),
                 ...(showClashes ? [{ id: "clashes", label: "Clash History", count: clashes?.total }] : []),
               ]}
             />
@@ -380,6 +398,24 @@ export function LeadDetailDrawer({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {tab === "reminders" && isInternal && (
+              <div className="space-y-2">
+                {reminders.length === 0 && (
+                  <p className="py-8 text-center text-xs text-ink-muted">No reminders on this lead.</p>
+                )}
+                {reminders.map((r) => (
+                  <div key={r.id} className="rounded-xl border border-borderline p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink">{reminderTime(r.remindAt)}</span>
+                      <Badge tone={r.notifiedAt ? "slate" : "sky"}>{r.notifiedAt ? "Notified" : "Upcoming"}</Badge>
+                    </div>
+                    {r.note && <p className="mt-1 whitespace-pre-line text-xs text-ink-secondary">{r.note}</p>}
+                    <p className="mt-1 text-[11px] text-ink-muted">Added by {r.createdBy?.name || "—"}</p>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -554,6 +590,17 @@ export function LeadDetailDrawer({
           )}
         </div>
       </Modal>
+
+      {reminderOpen && current && (
+        <ReminderModal
+          lead={{ id: current.id, name: current.name || current.fullName }}
+          onClose={() => setReminderOpen(false)}
+          onSaved={() => {
+            setTab("reminders");
+            void reloadDetail();
+          }}
+        />
+      )}
 
       {loginOpen && current && student && (
         <StudentLoginDialog

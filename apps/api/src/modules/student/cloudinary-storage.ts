@@ -4,13 +4,14 @@ import { v2 as cloudinary } from "cloudinary";
 import type { Response } from "express";
 import { ApiError } from "../../lib/errors.js";
 import { sendStudentDownload } from "./upload.js";
+import { compressStudentFile } from "./compress-file.js";
 import {
   detectStudentDocumentType,
   MAX_STUDENT_DOCUMENT_BYTES,
   readStudentPreviewFile,
 } from "./upload.js";
 
-const CLOUDINARY_TIMEOUT_MS = 10_000;
+const CLOUDINARY_TIMEOUT_MS = 30_000;
 const PRIVATE_URL_TTL_SECONDS = 5 * 60;
 
 type CloudinaryConfiguration = {
@@ -74,7 +75,7 @@ export const uploadStudentDocumentToCloudinary = async (input: {
   fileName?: string;
   file: Buffer;
   extension: string;
-  /** Defaults to the 200 KB limit for documents uploaded by students. */
+  /** Defaults to the 10 MB limit for documents uploaded by students. */
   maxBytes?: number;
 }): Promise<CloudinaryDocumentMetadata> => {
   const maxBytes = input.maxBytes ?? MAX_STUDENT_DOCUMENT_BYTES;
@@ -82,7 +83,7 @@ export const uploadStudentDocumentToCloudinary = async (input: {
     throw new ApiError(
       413,
       "FILE_TOO_LARGE",
-      `Please reduce the file to ${Math.floor(maxBytes / 1024)} KB or less and upload it again.`,
+      `Please reduce the file to ${Math.floor(maxBytes / 1024 / 1024)} MB or less and upload it again.`,
     );
   }
   const detected = detectStudentDocumentType(input.file);
@@ -94,6 +95,7 @@ export const uploadStudentDocumentToCloudinary = async (input: {
     );
   }
   const { folder } = getConfiguration();
+  const file = await compressStudentFile(input.file, detected.extension);
   const documentId = input.documentId ?? randomUUID();
   const resourceType =
     input.extension === ".jpg" || input.extension === ".png" ? "image" : "raw";
@@ -130,7 +132,7 @@ export const uploadStudentDocumentToCloudinary = async (input: {
         resolve(response);
       },
     );
-    Readable.from([input.file]).pipe(stream);
+    Readable.from([file]).pipe(stream);
   });
   return {
     storageProvider: "CLOUDINARY",

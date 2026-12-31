@@ -1,7 +1,8 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import type { AuthRequest } from "../../middleware/require-auth.js";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { withTenant } from "../../middleware/with-tenant.js";
-import { sendError } from "../../lib/errors.js";
+import { ApiError, sendError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { tenantTransaction } from "../../lib/prisma.js";
@@ -13,6 +14,7 @@ import {
   employeeDirectoryQuerySchema,
   listOrganizationEmployees,
 } from "./service.js";
+import * as manage from "./manage-service.js";
 
 export const employeeDirectoryRouter = Router();
 const permissionUpdateSchema = z.object({ enabled: z.array(z.string().min(1)).max(200), reset: z.boolean().optional() }).strict();
@@ -22,14 +24,14 @@ employeeDirectoryRouter.get("/:employeeId/permissions", withTenant(), async (req
   const employeeId = String(req.params.employeeId);
   const admin = await tenantPrisma.user.findFirst({ where: { id: auth.userId, organizationId: auth.organizationId, status: "ACTIVE", role: "CRM_ORGANIZATION_ADMIN" }, select: { id: true } });
   if (!admin || employeeId === auth.userId) return sendError(req, res, 403, "FORBIDDEN", "Only an Organization Admin can manage another employee's permissions.");
-  const employee = await tenantPrisma.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId }, select: { id: true, name: true, email: true, role: true, status: true, customRoleId: true, customPermissions: { select: { permissionId: true, effect: true } }, customRole: { select: { id: true, name: true, active: true, grants: { select: { permission: true, scope: true } } } } } });
+  const employee = await tenantPrisma.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId, deletedAt: null }, select: { id: true, name: true, email: true, role: true, status: true, customRoleId: true, customPermissions: { select: { permissionId: true, effect: true } }, customRole: { select: { id: true, name: true, active: true, grants: { select: { permission: true, scope: true } } } } } });
   if (!employee) return sendError(req, res, 404, "NOT_FOUND", "Employee not found.");
+  const workspaceType = (req as AuthRequest).workspaceType;
   // An active custom role replaces the built-in role's grants, as in getUserEffectivePermissionScope.
   const grants = employee.customRole?.active ? employee.customRole.grants : await tenantPrisma.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
   const removed = employee.customPermissions.filter((p) => p.effect === "DENY").map((p) => p.permissionId);
   const allowed = employee.customPermissions.filter((p) => p.effect === "ALLOW").map((p) => p.permissionId);
   const scopes = new Map(grants.map((grant) => [grant.permission, grant.scope]));
-  const workspaceType = (req as AuthRequest).workspaceType;
   sendResponse(res, 200, "Employee permissions retrieved.", { employee: { id: employee.id, name: employee.name, email: employee.email, role: employee.customRole?.active ? employee.customRole.name : employee.role, status: employee.status }, permissions: CRM_PERMISSIONS.filter((permission) => isPermissionEnabledForWorkspace(workspaceType, permission) && permission !== "roles:manage").map((permission) => { const scope = scopes.get(permission) ?? "NONE"; const denied = removed.includes(permission); const granted = allowed.includes(permission); return { permission, scope: granted ? "ALL" as const : scope, effective: granted || (scope !== "NONE" && !denied), effect: denied ? "DENY" as const : granted ? "ALLOW" as const : null }; }), removed, allowed });
 });
 
@@ -45,7 +47,7 @@ employeeDirectoryRouter.put("/:employeeId/permissions", withTenant(), async (req
   let result: { employee: { id: string; name: string; email: string; role: string; status: string }; permissions: Array<{ permission: string; scope: string; effective: boolean; effect: "ALLOW" | "DENY" | null }>; removed: string[]; allowed: string[] } | null;
   try {
   result = await tenantTransaction(auth.organizationId, async (tx) => {
-    const employee = await tx.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId }, select: { id: true, name: true, email: true, role: true, status: true, customRole: { select: { active: true, name: true, grants: { select: { permission: true, scope: true } } } } } });
+    const employee = await tx.user.findFirst({ where: { id: employeeId, organizationId: auth.organizationId, deletedAt: null }, select: { id: true, name: true, email: true, role: true, status: true, customRole: { select: { active: true, name: true, grants: { select: { permission: true, scope: true } } } } } });
     if (!employee) return null;
     if (employee.role === "CRM_ORGANIZATION_ADMIN") throw new Error("ADMIN_CUSTOM_FORBIDDEN");
     const grants = employee.customRole?.active ? employee.customRole.grants : await tx.roleGrant.findMany({ where: { organizationId: auth.organizationId, role: employee.role }, select: { permission: true, scope: true } });
@@ -116,6 +118,83 @@ employeeDirectoryRouter.get("/admission-assignees", withTenant("applications:man
   }
   const employees = await listAdmissionAssignees(auth.organizationId);
   sendResponse(res, 200, "Admission employees retrieved.", employees.map(({ _count, ...employee }) => ({ ...employee, assignedCollegeCount: _count.collegeAccess })));
+});
+
+/** Employee Management exists only in INTERNAL workspaces and covers every employee, so it needs organization-wide access. */
+const manageEmployees = [
+  withTenant("users:manage"),
+  (req: Request, res: Response, next: NextFunction) => {
+    if ((req as AuthRequest).workspaceType === "INTERNAL" && req.recordScope === "ALL") return next();
+    sendError(req, res, 403, "FORBIDDEN", "You do not have permission to manage employees.");
+  },
+];
+const passwordLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  keyGenerator: (req) => (req as AuthRequest).auth?.userId ?? ipKeyGenerator(req.ip ?? "unknown"),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+const actor = (req: Request): manage.EmployeeActor => {
+  const { organizationId, userId } = (req as AuthRequest).auth!;
+  return { organizationId, userId, ipAddress: req.ip, userAgent: req.get("user-agent")?.slice(0, 500) };
+};
+const parseInput = <T extends z.ZodType>(schema: T, value: unknown): z.output<T> => {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new ApiError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please check the details and try again.",
+    parsed.error.issues.map((issue) => ({ field: issue.path.map(String).join("."), message: issue.message })));
+};
+
+employeeDirectoryRouter.get("/manage", ...manageEmployees, async (req, res) => {
+  const { items, meta } = await manage.listManagedEmployees(actor(req), parseInput(manage.managedEmployeesQuerySchema, req.query));
+  sendResponse(res, 200, "Employees retrieved.", items, meta);
+});
+
+employeeDirectoryRouter.get("/manage/options", ...manageEmployees, async (req, res) => {
+  sendResponse(res, 200, "Employee options retrieved.", await manage.employeeOptions(actor(req)));
+});
+
+employeeDirectoryRouter.post("/", ...manageEmployees, passwordLimiter, async (req, res) => {
+  const created = await manage.createEmployee(actor(req), parseInput(manage.createEmployeeSchema, req.body));
+  sendResponse(res, 201, created.emailSent ? "Employee added." : "Employee added, but the login email could not be sent.", created);
+});
+
+employeeDirectoryRouter.get("/:employeeId/summary", ...manageEmployees, async (req, res) => {
+  sendResponse(res, 200, "Employee summary retrieved.", await manage.employeeSummary(actor(req), String(req.params.employeeId)));
+});
+
+employeeDirectoryRouter.patch("/:employeeId", ...manageEmployees, async (req, res) => {
+  await manage.updateEmployee(actor(req), String(req.params.employeeId), parseInput(manage.updateEmployeeSchema, req.body));
+  sendResponse(res, 200, "Employee updated.", null);
+});
+
+employeeDirectoryRouter.put("/:employeeId/status", ...manageEmployees, async (req, res) => {
+  const { status } = parseInput(manage.employeeStatusSchema, req.body);
+  await manage.setEmployeeStatus(actor(req), String(req.params.employeeId), status);
+  sendResponse(res, 200, status === "ACTIVE" ? "Employee activated." : "Employee deactivated.", null);
+});
+
+employeeDirectoryRouter.put("/:employeeId/password", ...manageEmployees, passwordLimiter, async (req, res) => {
+  const { password } = parseInput(manage.employeePasswordSchema, req.body);
+  await manage.resetEmployeePassword(actor(req), String(req.params.employeeId), password);
+  sendResponse(res, 200, "Password changed.", null);
+});
+
+employeeDirectoryRouter.post("/:employeeId/password/reveal", ...manageEmployees, passwordLimiter, async (req, res) => {
+  const password = await manage.revealEmployeePassword(actor(req), String(req.params.employeeId));
+  res.setHeader("Cache-Control", "no-store");
+  sendResponse(res, 200, "Password retrieved.", { password });
+});
+
+employeeDirectoryRouter.post("/:employeeId/login-details", ...manageEmployees, passwordLimiter, async (req, res) => {
+  await manage.resendLoginDetails(actor(req), String(req.params.employeeId));
+  sendResponse(res, 200, "Login details sent.", null);
+});
+
+employeeDirectoryRouter.delete("/:employeeId", ...manageEmployees, async (req, res) => {
+  await manage.deleteEmployee(actor(req), String(req.params.employeeId));
+  sendResponse(res, 200, "Employee deleted.", null);
 });
 
 employeeDirectoryRouter.use((req, res) => {

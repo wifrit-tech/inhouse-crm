@@ -112,7 +112,7 @@ test("the Document Translation module", async (t) => {
       { id: kazan, organizationId: orgA, name: "Kazan University", city: "Kazan", country: "Kazakhstan" },
     ] });
     for (const [id, fullName, status] of [[one, "Asha One", "VERIFIED"], [two, "Ravi Two", "VERIFIED"], [unpaid, "Not Paid", "PENDING"]] as const) {
-      await tx.student.create({ data: { id, organizationId: orgA, branchId, stateId: state.id, fullName, phone: "9000000000", dob: new Date("2005-01-01"), registrationNo: id, registrationId: id } });
+      await tx.student.create({ data: { id, organizationId: orgA, branchId, stateId: state.id, fullName, phone: "9000000000", dob: new Date("2005-01-01"), registrationNo: id, registrationId: id, registrationCompletedAt: status === "VERIFIED" ? new Date() : null } });
       await tx.payment.create({ data: { id: randomUUID(), organizationId: orgA, studentId: id, stage: "REGISTRATION", amount: 100, proofFileKey: "test.pdf", attemptNo: 1, status } });
     }
     for (const [id, studentId, collegeId, preference] of [[appOneSecond, one, kazan, 2], [appOne, one, samara, 1], [appTwo, two, kazan, 1], [appUnpaid, unpaid, samara, 1]] as const)

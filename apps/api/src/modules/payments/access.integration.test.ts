@@ -249,9 +249,10 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const request = (userId: string, path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
       ...init, headers: { ...init.headers, Cookie: `crm_access=${encodeURIComponent(tokens.get(userId)!)}` },
     });
-    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf, reference: { utr?: string; paidOn?: string } = { utr: `UTR-${userId}`, paidOn: "2026-12-01" }) => {
+    const submit = (userId: string, amount: string | undefined, file: Buffer | null = pdf, reference: { utr?: string; paidOn?: string } = { utr: `UTR-${userId}`, paidOn: "2026-12-01" }, stage = "REMAINING") => {
       const body = new FormData();
       if (amount !== undefined) body.set("amount", amount);
+      body.set("stage", stage);
       for (const [name, value] of Object.entries(reference)) body.set(name, value);
       if (file) body.set("file", new Blob([new Uint8Array(file)], { type: "application/pdf" }), "proof.pdf");
       return request(userId, "student/me/payments/proof", { method: "POST", body });
@@ -283,6 +284,11 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     const portal = await (await request(oldUser, "student/me")).json() as { data: { payments: unknown[] } };
     assert.deepEqual(portal.data.payments, []);
 
+    // The registration fee is paid through a receiving account, so a receipt without one is refused.
+    const withoutAccount = await submit(oldUser, "100", pdf, undefined, "REGISTRATION");
+    assert.equal(withoutAccount.status, 409);
+    assert.equal(((await withoutAccount.json()) as { error: string }).error, "USE_PAYMENT_SECTION");
+
     // The smallest valid amount creates the payment.
     const first = await submit(fromLead.studentUserId!, "0.01");
     assert.equal(first.status, 201, await first.clone().text());
@@ -303,14 +309,13 @@ test("a payment is created only when a student submits proof of at least ₹0.01
     assert.equal(reusedUtr.status, 409);
     assert.equal(((await reusedUtr.json()) as { error: string }).error, "UTR_ALREADY_USED");
 
-    // A student with an old empty row submits normally; the same row becomes the payment.
+    // An old empty registration row is left alone. Accounts reviews registration payments only.
     assert.equal((await submit(oldUser, "250.50")).status, 201);
-    const reused = await payments(oldStudent);
-    assert.deepEqual(reused.map(({ id, status, attemptNo }) => ({ id, status, attemptNo })), [{ id: placeholderId, status: "PENDING", attemptNo: 1 }]);
-    assert.equal(Number(reused[0]?.amount), 250.5);
-    assert.ok(reused[0]?.proofFileKey);
-    assert.equal((await list("?status=PENDING")).length, 3);
-    assert.equal(await pendingCount(), 3);
+    const kept = await payments(oldStudent);
+    assert.equal(kept.length, 2);
+    assert.equal(kept.find(({ id }) => id === placeholderId)?.proofFileKey, "");
+    assert.equal((await list("?status=PENDING")).length, 0);
+    assert.equal(await pendingCount(), 0);
 
     // Accounts cannot approve an amount that would be stored as zero.
     const approve = await request(accounts, `organization/payments/${placeholderId}/verify`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "VERIFIED", utr: "TEST-UTR", amountPaid: 0.004, reason: "Test" }) });

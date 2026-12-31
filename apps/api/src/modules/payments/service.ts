@@ -2,6 +2,8 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { handoffVerifiedStudent } from "../admissions/payment-handoff.js";
+import { isUtrInConsultancy, lockUtr } from "../consultancy/utr.js";
+import { inRupees, lockStudentPayments, readRegistrationFee, REGISTRATION_FEE } from "./registration-fee.js";
 
 type Decision = "VERIFIED" | "REJECTED";
 export const canUserDecidePayment = (role: string | undefined, scope: string) =>
@@ -31,6 +33,8 @@ export const paymentDecisionNotifications = (input: {
   studentUserId: string | null;
   counsellorUserId: string | null;
   decidedAt?: Date;
+  /** For a part payment. Without it the message says that registration is done. */
+  message?: string;
 }) =>
   [
     ...new Set(
@@ -47,12 +51,12 @@ export const paymentDecisionNotifications = (input: {
       studentId: input.studentId,
       link:
         userId === input.studentUserId
-          ? "/student/portal#payment-proof"
+          ? "/student-portal"
           : `/dashboard/students/${encodeURIComponent(input.studentId)}`,
       message:
         input.decision === "REJECTED"
           ? `Registration payment rejected: ${input.reason!.trim()}`
-          : `Registration done · ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(input.decidedAt ?? new Date())}`,
+          : input.message ?? `Registration done · ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(input.decidedAt ?? new Date())}`,
     },
   }));
 
@@ -110,13 +114,20 @@ export const handoffToAdmission = async (
     });
 };
 
-/** Everything that follows a verified registration payment, whether Accounts or Razorpay confirmed it. */
-export const completeRegistration = async (
+const decisionTime = (date: Date) =>
+  new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(date);
+
+/**
+ * Everything that follows a verified registration payment, whether Accounts or Razorpay confirmed it. Call it after the
+ * payment is saved. The next steps open only when the whole fee is verified, and they open once.
+ */
+export const afterRegistrationPayment = async (
   tx: Prisma.TransactionClient,
   input: {
     organizationId: string;
     studentId: string;
     paymentId: string;
+    amount: Prisma.Decimal | number;
     studentUserId: string | null;
     counsellorUserId: string | null;
     actorUserId: string | null;
@@ -126,7 +137,15 @@ export const completeRegistration = async (
 ) => {
   const { organizationId, studentId, decidedAt } = input;
   const lookup = await findDecisionLookup(tx, organizationId, "VERIFIED");
-  const notifications = paymentDecisionNotifications({ ...input, decision: "VERIFIED" });
+  const { paid } = await readRegistrationFee(tx, organizationId, studentId);
+  const isFull = paid.greaterThanOrEqualTo(REGISTRATION_FEE);
+  // Students confirmed before the fee could be paid in parts already have this date and keep it.
+  const completedNow = isFull && (await tx.student.updateMany({
+    where: { id: studentId, organizationId, registrationCompletedAt: null },
+    data: { registrationCompletedAt: decidedAt },
+  })).count === 1;
+  const received = `${inRupees(input.amount)} received for the registration fee. ${isFull ? "The fee is fully paid." : `${inRupees(Math.max(0, REGISTRATION_FEE - Number(paid)))} is left to pay.`}`;
+  const notifications = paymentDecisionNotifications({ ...input, decision: "VERIFIED", message: completedNow ? undefined : received });
   if (notifications.length)
     await tx.notification.createMany({ data: notifications });
   await tx.studentUpdate.create({
@@ -134,12 +153,12 @@ export const completeRegistration = async (
       organizationId,
       studentId,
       typeId: lookup.id,
-      title: "Registration done",
-      message: `Your registration payment was verified on ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(decidedAt)}.`,
+      title: completedNow ? "Registration done" : "Registration payment received",
+      message: completedNow ? `Your registration payment was verified on ${decisionTime(decidedAt)}.` : received,
       createdById: input.updateAuthorId,
     },
   });
-  await handoffToAdmission(tx, { organizationId, studentId, actorUserId: input.actorUserId });
+  if (completedNow) await handoffToAdmission(tx, { organizationId, studentId, actorUserId: input.actorUserId });
 };
 
 export const listAccountPayments = async (
@@ -182,11 +201,13 @@ export const listAccountPayments = async (
         select: { uploadedAt: true },
       },
       paymentLink: { select: { id: true } },
+      paymentAttempt: { select: { razorpayOrderId: true, account: { select: { name: true } } } },
     },
   });
-  return rows.filter(isListedPayment).map(({ proofs, paymentLink, ...payment }) => ({
+  return rows.filter(isListedPayment).map(({ proofs, paymentLink, paymentAttempt, ...payment }) => ({
     ...payment,
-    paidOnline: Boolean(paymentLink),
+    paidOnline: Boolean(paymentLink ?? paymentAttempt?.razorpayOrderId),
+    receivedIn: paymentAttempt?.account.name ?? null,
     submittedAt: proofs[0]?.uploadedAt ?? payment.paidOn ?? payment.createdAt,
   }));
 };
@@ -266,6 +287,12 @@ export const verifyPayment = (input: {
         "FORBIDDEN",
         "You need the payments:verify permission to approve or reject payments.",
       );
+    // Payments of one student are decided one at a time, so together they cannot pass the registration fee.
+    const owner = await tx.payment.findFirst({
+      where: { id: input.paymentId, organizationId: input.organizationId },
+      select: { studentId: true },
+    });
+    if (owner) await lockStudentPayments(tx, input.organizationId, owner.studentId);
     const payment = await tx.payment.findFirst({
       where: {
         id: input.paymentId,
@@ -309,8 +336,26 @@ export const verifyPayment = (input: {
         "VALIDATION_ERROR",
         "Explain why the received amount differs from the submitted amount.",
       );
+    if (input.decision === "VERIFIED") {
+      const fee = await readRegistrationFee(tx, input.organizationId, payment.studentId);
+      // This payment is part of the pending money, so its own amount is free for it.
+      const most = Math.max(0, REGISTRATION_FEE - Number(fee.paid) - Number(fee.pending) + Number(payment.amount));
+      if (input.amountPaid! > most)
+        throw new ApiError(
+          409,
+          "ABOVE_REGISTRATION_FEE",
+          `This would take the registration fee above ${inRupees(REGISTRATION_FEE)}. Up to ${inRupees(most)} can be approved for this payment.`,
+        );
+    }
     const normalizedUtr = input.utr?.trim();
     if (input.decision === "VERIFIED" && normalizedUtr) {
+      await lockUtr(tx, input.organizationId, normalizedUtr);
+      if (await isUtrInConsultancy(tx, input.organizationId, normalizedUtr))
+        throw new ApiError(
+          409,
+          "UTR_ALREADY_USED",
+          "This UTR has already been used for a consultancy payment.",
+        );
       const duplicate = await tx.payment.findFirst({
         where: {
           organizationId: input.organizationId,
@@ -376,6 +421,13 @@ export const verifyPayment = (input: {
         metadata: { studentId: payment.studentId },
       },
     });
+    // The attempt the student paid with, if this receipt came from one.
+    await tx.paymentAttempt.updateMany({
+      where: { organizationId: input.organizationId, paymentId: payment.id, status: "SUBMITTED" },
+      data: input.decision === "VERIFIED"
+        ? { status: "PAID", finishedAt: decidedAt }
+        : { status: "FAILED", finishedAt: decidedAt, failReason: `Rejected by Accounts: ${input.reason!.trim()}`.slice(0, 500) },
+    });
     const outcome = {
       organizationId: input.organizationId,
       paymentId: payment.id,
@@ -385,8 +437,9 @@ export const verifyPayment = (input: {
       decidedAt,
     };
     if (input.decision === "VERIFIED") {
-      await completeRegistration(tx, {
+      await afterRegistrationPayment(tx, {
         ...outcome,
+        amount: input.amountPaid!,
         actorUserId: input.actorUserId,
         updateAuthorId: input.actorUserId,
       });
@@ -405,7 +458,7 @@ export const verifyPayment = (input: {
       amount: Number(payment.amount),
       amountPaid: input.decision === "VERIFIED" ? input.amountPaid : null,
       amountDiffers,
-      registrationConfirmed: input.decision === "VERIFIED",
+      registrationConfirmed: Boolean((await tx.student.findFirst({ where: { id: payment.studentId, organizationId: input.organizationId }, select: { registrationCompletedAt: true } }))?.registrationCompletedAt),
     };
   }).catch((error: unknown) => {
     const dbError = error as {

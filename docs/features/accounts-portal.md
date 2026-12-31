@@ -1,14 +1,14 @@
 # Accounts portal
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Accounts Department
+**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** Accounts Department
 
 ## 1. What it does
-Gives Accounts staff their own workspace at `/accounts-portal` with a Dashboard and a Payments & Verification Queue. Student Fee Profiles is shown in the menu as "Coming soon" and has no page.
+Gives Accounts staff their own workspace at `/accounts-portal` with a Dashboard, a Payments & Verification Queue, Payment Attempts and Receiving Accounts. Student Fee Profiles is shown in the menu as "Coming soon" and has no page.
 
 ## 2. Who can use it
 Users with the `ACCOUNTS` role in an `INTERNAL` workspace. Other roles are redirected to `/`; signed-out users go to `/login`. Login, including after MFA, opens the portal for Accounts users. Organization administrators keep the view-only `/payments` page.
 
 ## 3. Endpoints
-No new endpoints. The portal uses `/api/organization/payments`, `/api/organization/payments/:paymentId/proof` and `/api/organization/payments/:paymentId/verify`. See [Payment verification](payment-verification.md).
+Payment Attempts and Receiving Accounts need `payments:write` and are described in [Registration payment](registration-payment.md). The other pages use `/api/organization/payments`, `/api/organization/payments/:paymentId/proof` and `/api/organization/payments/:paymentId/verify`. See [Payment verification](payment-verification.md).
 
 ## 4. Business rules
 - Both pages read one shared payment list (`PaymentsProvider`). Cards, tab counts and recent activity are calculated from it, and it reloads when a page opens, after each decision, and as described in [Live refresh](live-refresh.md).
@@ -37,7 +37,9 @@ Sign in as an Accounts user. Check that the cards match the tab counts, then app
 Student Fee Profiles (installments and due dates) needs new tables and a separately approved plan.
 
 ## 9. Change history
+- 2026-12-30: Added Payment Attempts and Receiving Accounts.
 - 2026-12-26: Added the portal with Dashboard and Payments.
 - 2026-12-26: Added online payments and the notification bell.
 - 2026-12-27: Added View Details, the proof viewer and live refresh.
 - 2026-12-28: The sidebar links to the shared `/batches` pages when an Admin has granted batch permissions.
+- 2026-12-29: The sidebar links to the [Consultancy](consultancy.md) pages when an Admin has granted consultancy permissions.

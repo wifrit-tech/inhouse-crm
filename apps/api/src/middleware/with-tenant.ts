@@ -47,7 +47,6 @@ export const withTenant =
             select: {
               id: true,
               role: true,
-              mustChangePassword: true,
               studentProfile: { select: { id: true } },
               organization: { select: { status: true, workspaceType: true } },
             },
@@ -60,20 +59,6 @@ export const withTenant =
           // and the auth endpoints are available to them.
           if (live.role === "STUDENT" || live.studentProfile) {
             const path = req.originalUrl.split("?")[0] ?? "";
-            if (
-              live.organization.workspaceType === "INTERNAL" &&
-              live.mustChangePassword &&
-              path.startsWith("/api/student")
-            ) {
-              sendError(
-                req,
-                res,
-                403,
-                "PASSWORD_CHANGE_REQUIRED",
-                "Change your temporary password before opening the student portal.",
-              );
-              return;
-            }
             if (
               !path.startsWith("/api/student") &&
               !path.startsWith("/api/auth")

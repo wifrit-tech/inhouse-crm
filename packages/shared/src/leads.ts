@@ -260,6 +260,8 @@ export const updateLeadSchema = z
     enquiryDate: dateInput(false).nullable().optional(),
     stateId: optionalId,
     sourceId: optionalId,
+    areaName: optionalText(160),
+    pincode: z.string().trim().max(16).nullish(),
     purpose: z.enum(LEAD_PURPOSE_VALUES).optional(),
     purposeNote: optionalText(500),
     lostReason: z.string().trim().min(1).max(500).optional(),
@@ -391,7 +393,65 @@ export const listLeadClashesQuerySchema = z
     message: "The end date must be on or after the start date",
   });
 
+/** The four cards of the Lead Report. Every lead belongs to exactly one. INTERNAL workspaces only. */
+export const LEAD_REPORT_STATUS_VALUES = ["FOLLOW_UP", "UNTOUCHED", "REGISTERED", "CANCELLED"] as const;
+export const LEAD_REPORT_SORT_VALUES = [
+  "counsellor", "source", "branch", "name", "fatherName", "phone", "country", "state", "createdAt", "status",
+] as const;
+
+/** Several values arrive as one comma-separated value. */
+const commaList = z
+  .string()
+  .trim()
+  .max(8000)
+  .transform((value) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))])
+  .pipe(z.array(z.string().max(128)).max(200))
+  .optional();
+const calendarDay = z.string().trim().refine(isCalendarDate, "Enter a real date").optional();
+const leadReportFilters = {
+  search: z.string().trim().max(200).optional(),
+  /** `id:<lead source>` for a source from the list, or `kind:<source>` for leads without one. */
+  sources: commaList,
+  branchIds: commaList,
+  /** An employee ID, or NONE for leads without a counsellor. */
+  counsellorIds: commaList,
+  stateIds: commaList,
+  statuses: commaList.pipe(z.array(z.enum(LEAD_REPORT_STATUS_VALUES)).optional()),
+  /** Upload dates, as whole days in India. */
+  from: calendarDay,
+  to: calendarDay,
+  sortBy: z.enum(LEAD_REPORT_SORT_VALUES).default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+};
+const reportDatesInOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+const reportDatesError = { path: ["to"], message: "The end date must be on or after the start date" };
+
+export const leadReportQuerySchema = z
+  .object({ ...leadReportFilters, ...paginationQuery })
+  .strict()
+  .refine(reportDatesInOrder, reportDatesError);
+
+/** Without `page` every matching lead is exported. With it, only that page. */
+export const leadReportExportQuerySchema = z
+  .object({
+    ...leadReportFilters,
+    format: z.enum(["xlsx", "csv"]),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: paginationQuery.limit,
+  })
+  .strict()
+  .refine(reportDatesInOrder, reportDatesError);
+
 export const listLeadClashAttemptsQuerySchema = z.object(paginationQuery).strict();
+
+/** The date and time are read as India time. Whether they have passed is checked by reminderTimeError when saving. */
+export const createLeadReminderSchema = z
+  .object({
+    date: calendarDay.unwrap(),
+    time: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a real time"),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
 
 export const createLeadNoteSchema = z
   .object({

@@ -33,6 +33,8 @@ export const envSchema = z.object({
   SMTP_PASS: z.string().min(1),
   SMTP_SENDER_EMAIL: z.string().email(),
   SMTP_SENDER_NAME: z.string().min(1).max(100),
+  // Encrypts the copy of employee passwords the Organization Admin can view. Without it no copy is kept.
+  EMPLOYEE_PASSWORD_KEY: optionalSetting.refine((value) => !value || value.length >= 32, "Must be at least 32 characters"),
   RAZORPAY_KEY_ID: optionalSetting,
   RAZORPAY_KEY_SECRET: optionalSetting,
   RAZORPAY_WEBHOOK_SECRET: optionalSetting,

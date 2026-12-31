@@ -393,7 +393,7 @@ authRouter.post(
       } else if (err.message === "TEMPORARY_PASSWORD_UNAVAILABLE") {
         res.status(409).json({
           error: "TEMPORARY_PASSWORD_UNAVAILABLE",
-          message: "There is no active temporary password for this student. The assigned counsellor can set a new one.",
+          message: "There is no saved temporary password for this student. The assigned counsellor can set a new one.",
         });
       } else if (err.message === "STUDENT_ACCOUNT_CONFLICT") {
         res.status(409).json({
@@ -417,7 +417,7 @@ authRouter.post("/change-password", limiter, requireAuth, async (req, res) => {
     return;
   }
   try {
-    await service.changeOwnStudentPassword(
+    await service.changeOwnPassword(
       userId(req),
       organizationId(req),
       currentPassword,
@@ -431,7 +431,10 @@ authRouter.post("/change-password", limiter, requireAuth, async (req, res) => {
       return;
     }
     if (error instanceof Error && error.message === "FORBIDDEN") {
-      res.status(403).json({ error: "FORBIDDEN", message: "No forced student password change is pending." });
+      const message = (req as AuthRequest).workspaceType === "INTERNAL"
+        ? "Only your Organization Admin can change your password. Please ask them for a new one."
+        : "Only students can change their password here.";
+      res.status(403).json({ error: "FORBIDDEN", message });
       return;
     }
     throw error;
@@ -474,6 +477,13 @@ authRouter.post("/invite", withTenant("users:manage"), async (req, res) => {
         message: "Invitation sent successfully.",
       });
   } catch (error) {
+    if (error instanceof Error && error.message === "INVITATIONS_NOT_USED") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Invitations are not used in this workspace. Use Add Employee in Org Hub & Roles > Employees.",
+      });
+      return;
+    }
     if (
       error instanceof Error &&
       ["EMAIL_IN_USE", "USER_EXISTS"].includes(error.message)

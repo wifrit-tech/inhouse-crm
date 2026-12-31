@@ -5,11 +5,11 @@ import { Search } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
-import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 import { orgApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { permissionLabel } from "@/lib/nav-access";
+import { PermissionChecklist } from "@/features/employees/PermissionChecklist";
 import type { BranchRecord, CollegeRecord, EmployeeRecord } from "@/lib/types";
 
 type Option = { id: string; name: string };
@@ -434,22 +434,35 @@ export function EmployeePermissionsModal({
       return words.every((word) => text.includes(word));
     });
   }, [permissions, search]);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
 
   useEffect(() => {
+    // Never show, or save, what was loaded for another employee.
+    setPermissions([]);
+    setEnabled([]);
+    setStatus("loading");
     if (!open || !employee) return;
     setSearchText("");
     setSearch("");
+    let current = true;
     orgApi
       .employeePermissions(employee.id)
       .then((r) => {
+        if (!current) return;
         const d = unwrapData<{ permissions?: Array<{ permission: string; scope: string; effective: boolean }> }>(r);
         const list = d?.permissions || [];
         setPermissions(list);
         setEnabled(list.filter((p) => p.effective).map((p) => p.permission));
+        setStatus("ready");
       })
       .catch((err) => {
+        if (!current) return;
+        setStatus("failed");
         toast.error("Could not load permissions", err instanceof Error ? err.message : "Error");
       });
+    return () => {
+      current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, employee?.id]);
 
@@ -477,10 +490,10 @@ export function EmployeePermissionsModal({
       size="lg"
       footer={
         <>
-          <Button variant="secondary" disabled={busy} onClick={() => save({ enabled: [], reset: true })}>Reset to Role Defaults</Button>
+          <Button variant="secondary" disabled={busy || status !== "ready"} onClick={() => save({ enabled: [], reset: true })}>Reset to Role Defaults</Button>
           <span className="flex-1" />
           <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button loading={busy} onClick={() => save({ enabled })}>Save Permissions</Button>
+          <Button loading={busy} disabled={status !== "ready"} onClick={() => save({ enabled })}>Save Permissions</Button>
         </>
       }
     >
@@ -497,30 +510,12 @@ export function EmployeePermissionsModal({
           />
         </div>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {shownPermissions.map((p) => (
-          <label key={p.permission} className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-borderline px-3 py-2 text-xs">
-            <span className="flex items-center gap-2 font-mono text-ink">
-              <input
-                type="checkbox"
-                checked={enabled.includes(p.permission)}
-                onChange={(e) =>
-                  setEnabled((prev) => (e.target.checked ? [...prev, p.permission] : prev.filter((x) => x !== p.permission)))
-                }
-                className="rounded border-slate-300 text-brand"
-              />
-              {permissionLabel(p.permission)}
-            </span>
-            <Badge tone="slate">{p.scope}</Badge>
-          </label>
-        ))}
-        {permissions.length === 0 && (
-          <p className="col-span-full py-6 text-center text-xs text-ink-muted">No permissions available for this employee.</p>
-        )}
-        {permissions.length > 0 && shownPermissions.length === 0 && (
-          <p className="col-span-full py-6 text-center text-xs text-ink-muted">No permission matches your search. Try another word.</p>
-        )}
-      </div>
+      <PermissionChecklist
+        choices={shownPermissions}
+        enabled={enabled}
+        onChange={setEnabled}
+        emptyText={status === "loading" ? "Loading…" : status === "failed" ? "The permissions could not be loaded. Close this and try again." : permissions.length ? "No permission matches your search. Try another word." : "No permissions available for this employee."}
+      />
     </Modal>
   );
 }

@@ -321,7 +321,7 @@ const assignUnassignedCollegeApplications = async (
       assignedToId: null,
       student: {
         cancelledAt: null,
-        payments: { some: { stage: "REGISTRATION", status: "VERIFIED" } },
+        registrationCompletedAt: { not: null },
       },
     },
     select: { studentId: true },

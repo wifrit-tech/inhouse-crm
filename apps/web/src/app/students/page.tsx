@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Building2, FileText, Globe, RotateCcw, Search, Upload, XCircle } from "lucide-react";
+import { Building2, Eye, FileText, Globe, RotateCcw, Search, Upload, XCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type Column } from "@/components/ui/DataTable";
@@ -13,8 +13,9 @@ import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
 import { PaymentLinkPanel } from "@/features/payments/PaymentLinkPanel";
+import { StudentDocumentUploads } from "@/features/students/StudentDocumentUploads";
 import { studentsApi } from "@/lib/api";
-import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
+import { ApiError, openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, statusCodeOf } from "@/lib/cn";
 import { isLeadManager, isOrgAdmin } from "@/lib/nav-access";
 
@@ -41,6 +42,8 @@ export default function StudentsStaffPage() {
   const [active, setActive] = useState<StudentDetail | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  // What the student has paid, in the API's words. The admin must confirm it before the registration is cancelled.
+  const [paidWarning, setPaidWarning] = useState("");
   const [countryOpen, setCountryOpen] = useState(false);
   const [cName, setCName] = useState("");
   const [cIso, setCIso] = useState("");
@@ -94,6 +97,11 @@ export default function StudentsStaffPage() {
   const activeRow = rows.find((row) => row.id === activeId) ?? active;
   const activeCancelled = isCancelled(activeRow);
 
+  const openCancel = () => {
+    setPaidWarning("");
+    setCancelOpen(true);
+  };
+
   const handleCancel = async () => {
     if (!active || !cancelReason.trim()) {
       toast.error("Reason is required");
@@ -101,14 +109,15 @@ export default function StudentsStaffPage() {
     }
     setBusyAction(true);
     try {
-      await studentsApi.cancelRegistration(active.id, cancelReason.trim());
+      await studentsApi.cancelRegistration(active.id, cancelReason.trim(), Boolean(paidWarning));
       toast.success("Registration cancelled");
       setCancelOpen(false);
       setCancelReason("");
       void reload();
       void reloadActive();
     } catch (err) {
-      toast.error("Cancel failed", err instanceof Error ? err.message : "Error");
+      if (err instanceof ApiError && err.code === "CONFIRM_PAID_CANCELLATION") setPaidWarning(err.message);
+      else toast.error("Cancel failed", err instanceof Error ? err.message : "Error");
     } finally {
       setBusyAction(false);
     }
@@ -212,6 +221,13 @@ export default function StudentsStaffPage() {
     { key: "phone", header: "Phone", render: (r) => r.phone || "—" },
     { key: "status", header: "Status", render: (r) => <StatusBadge status={isCancelled(r) ? "CANCELLED" : r.status} /> },
     { key: "created", header: "Registered", render: (r) => formatDate(r.createdAt) },
+    {
+      key: "actions",
+      header: "Action",
+      render: (r) => (
+        <Button size="sm" variant="secondary" title="View" aria-label={`View ${r.fullName || r.name || "student"}`} icon={<Eye className="h-4 w-4" />} onClick={() => setActive(r)} />
+      ),
+    },
   ];
 
   return (
@@ -251,7 +267,6 @@ export default function StudentsStaffPage() {
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}
-        onRowClick={setActive}
       />
 
       <Drawer
@@ -272,7 +287,7 @@ export default function StudentsStaffPage() {
                     </Button>
                   )
                 : canWrite && (
-                    <Button size="sm" variant="danger" icon={<XCircle className="h-3.5 w-3.5" />} onClick={() => setCancelOpen(true)}>
+                    <Button size="sm" variant="danger" icon={<XCircle className="h-3.5 w-3.5" />} onClick={openCancel}>
                       Cancel Registration
                     </Button>
                   )}
@@ -304,6 +319,9 @@ export default function StudentsStaffPage() {
             />
 
             <div className="space-y-3">
+              {active.documentTypes ? (
+                <StudentDocumentUploads key={active.id} student={active} types={active.documentTypes} canUpload={!activeCancelled} onUploaded={reloadActive} />
+              ) : (<>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                 Documents ({active.documents?.length || 0})
               </h3>
@@ -350,6 +368,7 @@ export default function StudentsStaffPage() {
                   </div>
                 );
               })}
+              </>)}
             </div>
           </div>
         )}
@@ -363,11 +382,12 @@ export default function StudentsStaffPage() {
         footer={
           <>
             <Button variant="secondary" disabled={busyAction} onClick={() => setCancelOpen(false)}>Back</Button>
-            <Button variant="danger" loading={busyAction} onClick={handleCancel}>Confirm Cancellation</Button>
+            <Button variant="danger" loading={busyAction} onClick={handleCancel}>{paidWarning ? "Yes, Cancel Paid Student" : "Confirm Cancellation"}</Button>
           </>
         }
       >
-        <Textarea label="Cancellation Reason" required value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+        {paidWarning && <p role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{paidWarning}</p>}
+        <Textarea label="Cancellation Reason" required maxLength={1000} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
       </Modal>
 
       <Modal

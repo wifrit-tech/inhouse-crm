@@ -713,9 +713,7 @@ export const buildAgentStudentStatusEligibilityWhere = (
   ...buildAgentStudentWhere(organizationId),
   id: studentId,
   cancelledAt: null,
-  payments: {
-    some: { stage: "REGISTRATION" as const, status: "VERIFIED" as const },
-  },
+  registrationCompletedAt: { not: null },
 });
 
 /** The Organization Admin by role, or Admission employees holding agents:manage. */
@@ -761,11 +759,7 @@ export const updateAgentStudentStatusInTransaction = async (
       statusId: true,
       agentAdmissionAssigneeId: true,
       cancelledAt: true,
-      payments: {
-        where: { stage: "REGISTRATION", status: "VERIFIED" },
-        select: { id: true },
-        take: 1,
-      },
+      registrationCompletedAt: true,
     },
   });
   if (!student)
@@ -776,11 +770,11 @@ export const updateAgentStudentStatusInTransaction = async (
     userId: input.userId,
     assignedEmployeeId: student.agentAdmissionAssigneeId,
   });
-  if (student.cancelledAt || !student.payments.length)
+  if (student.cancelledAt || !student.registrationCompletedAt)
     throw new ApiError(
       409,
       "REGISTRATION_NOT_ELIGIBLE",
-      "Admission status can be updated after registration is active and its payment is verified.",
+      "Admission status can be updated after registration is active and its fee is fully paid.",
     );
   await assertLookupFieldValue(tx as never, input.organizationId, {
     fieldKey: "student.status",

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "../../generated/prisma/client.js";
 import {
   cancelStudentRegistrationInTransaction,
   restoreStudentRegistrationInTransaction,
@@ -18,7 +19,10 @@ const makeTransaction = (
     userRole?: string;
     userStatus?: string;
     paid?: boolean;
+    consultancyPaid?: boolean;
     openPaymentLink?: boolean;
+    openAttempt?: boolean;
+    chequePending?: boolean;
   } = {},
 ) => {
   const state = {
@@ -37,13 +41,21 @@ const makeTransaction = (
       status: options.userStatus ?? "ACTIVE",
     },
     payments: options.paid
-      ? [{ id: "payment-a" }]
-      : ([] as Array<{ id: string }>),
+      ? [{ amount: new Prisma.Decimal(9000), amountPaid: new Prisma.Decimal(10000) }]
+      : [],
     audits: [] as Array<{ data: Record<string, unknown> }>,
   };
   const tx = {
     $executeRaw: async () => 1,
+    consultancyAccount: {
+      findFirst: async () =>
+        options.consultancyPaid
+          ? { totalFee: new Prisma.Decimal(90000), paidTotal: new Prisma.Decimal(5000), concessionTotal: new Prisma.Decimal(0) }
+          : null,
+    },
+    consultancyEntry: { aggregate: async () => ({ _sum: { amount: options.chequePending ? new Prisma.Decimal(4000) : null } }) },
     paymentLink: { findFirst: async () => (options.openPaymentLink ? { id: "link-a" } : null) },
+    paymentAttempt: { findFirst: async () => (options.openAttempt ? { id: "attempt-a" } : null) },
     student: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         if (
@@ -79,7 +91,7 @@ const makeTransaction = (
       },
     },
     payment: {
-      findFirst: async () => state.payments[0] ?? null,
+      findMany: async () => state.payments,
     },
     user: {
       updateMany: async ({
@@ -139,6 +151,24 @@ test("an active payment link blocks cancellation so the student cannot pay for a
   await assert.rejects(
     cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
     (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "PAYMENT_LINK_ACTIVE",
+  );
+  assert.equal(state.student.cancelledAt, null);
+});
+
+test("a pending consultancy cheque blocks cancellation until the bank has answered", async () => {
+  const { tx, state } = makeTransaction({ chequePending: true });
+  await assert.rejects(
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "CHEQUE_PENDING",
+  );
+  assert.equal(state.student.cancelledAt, null);
+});
+
+test("a payment in progress blocks cancellation until it is finished", async () => {
+  const { tx, state } = makeTransaction({ openAttempt: true });
+  await assert.rejects(
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === "PAYMENT_IN_PROGRESS",
   );
   assert.equal(state.student.cancelledAt, null);
 });
@@ -207,20 +237,35 @@ test("conditional cancellation permits only one simultaneous cancellation", asyn
   );
 });
 
-test("verified registration payment blocks cancellation without changing records", async () => {
-  const { tx, state } = makeTransaction({ paid: true });
+test("a counsellor cannot cancel a student who has paid, and nothing changes", async () => {
+  const counsellor = { organizationId: "org-a", userId: "counsellor-a", role: "COUNSELLOR" };
+  for (const [options, reason] of [
+    [{ paid: true }, "VERIFIED_REGISTRATION_PAYMENT"],
+    [{ consultancyPaid: true }, "CONSULTANCY_FEE_PAID"],
+  ] as const) {
+    const { tx, state } = makeTransaction({ ...options, assignedToId: "counsellor-a" });
+    await assert.rejects(
+      cancelStudentRegistrationInTransaction(tx, counsellor, "student-a", "Duplicate registration", true),
+      (error: { status?: number; reason?: string }) => error.status === 409 && error.reason === reason,
+    );
+    assert.equal(state.student.cancelledAt, null);
+    assert.equal(state.user.status, "ACTIVE");
+  }
+});
+
+test("the organization admin cancels a paid student only after confirming, and the amounts are recorded", async () => {
+  const { tx, state } = makeTransaction({ paid: true, consultancyPaid: true });
   await assert.rejects(
-    cancelStudentRegistrationInTransaction(
-      tx,
-      actor,
-      "student-a",
-      "Duplicate registration",
-    ),
-    (error: { status?: number; reason?: string }) =>
-      error.status === 409 && error.reason === "VERIFIED_REGISTRATION_PAYMENT",
+    cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration"),
+    (error: { status?: number; reason?: string; message?: string }) =>
+      error.status === 409 && error.reason === "CONFIRM_PAID_CANCELLATION" && error.message!.includes("₹15,000"),
   );
   assert.equal(state.student.cancelledAt, null);
   assert.equal(state.user.status, "ACTIVE");
+  await cancelStudentRegistrationInTransaction(tx, actor, "student-a", "Duplicate registration", true);
+  assert.ok(state.student.cancelledAt);
+  const { paid, concession, dues } = state.audits[0]!.data.metadata as Record<string, unknown>;
+  assert.deepEqual([paid, concession, dues], ["15000.00", "0.00", "75000.00"]);
 });
 
 test("cancellation handles missing accounts and never disables a linked staff account", async () => {

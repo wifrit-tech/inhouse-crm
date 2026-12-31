@@ -13,21 +13,60 @@ export const batchReferenceData = (organizationId: string, isAdmin: boolean) =>
       where: { organizationId },
       orderBy: [{ departureDate: "desc" }, { name: "asc" }],
       select: {
-        id: true, batchNo: true, name: true, collegeId: true, departureDate: true, capacity: true,
-        _count: { select: { students: { where: { cancelledAt: null, student: { cancelledAt: null } } } } },
+        id: true,
+        batchNo: true,
+        name: true,
+        collegeId: true,
+        departureDate: true,
+        capacity: true,
+        _count: {
+          select: {
+            students: {
+              where: { cancelledAt: null, student: { cancelledAt: null } },
+            },
+          },
+        },
       },
     });
     return {
-      batches: batches.map(({ _count, ...batch }) => ({ ...batch, studentCount: _count.students })),
+      batches: batches.map(({ _count, ...batch }) => ({
+        ...batch,
+        studentCount: _count.students,
+      })),
       // Inactive colleges stay in the list for filtering, because older batches may use them.
-      colleges: await tx.college.findMany({ where: { organizationId }, orderBy: byName, select: { id: true, name: true, country: true, isActive: true } }),
-      branches: (await tx.branch.findMany({ where: { organizationId }, orderBy: { branchName: "asc" }, select: { id: true, branchName: true } }))
-        .map(({ id, branchName }) => ({ id, name: branchName })),
-      counsellors: await tx.user.findMany({ where: { organizationId, assignedLeads: { some: { studentProfiles: { some: {} } } } }, orderBy: byName, select: employee }),
-      managers: await tx.user.findMany({ where: { organizationId, managedBatches: { some: {} } }, orderBy: byName, select: employee }),
+      colleges: await tx.college.findMany({
+        where: { organizationId },
+        orderBy: byName,
+        select: { id: true, name: true, country: true, isActive: true },
+      }),
+      branches: (
+        await tx.branch.findMany({
+          where: { organizationId },
+          orderBy: { branchName: "asc" },
+          select: { id: true, branchName: true },
+        })
+      ).map(({ id, branchName }) => ({ id, name: branchName })),
+      counsellors: await tx.user.findMany({
+        where: {
+          organizationId,
+          assignedLeads: { some: { studentProfiles: { some: {} } } },
+        },
+        orderBy: byName,
+        select: employee,
+      }),
+      managers: await tx.user.findMany({
+        where: { organizationId, managedBatches: { some: {} } },
+        orderBy: byName,
+        select: employee,
+      }),
       employees: isAdmin
         ? await tx.user.findMany({
-            where: { organizationId, status: "ACTIVE", role: { in: [...EMPLOYEE_ROLES] }, studentProfile: { is: null } },
+            where: {
+              organizationId,
+              status: "ACTIVE",
+              role: { in: [...EMPLOYEE_ROLES] },
+              studentProfile: { is: null },
+            },
             orderBy: byName,
             select: { ...employee, role: true },
           })

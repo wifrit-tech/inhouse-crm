@@ -6,23 +6,29 @@
 | Role management                 | In progress | `/api/roles/*`                               | [Roles](../roles.md)                                                                                  |
 | Platform administration         | In progress | `/api/platform/*`                            | [Platform administration](../platform.md)                                                             |
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
-| Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
+| Employee Management (with Add Employee), employee directory and permissions | In progress | `/api/organization/employees`, `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
 | YouTuber logins | In progress | `/api/organization/youtubers/*`, `/api/youtuber/me/*` | [YouTuber logins](youtubers.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
 | Admission portal                  | In progress | `/api/organization/admissions/*` (including grouped `/portal/*` routes), `/api/organization/payments/:paymentId/verify` (ADMISSION API boundary is assigned-only; Admin retains assignment management) | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
-| Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
+| Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents`, `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student portal | In progress | `/api/student/me/*` (including `/updates`) | [Student portal](student-portal.md) |
 | Batches | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
 | Document Translation | In progress | `/api/organization/translations/*` | [Document Translation](document-translation.md) |
+| Exam Batches | In progress | `/api/organization/exam-batches/*` | [Exam Batches](exam-batches.md) |
+| Invitations | In progress | `/api/organization/invitations/*` | [Invitations](invitations.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
-| Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |
+| Registration payment (Payment section, Payment Attempts, Receiving Accounts) | Built, not live yet | `/api/student/me/registration-payment*`, `/api/organization/payments/attempts`, `/api/organization/payments/accounts*` | [Registration payment](registration-payment.md) |
+| Razorpay payment links | Closed for new links | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
+| Consultancy fees (Student Consultancy List, Fees Receivable, Cons Fee, Manage Ledgers, Statement, Cancelled Students) | Built, not live yet | `/api/organization/consultancy/*` | [Consultancy fees](consultancy.md) |
+| Documents (Verifying Step 1 and 2, All Student List, reports; soft copies only) | Built, not live yet | `/api/organization/documents/*` | [Documents](documents.md) |
+| Admission Cell (1st and 2nd College Apply) | Built, not live yet | `/api/organization/admission-cell/*` | [Admission Cell](admission-cell.md) |
 | Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |
-| Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
+| Lead management                 | In progress | `/api/crm/leads/*` (with Clash Leads, Lead Report and reminders), `/api/crm/follow-ups` | [Lead management](leads-management.md), [API module notes](../leads.md), [Leads API](../leads-api.md) |
 | External lead integrations      | In progress | `/api/webhooks/*`                            | [Integrations](integrations.md), [API module notes](../integrations.md)                               |
 | Core API                        | In progress | `/api/health`, `/api/csrf`, `/api-docs.json` | [Core API](../core.md)                                                                                |
 | Database configuration          | In progress | Runtime / Prisma CLI                         | [Database configuration](database-configuration.md)                                                   |

@@ -37,7 +37,11 @@ function Menu({ label, icon, disabled, children }: { label: string; icon: React.
   );
 }
 
-interface ToolbarProps<T> {
+export function BatchTableToolbar<T>({ list, exportFile, columns, hidden, onHidden, conditions, total, canExport, children }: {
+  /** The Batch list to export. */
+  list?: "batches" | StudentListName;
+  /** Used instead of `list` by other modules that share this toolbar. */
+  exportFile?: { name: string; path: (query: BatchQuery) => string };
   columns: BatchColumn<T>[];
   hidden: string[];
   onHidden: (hidden: string[]) => void;
@@ -45,16 +49,6 @@ interface ToolbarProps<T> {
   total: number;
   canExport: boolean;
   children?: React.ReactNode;
-}
-
-export function BatchTableToolbar<T>({ list, ...props }: ToolbarProps<T> & { list: "batches" | StudentListName }) {
-  return <TableToolbar {...props} fileName={`batch-${list}`} exportPath={(query) => batchesApi.exportPath(list, query)} />;
-}
-
-/** Row count, column choice and export of any server-side list. */
-export function TableToolbar<T>({ fileName, exportPath, columns, hidden, onHidden, conditions, total, canExport, children }: ToolbarProps<T> & {
-  fileName: string;
-  exportPath: (query: BatchQuery) => string;
 }) {
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
@@ -64,7 +58,9 @@ export function TableToolbar<T>({ fileName, exportPath, columns, hidden, onHidde
     setExporting(true);
     try {
       const shown = optional.filter(({ key }) => !hidden.includes(key)).flatMap(({ key, exportKeys }) => exportKeys ?? [key]);
-      await saveBlob(exportPath({ ...conditions, format, columns: shown.join(",") }), `${fileName}.${format}`);
+      const query = { ...conditions, format, columns: shown.join(",") };
+      if (exportFile) await saveBlob(exportFile.path(query), `${exportFile.name}.${format}`);
+      else if (list) await saveBlob(batchesApi.exportPath(list, query), `batch-${list}.${format}`);
     } catch (error) {
       toast.error("Export failed", errorText(error));
     } finally {

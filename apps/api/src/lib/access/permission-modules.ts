@@ -16,9 +16,9 @@ export const PERMISSION_MODULES: Readonly<Record<string, WorkspaceModule>> =
   Object.fromEntries(
     CRM_PERMISSIONS.map((permission) => [
       permission,
-      permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || BATCH_ACTIONS.has(permission)
+      permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || permission === "documents:export" || permission === "admission-cell:read" || BATCH_ACTIONS.has(permission)
         ? "study_abroad"
-        : permission.startsWith("payments:")
+        : permission.startsWith("payments:") || permission.startsWith("consultancy:")
           ? "study_abroad"
           : permission.startsWith("lookups:")
             ? "lms"

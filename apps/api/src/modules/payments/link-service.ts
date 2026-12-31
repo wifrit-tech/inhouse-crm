@@ -2,12 +2,16 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { listActiveOrganizationIds, tenantTransaction } from "../../lib/prisma.js";
 import { razorpayGateway, type PaymentLinkGateway, type RemotePaymentLink } from "./razorpay-client.js";
-import { completeRegistration, findDecisionLookup, hasSubmittedPaymentProof, notifyRole } from "./service.js";
+import { lockStudentPayments } from "./registration-fee.js";
+import { afterRegistrationPayment, notifyRole } from "./service.js";
 
 type Tx = Prisma.TransactionClient;
+/**
+ * Payment links can no longer be created. Everything here settles and shows the ones that already exist.
+ * Students now pay through attempt-service.ts.
+ */
 type CounsellorActor = { organizationId: string; userId: string };
 
-const LINK_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const STAGE = "REGISTRATION" as const;
 
 export const paymentLinkSelect = {
@@ -26,76 +30,11 @@ export const toPublicPaymentLink = (link: Prisma.PaymentLinkGetPayload<{ select:
   shortUrl: link.status === "ACTIVE" ? link.shortUrl : null,
 });
 
-/** Links, proofs and cancellations for one student run one at a time, so their checks cannot overlap. */
-export const lockStudentPayments = (tx: Tx, organizationId: string, studentId: string) =>
-  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-proof:${organizationId}:${studentId}`}, 0))`;
-
 export const hasOpenPaymentLink = async (tx: Tx, organizationId: string, studentId: string) =>
   Boolean(await tx.paymentLink.findFirst({
     where: { organizationId, studentId, stage: STAGE, status: { in: ["CREATING", "ACTIVE"] } },
     select: { id: true },
   }));
-
-const assertLinkAllowed = async (tx: Tx, organizationId: string, studentId: string) => {
-  const payments = await tx.payment.findMany({
-    where: { organizationId, studentId, stage: STAGE, status: { in: ["PENDING", "VERIFIED"] } },
-    select: { status: true, amount: true, proofFileKey: true },
-  });
-  if (payments.some(({ status }) => status === "VERIFIED"))
-    throw new ApiError(409, "REGISTRATION_ALREADY_PAID", "This student's registration fee is already paid.");
-  if (payments.some(hasSubmittedPaymentProof))
-    throw new ApiError(409, "PAYMENT_PROOF_UNDER_REVIEW", "This student has a payment proof waiting for Accounts. Ask Accounts to review it first.");
-  if (await hasOpenPaymentLink(tx, organizationId, studentId))
-    throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "This student already has an active payment link. Cancel it before creating a new one.");
-};
-
-const reserveLink = (actor: CounsellorActor, studentId: string, amount: number, expiresAt: Date) =>
-  tenantTransaction(actor.organizationId, async (tx) => {
-    await lockStudentPayments(tx, actor.organizationId, studentId);
-    const student = await tx.student.findFirst({
-      where: { id: studentId, organizationId: actor.organizationId, lead: { assignedToId: actor.userId } },
-      select: { fullName: true, cancelledAt: true },
-    });
-    if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-    if (student.cancelledAt)
-      throw new ApiError(409, "REGISTRATION_CANCELLED", "This registration is cancelled. Restore it before asking for payment.");
-    await assertLinkAllowed(tx, actor.organizationId, studentId);
-    // Confirming a payment needs this lookup, so refuse the link now rather than after the student has paid.
-    await findDecisionLookup(tx, actor.organizationId, "VERIFIED");
-    const link = await tx.paymentLink.create({
-      data: { organizationId: actor.organizationId, studentId, stage: STAGE, amount, expiresAt, createdById: actor.userId },
-      select: { id: true },
-    });
-    return { linkId: link.id, studentName: student.fullName };
-  });
-
-export const createPaymentLink = async (
-  actor: CounsellorActor,
-  studentId: string,
-  amount: number,
-  gateway: PaymentLinkGateway = razorpayGateway,
-) => {
-  const { organizationId } = actor;
-  const expiresAt = new Date(Date.now() + LINK_LIFETIME_MS);
-  const { linkId, studentName } = await reserveLink(actor, studentId, amount, expiresAt);
-  let remote: RemotePaymentLink;
-  try {
-    remote = await gateway.create({ referenceId: linkId, amountInPaise: Math.round(amount * 100), studentName, expiresAt });
-  } catch (error) {
-    await tenantTransaction(organizationId, (tx) =>
-      tx.paymentLink.updateMany({ where: { id: linkId, organizationId, status: "CREATING" }, data: { status: "FAILED" } }));
-    throw error;
-  }
-  return tenantTransaction(organizationId, async (tx) => {
-    const link = await tx.paymentLink.update({
-      where: { id: linkId, organizationId, status: "CREATING" },
-      data: { status: "ACTIVE", razorpayLinkId: remote.id, shortUrl: remote.short_url },
-      select: paymentLinkSelect,
-    });
-    await writeLinkAudit(tx, { organizationId, linkId, studentId, actorUserId: actor.userId, action: "payment_link.created" });
-    return toPublicPaymentLink(link);
-  });
-};
 
 const writeLinkAudit = (tx: Tx, input: {
   organizationId: string;
@@ -124,7 +63,7 @@ const requireAssignedLink = async (actor: CounsellorActor, studentId: string, li
     }));
   if (!link) throw new ApiError(404, "NOT_FOUND", "Payment link not found.");
   if (!link.razorpayLinkId)
-    throw new ApiError(409, "PAYMENT_LINK_NOT_READY", "This payment link was not created. Create a new one.");
+    throw new ApiError(409, "PAYMENT_LINK_NOT_READY", "This payment link was never created at Razorpay. Refresh the page.");
   return { status: link.status, razorpayLinkId: link.razorpayLinkId };
 };
 
@@ -294,7 +233,8 @@ const confirmPayment = async (tx: Tx, link: LockedLink, razorpayPaymentId: strin
   });
   await tx.paymentLink.update({ where: { id: link.id, organizationId }, data: { status: "PAID", razorpayPaymentId, paymentId: payment.id } });
   await writeLinkAudit(tx, { organizationId, studentId, linkId: link.id, actorUserId, action: "payment_link.paid", details: { paymentId: payment.id, razorpayPaymentId } });
-  await completeRegistration(tx, {
+  await afterRegistrationPayment(tx, {
+    amount: link.amount,
     organizationId,
     studentId,
     paymentId: payment.id,

@@ -65,6 +65,8 @@ export const buildEmployeeDirectoryWhere = (
   filters: EmployeeDirectoryQuery,
 ) => ({
   organizationId,
+  deletedAt: null,
+  // Student and YouTuber logins are not employees.
   role: { in: [...EMPLOYEE_ROLES] },
   studentProfile: { is: null },
   ...(filters.role ? { role: filters.role } : {}),

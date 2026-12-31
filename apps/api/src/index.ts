@@ -36,6 +36,7 @@ import {
 import { backfillStudentRoles } from "./lib/access/student-role.js";
 import { startLeadImportWorker } from "./modules/leads/import-worker.js";
 import { startFollowUpWorker } from "./modules/leads/follow-up-worker.js";
+import { startReminderWorker } from "./modules/leads/reminder-worker.js";
 import { startMetaWebhookWorker } from "./modules/integrations/meta-webhook-worker.js";
 import { startPaymentLinkWorker } from "./modules/payments/link-worker.js";
 import { errorHandler } from "./lib/errors.js";
@@ -44,7 +45,12 @@ import { notificationRouter } from "./modules/notifications/routes.js";
 import { branchRouter } from "./modules/branches/routes.js";
 import { batchRouter } from "./modules/batches/routes.js";
 import { translationRouter } from "./modules/translations/routes.js";
+import { examBatchRouter } from "./modules/exam-batches/routes.js";
+import { invitationRouter } from "./modules/invitations/routes.js";
 import { youTuberPortalRouter, youTuberRouter } from "./modules/youtubers/routes.js";
+import { consultancyRouter } from "./modules/consultancy/routes.js";
+import { documentRouter } from "./modules/documents/routes.js";
+import { admissionCellRouter } from "./modules/admission-cell/routes.js";
 import { admissionRoleApiBoundary } from "./middleware/admission-role-boundary.js";
 assertCloudinaryConfigured();
 const app = express();
@@ -212,8 +218,13 @@ app.use("/api/organization/colleges", collegeRouter);
 app.use("/api/organization/branches", branchRouter);
 app.use("/api/organization/batches", batchRouter);
 app.use("/api/organization/translations", translationRouter);
+app.use("/api/organization/exam-batches", examBatchRouter);
+app.use("/api/organization/invitations", invitationRouter);
 app.use("/api/organization/youtubers", youTuberRouter);
 app.use("/api/youtuber", youTuberPortalRouter);
+app.use("/api/organization/consultancy", consultancyRouter);
+app.use("/api/organization/documents", documentRouter);
+app.use("/api/organization/admission-cell", admissionCellRouter);
 app.use("/api/organization/lookups", lookupRouter);
 app.use("/api/student", studentRouter);
 app.use("/api/organization/students", studentStaffRouter);
@@ -243,6 +254,7 @@ try {
 await backfillStudentRoles();
 const stopLeadImportWorker = await startLeadImportWorker();
 const stopFollowUpWorker = await startFollowUpWorker();
+const stopReminderWorker = startReminderWorker();
 const stopMetaWebhookWorker = startMetaWebhookWorker({
   environment: env.NODE_ENV,
   enabled: env.META_WORKER_ENABLED,
@@ -262,6 +274,7 @@ const shutdown = async () => {
   await stopMetaWebhookWorker();
   await stopLeadImportWorker();
   stopFollowUpWorker();
+  stopReminderWorker();
   stopPaymentLinkWorker();
   await serverClosed;
   await prisma.$disconnect();

@@ -1,5 +1,7 @@
 # Razorpay payment links
-**Status:** In progress | **Last updated:** 2026-12-27 | **Owner area:** Counsellors, Accounts and Admission
+**Status:** Closed for new links | **Last updated:** 2026-12-30 | **Owner area:** Counsellors, Accounts and Admission
+
+> Since 2026-12-30 no new links are created. Students pay inside the portal; see [Registration payment](registration-payment.md). Links that are still open can be paid, checked and cancelled as described here, and old payments stay. `POST /api/organization/students/:studentId/payment-links` answers 410 `PAYMENT_LINKS_CLOSED`.
 
 ## 1. What it does
 The assigned counsellor creates a Razorpay Payment Link for a student's registration fee, for any amount from ₹1. When Razorpay confirms the payment, the registration is completed, the student's applications go to Admission, and the counsellor, Accounts and Admission are notified. Accounts does not review online payments.
@@ -10,7 +12,7 @@ Only the counsellor assigned to the student, with effective `students:write`, in
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |
 |---|---|---|---|---|
-| POST | `/api/organization/students/:studentId/payment-links` | Assigned counsellor, `students:write` | Yes | Create a link |
+| POST | `/api/organization/students/:studentId/payment-links` | Assigned counsellor, `students:write` | Yes | Closed, answers 410 |
 | POST | `/api/organization/students/:studentId/payment-links/:linkId/cancel` | Same | Yes | Cancel an active link |
 | POST | `/api/organization/students/:studentId/payment-links/:linkId/check` | Same | Yes | Ask Razorpay for the current status |
 | POST | `/api/student/me/payment-link/check` | Student session, INTERNAL workspace | Yes | Check the student's own latest link after they return from Razorpay |
@@ -32,7 +34,8 @@ Create takes `{ "amount": 15000 }`. The three staff routes return `{ id, stage, 
 - A mismatch, or money on a closed link, cancelled registration or already-paid registration, sets the link to `REVIEW`, creates no payment and alerts Accounts. Any refund is made in the Razorpay dashboard.
 - Pay online opens in the same tab. After paying, Razorpay sends the student to `FRONTEND_URL/student-portal?payment=return`. The portal shows "Confirming payment" and checks up to 4 times in about 16 seconds. After that the webhook or background check confirms it. The result Razorpay adds to the address is ignored.
 - Links created before 2026-12-27 have no return address. Someone who pays without being signed in reaches the login page; the payment is still confirmed.
-- `payment.failed` and all other events are acknowledged and ignored.
+- `payment.authorized`, `payment.captured`, `payment.failed` and `order.paid` belong to payments inside the portal. Every other event is acknowledged and ignored.
+- A registration is complete only when the whole ₹20,000 is verified, also when the money came through a link.
 - If a student pays before choosing a college, the handoff runs when they save their choice.
 
 ## 6. Error cases
@@ -59,8 +62,8 @@ Migration `20261226180000_razorpay_payment_links` adds `PaymentLink` with forced
 - The webhook signature is checked against the raw body before anything is parsed. Logs contain codes and internal IDs only.
 
 ## 10. How to test
-1. In Razorpay Test Mode, add `<public URL>/api/webhooks/razorpay` with `payment_link.paid`, `payment_link.expired` and `payment_link.cancelled`. Test Mode allows 30 links.
-2. As the assigned counsellor, open a student, create a link, and pay it with a test method.
+1. In Razorpay Test Mode, add `<public URL>/api/webhooks/razorpay` with `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled`, `payment.authorized`, `payment.captured`, `payment.failed` and `order.paid`. Test Mode allows 30 links.
+2. Use a link created before 2026-12-30, and pay it with a test method.
 3. Confirm the student shows as paid, Accounts lists the payment as "Paid online", and the application is assigned.
 4. Without a webhook, use Check Status or wait up to 10 minutes.
 5. As the student, pay a new link with Pay online. Confirm the same tab returns to the portal, shows "Confirming payment" and then "Payment received". Open `/student-portal?payment=return` without paying and confirm no payment is recorded.
@@ -68,5 +71,6 @@ Migration `20261226180000_razorpay_payment_links` adds `PaymentLink` with forced
 The local test login needs access to new tables: after applying this migration to `crm_permissions_test`, grant it on `PaymentLink`.
 
 ## 11. Change history
+- 2026-12-30: Closed the creation of links.
 - 2026-12-27: Students return to the portal after paying, in the same tab, and the portal confirms the payment. No migration.
 - 2026-12-26: Added payment links, webhook, status check and background check.

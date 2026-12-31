@@ -128,7 +128,7 @@ test("the Batch module", async (t) => {
       { id: kazan, organizationId: orgA, name: "Kazan University", city: "Kazan", country: "Kazakhstan" },
     ] });
     for (const [id, fullName, collegeId, status] of [[one, "Asha One", samara, "VERIFIED"], [two, "Ravi Two", samara, "VERIFIED"], [other, "Other College", kazan, "VERIFIED"], [unpaid, "Not Paid", samara, "PENDING"]] as const) {
-      await tx.student.create({ data: { id, organizationId: orgA, branchId, stateId: state.id, fullName, phone: "9000000000", registrationNo: id, registrationId: id } });
+      await tx.student.create({ data: { id, organizationId: orgA, branchId, stateId: state.id, fullName, phone: "9000000000", registrationNo: id, registrationId: id, registrationCompletedAt: status === "VERIFIED" ? new Date() : null } });
       await tx.payment.create({ data: { id: randomUUID(), organizationId: orgA, studentId: id, stage: "REGISTRATION", amount: 100, proofFileKey: `student/${orgA}/${id}/payments/proof.pdf`, attemptNo: 1, status } });
       await tx.collegeApplication.create({ data: { id: id === one ? appOne : randomUUID(), organizationId: orgA, studentId: id, collegeId, preference: 1, slug: `batch-${id}` } });
     }

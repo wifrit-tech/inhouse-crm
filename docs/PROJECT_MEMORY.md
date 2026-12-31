@@ -57,6 +57,41 @@
 - The three payment read routes accept `payments:read` or `payments:verify`, because the built-in Accounts role has `payments:verify ALL` but `payments:read NONE`. Role grants are unchanged.
 - Student Fee Profiles is not built: no installment or due-date data exists, and the payments API returns only the `REGISTRATION` stage.
 
+## Consultancy fees
+- INTERNAL only, in `apps/api/src/modules/consultancy`. See `docs/features/consultancy.md`. A new route must be added to the table in `module-access.integration.test.ts`. Use `consultancyUser()` in every route and `findConsultancyStudent` for every student: they keep counsellors to their own students and Admission staff out.
+- The registration fee is part of the total consultancy fee. `readFeeTotals` in `fees.ts` reads it from `Payment`; never copy it into the consultancy tables. `receivable-list.ts` has the same rule in SQL (`PAID`, `DUES`, also used by `cancelled-list.ts`), so change both together. New lists should use `readStudentPage` and, in the web app, `useConsultancyList`. Any code that changes a student's fee or payments must take `lockStudentPayments`.
+- `ConsultancyEntry` rows are never deleted, and `crm_app` can update only `reversedAt` and the cheque status columns. The partial unique index `ConsultancyEntry_active_utr_unique` is what stops the same UTR being saved twice; setting `reversedAt` frees it. Prisma's schema cannot show this index.
+- Consultancy and registration payments are in two tables, so code that saves a UTR must take `lockUtr` from `consultancy/utr.ts` and check the other table. Lock order: student (`lockStudentPayments`), UTR, ledger, receipt counter.
+- `reverseEntry` in `consultancy/reversal.ts` is the only code that takes back a payment or concession: it adds a `REVERSAL` entry, sets `reversedAt` and lowers the account total. `statement.ts` calculates Dr, Cr and Balance. Test cleanup must delete `REVERSAL` entries first.
+- Fees of a cancelled student are frozen: no payment, link, fee change or reversal. Cancelled Students therefore calculates its amounts live and stores none; keep every new fee action refused for cancelled students.
+- Consultancy payment files have their own 200 KB limit (`MAX_FILE_BYTES` in `consultancy/upload.ts`), separate from `MAX_PAYMENT_PROOF_BYTES`.
+- Ledgers and bank accounts are added by the Admin and never written in code or a migration. Razorpay stays in environment settings only.
+- `20261229210000_consultancy` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on the five tables) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code. `crm_dev` also has one made-up ledger, "Razorpay Test (Sample)", which must never reach the live database.
+
+## Documents (verifying soft copies)
+- INTERNAL only, in `apps/api/src/modules/documents`. See `docs/features/documents.md`. The steps and the codes that count as verified are only in `packages/shared/src/document-steps.ts`.
+- Use `documentUser()` in every route and `reachableStudents` or `documentStudentWhere` for every student: Admin all, counsellor or SELF scope own students, everybody else their branches. The two are the same rule in Prisma and SQL, so change both together. A new route also goes into `admission-role-boundary.ts` and the table in `documents.integration.test.ts`.
+- `newestDocuments` (SQL) and `currentDocuments` (TypeScript) decide which file of a type counts. Do not write the "no file" condition with NOT IN or NOT EXISTS: with 5,000 students it ran for more than 4 seconds.
+- `documents:manage` also opens `POST /api/crm/leads/students/document`.
+- `20261230120000_documents_export_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database.
+- Hard Copy and Visa / Apostille are not built. Do not guess their pages; the owner will send screenshots.
+
+## Admission Cell (1st and 2nd College Apply)
+- INTERNAL only, read only, in `apps/api/src/modules/admission-cell`. See `docs/features/admission-cell.md`. `CollegeApplication.preference` (1 or 2) is the only thing that tells the first application from the second.
+- `admission-cell:read` opens it, never `applications:read`, which Admission staff hold by role. Use `admissionCellUser()` in every route. A new route also goes into `admission-role-boundary.ts`.
+- For Admission staff, `officerMayOpen` (SQL) is the same rule as `officerApplicationAccess` in `admissions/service.ts`, so change both together.
+- `REGISTRATION_PAID` in `batches/student-list.ts` is the SQL form of the "registration paid" test. Import it instead of writing the condition again.
+- `20261230220000_admission_cell_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database. Apply it with the code, or nobody can open the pages.
+
+## Registration payment (since 2026-12-30)
+- Students pay the ₹20,000 registration fee in parts, in Razorpay or in accounts that Accounts sets up. See `docs/features/registration-payment.md`. `Student.registrationCompletedAt` is the only test for "registration paid"; never test for a verified registration payment again.
+- `payments/registration-fee.ts` holds the fee and its totals. Every new way to pay must go through `PaymentAttempt`, which reserves the amount in the student's and the account's limits. Lock order: student (`lockStudentPayments`), accounts (`lockAccounts`), UTR (`lockUtr`), ledger, receipt counter.
+- The result of an online payment comes only from Razorpay's own order. An unconfirmed payment is `PROCESSING`, never failed.
+- New payment links are closed (410). Open links on the live database are checked and cancelled only when the user says so.
+- Consultancy payments have details per mode in `consultancy/payment-input.ts`. A cheque counts only when `CLEARED` (`countsAsPaid` in `cheques.ts`, and the same rule in the SQL lists). Never save a card number or CVV.
+- Migrations `20261230180000_registration_payment_accounts` and `20261230200000_consultancy_payment_details` are on `crm_permissions_test` and `crm_dev` only. Apply both to the live database before deploying the code.
+- Do not run `prisma format`: it re-spaces the whole schema.
+
 ## Online payments (Razorpay)
 - `syncPaymentLink` in `apps/api/src/modules/payments/link-service.ts` is the only code that settles a link; the webhook, Check status, the returning student (`checkOwnPaymentLink`), cancel and `link-worker.ts` all call it, and it always reads the result from Razorpay. `completeRegistration` in `payments/service.ts` holds the steps shared by Accounts approval and online payment.
 - Links, proof uploads and registration cancellation share one per-student lock (`lockStudentPayments`). Any new code that changes a registration payment must take it.
@@ -85,21 +120,45 @@
 - Manual assignment validates active COUNSELLOR targets and retains transactional `LeadAssignment` history. `/api/crm/leads/assignable-counsellors` returns targets within the caller's `leads:assign` scope.
 - Lead detail uses `GET /api/crm/leads/:id`; Internal CRM student registration derives email/name from the lead and requires only the active COUNSELLOR role plus assignment to the caller. Admins and other roles are denied. Lead detail includes the safe registration ID for existing students.
 - Lead detail result-bearing CALL submissions reuse `POST /api/crm/leads/:id/follow-ups`: the API completes one pending CALL or records a completed CALL entry, cancels extra pending CALLs, then creates one next CALL transactionally. All call outcomes can schedule the next date; LEAD_DECLINE still requires `leads:mark-lost`. Calls without results and non-call follow-ups keep their existing schedule path; the Follow-ups page is unchanged.
-- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
+- `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. INTERNAL student passwords never expire and changing them is optional (since 2026-12-29); the 72-hour rule in `login()` now covers SAAS accounts only. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` works for any INTERNAL student and the INTERNAL Organization Admin at any time and needs the current password. `mustChangePassword` now only tells "set by counsellor" from "set by student"; it blocks nothing in INTERNAL. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
 - Internal counsellor lead creation and import auto-assign to the creator with assignment history; INTERNAL round-robin targets counsellors only. SaaS assignment behavior is unchanged.
 
 ## Document Translation
 - Organization Admin only, INTERNAL only. A student without a `DocumentTranslation` row is pending; the row belongs to the 1st active college application. Translators are `LookupValue` rows of the category `translator`. See `docs/features/document-translation.md`.
-- `useServerList` and `TableToolbar` in `apps/web/src/features/batches` are the generic list hook and toolbar; reuse them for new server-side lists.
+- Exam batches (`ExamBatch`, page `/batches/exams`) are separate from travel batches and Organization Admin only. A received translation makes a student Exam Pending. The batch writes the exam fields of `CollegeApplication`. See `docs/features/exam-batches.md`.
+- The Invitation page (`/invitations`, Organization Admin only) has no table: it uses the invitation fields of `CollegeApplication`, and Request Sent is the lookup code `APPLIED`. See `docs/features/invitations.md`.
+- `useServerList` and `BatchTableToolbar` (with `exportFile`) in `apps/web/src/features/batches` are the generic list hook and toolbar; reuse them for new server-side lists.
 - `College.collegeType` is `SELF` (direct) or `OTHER` (mediator); null means not set.
+
+## YouTuber logins and employees
+- A YouTuber is a `User` but not an employee: no employee number, no saved password copy, not in Employee Management, and Forgot Password works for them. New rules about "every employee" must leave out both `STUDENT` and `YOUTUBER`.
 
 ## Clash Leads
 - INTERNAL only. `recordLeadClash` in `apps/api/src/modules/leads/clash-service.ts` is the only code that counts a blocked duplicate; manual add, CSV import and `ingestExternalLead` call it. New ways to add a lead must call it too.
 - `leads:clash-view` belongs to the `study_abroad` module in `permission-modules.ts`, which is what keeps it out of SAAS workspaces.
 - A new `Lead` column appears in `GET /api/crm/leads/:id` because `getLead` returns the whole row. Remove it there if some users must not see it.
-- To run the API tests, apply `20261228120000_clash_leads` and `20261229120000_batch_module` to `crm_permissions_test` as `crm_migrator` and grant `test` SELECT, INSERT and DELETE on `LeadClashAttempt`.
+- `20261228120000_clash_leads` and `20261229120000_batch_module` were applied to `crm_permissions_test` on 2026-12-29 as `crm_migrator`, and `test` was granted SELECT, INSERT and DELETE on `LeadClashAttempt`. Every new table needs such a grant for `test`.
+- `20261229180000_lead_reminders` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test`) and to local `crm_dev` on 2026-12-29, not to the live database. Apply it there before deploying the code.
+- `20261229200000_employee_management` was applied to `crm_permissions_test` (with SELECT, INSERT, UPDATE and DELETE for `test` on both new tables) and to local `crm_dev` on 2026-12-29, not to the live database. It numbers existing INTERNAL staff. Apply it there before deploying the code.
+- `20261228120000_lead_response_not_sure` and `20261226000000_user_password_fields_student_registration` were applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database. The first is required before running or deploying the merged code; the second changes nothing where `20261222130000` was applied.
+
+## Employee Management
+- INTERNAL only, inside Org Hub & Roles > Employees; there is no separate page or sidebar item. `employees/manage-service.ts` holds the rules. `canControl` decides who may change whom: never yourself, an Organization Admin, or someone with more access.
+- INTERNAL employees are created only by `createEmployee` (invitations are refused) and never set their own password: `isPasswordSetByAdmin` in `auth/service.ts` is the rule for reset links. `User.managerId` is the superior and gives no access.
+- The employee permissions route reads an active custom role's grants in INTERNAL and SAAS. SAAS was fixed with the 2026-12-30 merge.
+- Any code that creates an INTERNAL employee must call `ensureEmployeeNumber`, and any code that sets a staff password must call `saveEmployeePassword`, both in the same transaction.
+- A deleted employee keeps the `User` row with `deletedAt` set. Employee lists must filter `deletedAt: null`.
+- `EMPLOYEE_PASSWORD_KEY` is optional. Changing it makes saved passwords unreadable until each is reset; sign-in is not affected.
+
+## Lead reminders
+- INTERNAL only. `packages/shared/src/ist.ts` holds the India time rule. It has no imports, so the web app can use it through `@crm/shared/ist`; use it for any other check of India dates.
+- `sendDueReminders` in `leads/reminder-service.ts` is the only code that sends reminders. It sets `notifiedAt` first, so each is sent once, to its creator and the lead's active assignee. `NotificationBell` shows unread ones as toasts until they are closed. `crm_app` cannot delete reminders.
 
 ## Lead CSV import
+- Lead Report (INTERNAL only) is in `leads/report-service.ts`. Its card rules are in `reportStatus` and `GROUPS` there; reuse them for any other count of registered or untouched leads.
+- `tenantPrisma` does not set the tenant for the `Organization` model, so row-level security hides the row. Read an organization inside `tenantTransaction`. This is why marking a lead Lost was refused for everyone until 2026-12-29.
+- Known problem: the single-step `POST /api/crm/leads/import` still refuses every row, because `createCrmLeadSchema` does not list `countryId`. The import page works since the 2026-12-30 merge.
+- `/leads/import` has two layouts: Upload Leads for INTERNAL and the earlier wizard for SAAS. Both use the same steps and API.
 - `apps/api/src/modules/leads/import-csv.ts` parses UTF-8 CSV with BOM, enforces 5 MB / 5000 rows, normalizes headers and aliases, warns on unknown columns, and formula-sanitizes exports.
 - `import-service.ts` loads source/state/branch references once per import job, resolves tenant IDs as opaque strings or normalized names without per-row master queries, enforces active/unique/consistent references and branch access, clears invalid optional values with row warnings, and processes invalid required rows independently. CSV headers must match the web template. Import jobs keep dry-run, duplicate modes, row limits, partial-success behavior, and row-level errors.
 - The import page (dynamic import) always requires name, phone and source (`LEAD_IMPORT_MANDATORY_FIELDS`); an invalid phone or email fails the row. Lead sources are created by `seedLeadSources` when an organization is provisioned, and no screen manages them. Organizations created before 2026-12-28 may have none, including hosted ones; the backfill script runs only on local `crm_dev`.
@@ -142,7 +201,7 @@
 ## Student documents
 - New student-uploaded academic documents use private Cloudinary `authenticated` assets in development and production; the prior local-storage decision is superseded. Configure separate Cloudinary credentials per environment and distinct `CLOUDINARY_FOLDER` prefixes (for example `crm/dev` and `crm/prod`). No silent local fallback is allowed. Since 2026-12-27 payment proofs, admission letters, invitation, visa and ticket files are stored there too, through `apps/api/src/modules/student/stored-file.ts`; nothing new is written to local disk.
 - `POST /api/student/me/documents` uses a student-only Multer `memoryStorage()` parser and streams its validated buffer to Cloudinary. API startup validates Cloudinary configuration before listening. The Busboy parser remains for payment proofs and staff uploads; local-disk helpers only read older files.
-- Student-uploaded documents have a 200 KiB maximum and the exact allowlist PDF, JPG, PNG, DOC, DOCX, validated server-side by signature and matching extension. Cloudinary metadata is stored on `StudentDocument`; legacy LOCAL rows continue to use `fileKey`. Migration `20261217120000_student_document_cloudinary` changes schema only; it does not move or delete existing files.
+- Student-uploaded documents have a 10 MB maximum. `compress-file.ts` makes every stored student file over 200 KB smaller first; signed PDFs and Word files are not changed. They have and the exact allowlist PDF, JPG, PNG, DOC, DOCX, validated server-side by signature and matching extension. Cloudinary metadata is stored on `StudentDocument`; legacy LOCAL rows continue to use `fileKey`. Migration `20261217120000_student_document_cloudinary` changes schema only; it does not move or delete existing files.
 - Student and staff preview routes authorize same-tenant ownership or staff access (admin or assigned counsellor) before serving either local or Cloudinary data. PDF/JPG/PNG are signature-verified and sent inline with nosniff and private no-store headers; signed Cloudinary URLs are short-lived, API-fetched with a timeout, and never returned to clients. DOC/DOCX are not previewed. Existing larger local files remain available without rewriting.
 - The legacy `POST /api/crm/leads/students/document` still takes a `fileKey`, but only accepts a source under `student/{organizationId}/{studentId}/documents/`, safely resolved beneath the configured upload root and validated for signature and size before uploading to Cloudinary. It rejects traversal, symlink escapes, and cross-organization paths.
 - Single-value file columns (such as `Payment.proofFileKey` and `CollegeApplication.letterFileKey`) hold `cloudinary:<image|raw>:<format>:<public ID>` for new files; any other value is an older local path. `npm run migrate:local-files --workspace=apps/api` moves older files and is a dry run unless `--apply` is given with a confirmed organization. It never deletes local files.
@@ -153,7 +212,7 @@
 - Staff Students access is INTERNAL-only: organization admins view the full tenant; counsellors are scoped to students whose lead is assigned to them; Lead Managers reach the students of leads they can see, with `students:read` to view and `students:write` to cancel, review documents and upload admission letters. Cancellation uses the same scope; restoration is admin-only.
 - Staff Students list supports backend name/phone/registration ID search and pagination, returns registration `Student.createdAt`, linked Lead course, and status; the UI formats registration date/time in IST. Detail and document preview recheck the current assignment, so reassignment transfers access. Student portal routing remains separate.
 - `Student.cancelledAt`, `cancelledById`, and `cancelReason` use a composite same-organization User FK and all-or-none database check. Migration `20261217180000_student_registration_cancellation` was applied to local `crm_dev` on 2026-12-17; no database reset was used.
-- A verified REGISTRATION payment blocks cancellation. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.
+- Only the Organization Admin can cancel a student who has paid (verified registration payment or unreversed consultancy payment), and only with `confirmPaid`. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.
 - Do not log provider keys, tokens, lead contact data, or request bodies. Prefer status codes and hashed IDs.
 
 ## Admissions edit controls (2026-12-24)

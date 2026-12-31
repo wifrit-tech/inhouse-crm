@@ -97,6 +97,11 @@ const documentUpdates = async (tx: Tx, organizationId: string, studentId: string
 /** Only these notification types are written for students. Any other type stays out until it is added here. */
 const STUDENT_NOTIFICATIONS: Record<string, [UpdateType, string]> = {
   "payment.registration_rejected": ["PAYMENT", "Payment receipt rejected"],
+  "consultancy.payment_added": ["PAYMENT", "Consultancy payment received"],
+  "consultancy.cheque_received": ["PAYMENT", "Cheque received"],
+  "consultancy.cheque_cleared": ["PAYMENT", "Cheque cleared"],
+  "consultancy.cheque_bounced": ["PAYMENT", "Cheque bounced"],
+  "consultancy.payment_reversed": ["PAYMENT", "Consultancy payment corrected"],
   "admission.invitation_file_uploaded": ["INVITATION", "Invitation letter available"],
   "admission.visa_file_uploaded": ["VISA", "Visa file available"],
   "admission.flight_ticket_updated": ["FLIGHT", "Flight details updated"],

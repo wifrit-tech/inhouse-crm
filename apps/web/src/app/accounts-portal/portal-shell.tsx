@@ -3,26 +3,37 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CreditCard, LayoutDashboard, LogOut, UserCheck, Wallet } from "lucide-react";
+import { CreditCard, Landmark, LayoutDashboard, ListChecks, LogOut, UserCheck, Wallet } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Badge } from "@/components/ui/Badge";
+import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
+import { consultancyLinks } from "@/features/consultancy/nav";
+import { documentLinks } from "@/features/documents/nav";
 import { cn } from "@/lib/cn";
 
-const items = [
+const items: Array<{ label: string; href: string; icon: typeof Wallet; permission?: string }> = [
   { label: "Dashboard", href: "/accounts-portal", icon: LayoutDashboard },
   { label: "Payments", href: "/accounts-portal/payments", icon: CreditCard },
+  // Both need the permission to manage payments, as in the API.
+  { label: "Payment Attempts", href: "/accounts-portal/attempts", icon: ListChecks, permission: "payments:write" },
+  { label: "Receiving Accounts", href: "/accounts-portal/accounts", icon: Landmark, permission: "payments:write" },
 ];
 
 export function AccountsPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { session, loading, logout } = useAuth();
+  const { session, loading, logout, can } = useAuth();
   const allowed =
     session?.workspaceType === "INTERNAL" && session.user.role.toUpperCase() === "ACCOUNTS";
-  // These open the shared Batch pages, and only when an Organization Admin has allowed them.
-  const batchItems = batchLinks({ session }, "/batches");
+  // These open the shared staff pages, and only when an Organization Admin has allowed them.
+  const sharedGroups = [
+    { title: "Accounts – Consultancy", links: consultancyLinks({ session }) },
+    { title: "Batch", links: batchLinks({ session }, "/batches") },
+    { title: "Documents", links: documentLinks({ session }, "/documents") },
+    { title: ADMISSION_CELL, links: admissionCellLinks({ session }, "/admission-cell") },
+  ].filter(({ links }) => links.length > 0);
   const title = items.find(({ href }) => href === pathname)?.label ?? "Dashboard";
 
   useEffect(() => {
@@ -50,7 +61,7 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
           <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Finance &amp; Accounts
           </p>
-          {items.map(({ label, href, icon: Icon }) => {
+          {items.filter(({ permission }) => !permission || can(permission)).map(({ label, href, icon: Icon }) => {
             const active = pathname === href;
             return (
               <Link
@@ -67,12 +78,16 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
               </Link>
             );
           })}
-          {batchItems.length > 0 && <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Batch</p>}
-          {batchItems.map(({ label, href, icon: Icon }) => (
-            <Link key={href} href={href} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50">
-              <Icon className="h-4 w-4 shrink-0 text-slate-400" />
-              <span>{label}</span>
-            </Link>
+          {sharedGroups.map(({ title: heading, links }) => (
+            <div key={heading} className="space-y-1">
+              <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{heading}</p>
+              {links.map(({ label, href, icon: Icon }) => (
+                <Link key={href} href={href} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50">
+                  <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span>{label}</span>
+                </Link>
+              ))}
+            </div>
           ))}
           <div
             aria-disabled="true"

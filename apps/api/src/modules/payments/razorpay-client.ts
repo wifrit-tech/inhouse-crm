@@ -18,16 +18,15 @@ const remoteLinkSchema = z.object({
 });
 export type RemotePaymentLink = z.infer<typeof remoteLinkSchema>;
 
-type NewPaymentLink = { referenceId: string; amountInPaise: number; studentName: string; expiresAt: Date };
+/** For links that already exist. New ones cannot be created. */
 export type PaymentLinkGateway = {
-  create: (input: NewPaymentLink) => Promise<RemotePaymentLink>;
   fetch: (razorpayLinkId: string) => Promise<RemotePaymentLink>;
   cancel: (razorpayLinkId: string) => Promise<RemotePaymentLink>;
 };
 
 export const razorpayConfigured = () => Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
 
-const client = () => {
+export const razorpayClient = () => {
   if (!razorpayConfigured())
     throw new ApiError(503, "ONLINE_PAYMENTS_UNAVAILABLE", "Online payments are not set up. Contact your administrator.");
   return new Razorpay({ key_id: env.RAZORPAY_KEY_ID!, key_secret: env.RAZORPAY_KEY_SECRET });
@@ -37,12 +36,12 @@ const client = () => {
 const toApiError = (error: unknown) => {
   const { statusCode, error: details } = (error ?? {}) as { statusCode?: number; error?: { description?: string } };
   if (statusCode === 400 && details?.description)
-    return new ApiError(400, "PAYMENT_LINK_REJECTED", `Razorpay did not accept this request: ${details.description}`);
+    return new ApiError(400, "PAYMENT_REQUEST_REJECTED", `Razorpay did not accept this request: ${details.description}`);
   console.error("RAZORPAY_REQUEST_FAILED", statusCode ?? "NO_RESPONSE");
   return new ApiError(502, "PAYMENT_SERVICE_UNAVAILABLE", "Razorpay could not be reached. Try again in a minute.");
 };
 
-const send = async <T>(request: Promise<unknown>, schema: z.ZodType<T>): Promise<T> => {
+export const sendToRazorpay = async <T>(request: Promise<unknown>, schema: z.ZodType<T>): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error("RAZORPAY_TIMEOUT")), REQUEST_TIMEOUT_MS);
@@ -56,25 +55,9 @@ const send = async <T>(request: Promise<unknown>, schema: z.ZodType<T>): Promise
   }
 };
 
-export const paymentLinkRequest = ({ referenceId, amountInPaise, studentName, expiresAt }: NewPaymentLink) => ({
-  amount: amountInPaise,
-  currency: "INR",
-  accept_partial: false,
-  reference_id: referenceId,
-  description: "Registration fee",
-  customer: { name: studentName },
-  notify: { sms: false, email: false },
-  reminder_enable: false,
-  expire_by: Math.floor(expiresAt.getTime() / 1000),
-  // Only brings the student back. The portal ignores the result Razorpay adds to this address.
-  callback_url: new URL("/student-portal?payment=return", env.FRONTEND_URL).href,
-  callback_method: "get",
-});
-
 export const razorpayGateway: PaymentLinkGateway = {
-  create: async (input) => send(client().paymentLink.create(paymentLinkRequest(input)), remoteLinkSchema),
-  fetch: async (razorpayLinkId) => send(client().paymentLink.fetch(razorpayLinkId), remoteLinkSchema),
-  cancel: async (razorpayLinkId) => send(client().paymentLink.cancel(razorpayLinkId), remoteLinkSchema),
+  fetch: async (razorpayLinkId) => sendToRazorpay(razorpayClient().paymentLink.fetch(razorpayLinkId), remoteLinkSchema),
+  cancel: async (razorpayLinkId) => sendToRazorpay(razorpayClient().paymentLink.cancel(razorpayLinkId), remoteLinkSchema),
 };
 
 /** Razorpay fills only the fields its payment method has, so each one may be missing. */
@@ -87,5 +70,5 @@ export const remotePaymentSchema = z.object({
 
 /** Payer contact and card details in Razorpay's reply are dropped here. */
 export const razorpayPayments = {
-  fetch: async (razorpayPaymentId: string) => send(client().payments.fetch(razorpayPaymentId), remotePaymentSchema),
+  fetch: async (razorpayPaymentId: string) => sendToRazorpay(razorpayClient().payments.fetch(razorpayPaymentId), remotePaymentSchema),
 };

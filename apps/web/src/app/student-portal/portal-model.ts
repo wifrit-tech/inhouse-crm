@@ -40,14 +40,15 @@ function leadingPreference(preferences: StudentPortalPreference[]) {
 /** The tracker, the status list and the progress percentage all use these seven steps, in this order. */
 export function portalStages(portal: StudentPortalData): PortalStage[] {
   const fees = (portal.payments || []).filter(({ stage }) => stage === "REGISTRATION");
-  const feePaid = fees.some(({ status }) => status === "VERIFIED");
+  const feePaid = Boolean(portal.registrationConfirmed);
+  const partPaid = fees.some(({ status }) => status === "VERIFIED");
   const feePending = fees.some(({ status }) => status === "PENDING");
-  const feeRejected = !feePaid && !feePending && fees.length > 0;
+  const feeRejected = !feePaid && !partPaid && !feePending && fees.length > 0;
   const batch = portal.profile?.batch;
   const ticket = portal.profile?.flightTicket;
   const ticketCode = statusCodeOf(ticket?.status);
   const steps: Step[] = [
-    { label: "Fees", detail: feePaid ? "Verified" : feePending ? "Being checked" : feeRejected ? "Upload a new receipt" : "Not submitted", done: feePaid, started: true, stopped: feeRejected && "Rejected" },
+    { label: "Fees", detail: feePaid ? "Paid" : feePending ? "Being checked" : partPaid ? "Partly paid" : feeRejected ? "Rejected. Pay again" : "Not paid", done: feePaid, started: true, stopped: feeRejected && "Rejected" },
     ...collegeSteps(leadingPreference(portal.preferences || [])),
     { label: "Batch", detail: batch?.name || "Not assigned", done: Boolean(batch), started: false },
     { label: "Flight Ticket", detail: ticket?.fileUrl ? "Issued" : statusLabelOf(ticket?.status) || "Not booked", done: Boolean(ticket?.fileUrl) || ticketCode === "BOOKED", started: Boolean(ticketCode) },

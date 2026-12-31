@@ -1,6 +1,8 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
-import { hasOpenPaymentLink, lockStudentPayments } from "../payments/link-service.js";
+import { readFeeTotals, rupees } from "../consultancy/fees.js";
+import { hasOpenPaymentLink } from "../payments/link-service.js";
+import { hasOpenAttempt, lockStudentPayments } from "../payments/registration-fee.js";
 
 export type StudentRegistrationActor = {
   organizationId: string;
@@ -28,6 +30,8 @@ export const cancelStudentRegistrationInTransaction = async (
   actor: StudentRegistrationActor,
   studentId: string,
   reason: string,
+  /** The admin was told how much the student paid, and confirmed. */
+  confirmPaid = false,
 ) => {
   assertStaffRole(actor);
   const student = await tx.student.findFirst({
@@ -40,17 +44,26 @@ export const cancelStudentRegistrationInTransaction = async (
   await lockStudentPayments(tx, actor.organizationId, student.id);
   if (await hasOpenPaymentLink(tx, actor.organizationId, student.id))
     throw new ApiError(409, "PAYMENT_LINK_ACTIVE", "This student has an active payment link. Cancel the link before cancelling the registration.");
-  const verifiedRegistrationPayment = await tx.payment.findFirst({
-    where: {
-      organizationId: actor.organizationId,
-      studentId: student.id,
-      stage: "REGISTRATION",
-      status: "VERIFIED",
-    },
-    select: { id: true },
-  });
-  if (verifiedRegistrationPayment) {
-    throw new ApiError(409, "VERIFIED_REGISTRATION_PAYMENT", "This registration has a verified payment. Please ask Accounts to handle it before cancelling.");
+  if (await hasOpenAttempt(tx, actor.organizationId, student.id))
+    throw new ApiError(409, "PAYMENT_IN_PROGRESS", "This student has a payment in progress. Wait until it is finished, at most one hour, and try again.");
+  // The verified registration fee and the consultancy payments that were not reversed.
+  const fee = await readFeeTotals(tx, actor.organizationId, student.id);
+  if (fee.chequesPending.greaterThan(0))
+    throw new ApiError(409, "CHEQUE_PENDING", `A consultancy cheque of ${rupees(fee.chequesPending)} is still pending. Mark it cleared or bounced on the student's statement, then cancel the registration.`);
+  const received = fee.registration.plus(fee.paid);
+  if (received.greaterThan(0)) {
+    if (actor.role !== "CRM_ORGANIZATION_ADMIN")
+      throw new ApiError(
+        409,
+        fee.registration.greaterThan(0) ? "VERIFIED_REGISTRATION_PAYMENT" : "CONSULTANCY_FEE_PAID",
+        "This student has already paid, so only your Organization Admin can cancel the registration.",
+      );
+    if (!confirmPaid)
+      throw new ApiError(
+        409,
+        "CONFIRM_PAID_CANCELLATION",
+        `This student has paid ${rupees(received)}. The payments stay on record and nothing is refunded automatically. No more fees can be collected while the registration is cancelled.`,
+      );
   }
 
   const cancelledAt = new Date();
@@ -93,6 +106,9 @@ export const cancelStudentRegistrationInTransaction = async (
         reason: reason.trim(),
         cancelledAt: cancelledAt.toISOString(),
         accountDisabledByCancellation: accountDisabled,
+        paid: received.toFixed(2),
+        concession: fee.concession.toFixed(2),
+        dues: fee.dues?.toFixed(2) ?? null,
       },
       createdAt: cancelledAt,
     },

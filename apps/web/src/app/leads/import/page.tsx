@@ -10,6 +10,7 @@ import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
+import { ImportReferenceTables } from "@/features/leads/ImportReferenceTables";
 import { leadsApi } from "@/lib/api";
 import { saveBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { cn, formatDateTime } from "@/lib/cn";
@@ -104,6 +105,22 @@ const CRM_FIELDS = [
   { value: "assignedTo", label: "Assigned To" },
   { value: "nextFollowUpAt", label: "Next Follow-up" },
 ];
+
+/** The headers the import maps on its own. Keep them equal to LEAD_IMPORT_HEADERS in the API's import-csv.ts. */
+const FORMAT_HEADERS = [
+  "Phone Number", "Lead Source", "State", "Branch", "Full Name", "Parent Name", "Date of Birth", "Gender",
+  "Neet Score", "H.S Score", "H.S PassYear", "Address", "Alternative No.", "Email", "Enquiry Date",
+];
+
+/** An empty file to fill in. It is a CSV because the import accepts only CSV; the first character lets Excel read it as UTF-8. */
+function downloadFormat() {
+  const url = URL.createObjectURL(new Blob([`\uFEFF${FORMAT_HEADERS.join(",")}\r\n`], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lead-upload-format.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export default function LeadImportPage() {
   const toast = useToast();
@@ -299,33 +316,78 @@ export default function LeadImportPage() {
     },
   ];
 
+  const referenceButton = (
+    <Button
+      variant="secondary"
+      icon={<Download className="h-4 w-4" />}
+      onClick={async () => {
+        try {
+          await saveBlob("/api/crm/leads/import/reference-data", "lead-import-reference-data.csv");
+        } catch (err) {
+          toast.error("Download failed", err instanceof Error ? err.message : "Error");
+        }
+      }}
+    >
+      Reference CSV
+    </Button>
+  );
+  // INTERNAL workspaces choose the file in the top card, so the steps appear only after Import.
+  const showSteps = !isInternal || step > 0;
+
   return (
     <AppShell>
-      <PageHeader
-        title="CSV Lead Import Wizard"
-        subtitle="Upload your CSV, map columns to CRM fields, preview validation, and confirm import."
-        actions={
-          <>
-          <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={downloadSampleCsv}>
-            Sample CSV
-          </Button>
-          <Button
-            variant="secondary"
-            icon={<Download className="h-4 w-4" />}
-            onClick={async () => {
-              try {
-                await saveBlob("/api/crm/leads/import/reference-data", "lead-import-reference-data.csv");
-              } catch (err) {
-                toast.error("Download failed", err instanceof Error ? err.message : "Error");
-              }
-            }}
-          >
-            Reference CSV
-          </Button>
-          </>
-        }
-      />
+      {isInternal ? (
+        <Card className="mb-6">
+          <h1 className="border-b border-borderline px-5 py-4 text-xl font-semibold tracking-tight text-ink">Upload Leads</h1>
+          <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <span className="text-sm font-medium text-ink">Select File</span>
+              <label className="relative flex h-9 min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-borderline bg-white pr-3 text-sm focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 sm:w-80">
+                <span className="flex h-full shrink-0 items-center rounded-l-lg border-r border-borderline bg-subtle px-3 font-medium text-ink">Choose File</span>
+                <span className={cn("truncate", file ? "text-ink" : "text-ink-muted")}>{file?.name ?? "No file chosen"}</span>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  aria-label="Select File"
+                  className="sr-only"
+                  onChange={(e) => {
+                    setFile(e.target.files?.[0] || null);
+                    // Lets the user pick the same file again after correcting it.
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <Button icon={<UploadCloud className="h-4 w-4" />} loading={busy && step === 0} disabled={!file || busy} onClick={handleAnalyze}>
+                Import
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {referenceButton}
+              <Button variant="soft" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={downloadFormat}>
+                Download Excel Format
+              </Button>
+            </div>
+          </div>
+          <p className="border-t border-borderline px-5 py-3 text-xs text-ink-muted">
+            CSV files only, up to 5 MB. Fill in the format in Excel and save it as &quot;CSV UTF-8&quot;.
+          </p>
+        </Card>
+      ) : (
+        <PageHeader
+          title="CSV Lead Import Wizard"
+          subtitle="Upload your CSV, map columns to CRM fields, preview validation, and confirm import."
+          actions={
+            <>
+              <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={downloadSampleCsv}>
+                Sample CSV
+              </Button>
+              {referenceButton}
+            </>
+          }
+        />
+      )}
 
+      {showSteps && (<>
       {/* Stepper */}
       <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {STEPS.map((label, idx) => (
@@ -472,6 +534,9 @@ export default function LeadImportPage() {
           </div>
         )}
       </Card>
+      </>)}
+
+      {isInternal && <ImportReferenceTables />}
 
       <h2 className="mb-3 text-sm font-semibold text-ink">Import Job History</h2>
       <DataTable columns={jobColumns} rows={jobs} rowKey={(r) => String(r.id || Math.random())} />
