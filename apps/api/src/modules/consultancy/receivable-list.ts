@@ -27,7 +27,7 @@ export interface ReceivableRow extends ConsultancyPerson {
 }
 
 /**
- * STUDENT_FROM with the registration money, which is read from "Payment" by the same rule as readFeeTotals in fees.ts.
+ * STUDENT_FROM with the registration money, which is read from "Payment" and "StudentRefund" by the same rule as readFeeTotals in fees.ts.
  * Keep the two alike. The totals are grouped for all students at once, which measured four times faster than one
  * lookup per student.
  */
@@ -38,7 +38,13 @@ export const studentMoneyFrom = (organizationId: string) => Prisma.sql`${STUDENT
     FROM "Payment" p
     WHERE p."organizationId" = ${organizationId} AND p."stage" = 'REGISTRATION' AND p."status" = 'VERIFIED'
     GROUP BY p."studentId"
-  ) reg ON reg."studentId" = s."id"`;
+  ) reg ON reg."studentId" = s."id"
+  LEFT JOIN (
+    SELECT r."studentId", sum(r."amount") FILTER (WHERE r."decision" = 'REFUND') AS "refunded", sum(r."amount") FILTER (WHERE r."decision" = 'KEEP') AS "kept"
+    FROM "StudentRefund" r
+    WHERE r."organizationId" = ${organizationId} AND r."recordedAt" IS NOT NULL
+    GROUP BY r."studentId"
+  ) ref ON ref."studentId" = s."id"`;
 const receivableFrom = (organizationId: string) => Prisma.sql`${studentMoneyFrom(organizationId)}
   LEFT JOIN (
     SELECT e."studentId", min(e."entryDate") AS "firstOn"
@@ -47,14 +53,21 @@ const receivableFrom = (organizationId: string) => Prisma.sql`${studentMoneyFrom
       AND (e."chequeStatus" IS NULL OR e."chequeStatus" = 'CLEARED')
     GROUP BY e."studentId"
   ) pay ON pay."studentId" = s."id"`;
-const REGISTRATION = Prisma.sql`coalesce(reg."amount", 0)`;
+/** Before refunds. */
+export const REGISTRATION_RECEIVED = Prisma.sql`coalesce(reg."amount", 0)`;
+export const REFUNDED = Prisma.sql`coalesce(ref."refunded", 0)`;
+/** Money above the registration fee that stays in the full fee. */
+export const KEPT = Prisma.sql`coalesce(ref."kept", 0)`;
+const REGISTRATION = Prisma.sql`(${REGISTRATION_RECEIVED} - ${REFUNDED})`;
 /** Students without a total fee have no account yet. */
 export const PAID = Prisma.sql`(${REGISTRATION} + coalesce(ca."paidTotal", 0))`;
+/** Below zero when more than the full fee was paid. Empty without a total fee. */
+export const UNROUNDED_DUES = Prisma.sql`(ca."totalFee" - ${PAID} - ca."concessionTotal")`;
 /**
  * Never below zero: a registration payment verified after everything was paid leaves nothing due.
  * Only for students with a total fee, because greatest() skips empty values.
  */
-export const DUES = Prisma.sql`greatest(ca."totalFee" - ${PAID} - ca."concessionTotal", 0)`;
+export const DUES = Prisma.sql`greatest(${UNROUNDED_DUES}, 0)`;
 const STATUS = Prisma.sql`(CASE WHEN ${DUES} > 0 THEN 'DUES' ELSE 'PAID' END)`;
 /** least() skips empty values. */
 const FIRST_PAYMENT = Prisma.sql`least(reg."firstOn", pay."firstOn")`;

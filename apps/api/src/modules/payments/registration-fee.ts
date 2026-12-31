@@ -24,6 +24,16 @@ export const hasOpenAttempt = async (tx: Tx, organizationId: string, studentId: 
   }));
 
 /**
+ * What was already done with the money above the fee. A refund went back to the student, so it is not paid any more. Kept
+ * money stays paid and only needs no further decision.
+ */
+export const readSettledExtra = async (tx: Tx, organizationId: string, studentId: string) => {
+  const rows = await tx.studentRefund.findMany({ where: { organizationId, studentId, recordedAt: { not: null } }, select: { decision: true, amount: true } });
+  const sum = (decision: string) => rows.reduce((total, row) => (row.decision === decision ? total.plus(row.amount!) : total), ZERO);
+  return { refunded: sum("REFUND"), kept: sum("KEEP") };
+};
+
+/**
  * What the student has paid, what is still being checked, and what is left. Pending money is kept apart from the rest,
  * so payments that arrive together cannot pass the limit. Call it under lockStudentPayments before adding anything.
  * `olderReceipts` is the part of `pending` that was sent as a Remaining Fee receipt before 2026-12-31. The student
@@ -38,7 +48,9 @@ export const readRegistrationFee = async (tx: Tx, organizationId: string, studen
   // A submitted receipt already has its row in Payment, so only open attempts are added here.
   const attempts = await tx.paymentAttempt.aggregate({ where: { ...mine, status: { in: [...OPEN_ATTEMPT] } }, _sum: { amount: true } });
   const links = await tx.paymentLink.aggregate({ where: { ...mine, stage: "REGISTRATION", status: { in: ["CREATING", "ACTIVE"] } }, _sum: { amount: true } });
-  const paid = payments.reduce((sum, row) => (row.status === "VERIFIED" ? sum.plus(row.amountPaid ?? row.amount) : sum), ZERO);
+  const { refunded, kept } = await readSettledExtra(tx, organizationId, studentId);
+  // Only money above the fee is ever refunded, so a refund never opens the fee again.
+  const paid = payments.reduce((sum, row) => (row.status === "VERIFIED" ? sum.plus(row.amountPaid ?? row.amount) : sum), ZERO).minus(refunded);
   const pending = payments
     .reduce((sum, row) => (row.status === "PENDING" ? sum.plus(row.amount) : sum), ZERO)
     .plus(attempts._sum.amount ?? 0)
@@ -49,8 +61,11 @@ export const readRegistrationFee = async (tx: Tx, organizationId: string, studen
     pending,
     olderReceipts,
     remaining: Prisma.Decimal.max(ZERO, new Prisma.Decimal(REGISTRATION_FEE).minus(paid).minus(pending)),
-    /** Verified money above the fee. */
+    /** Verified money above the fee that was not refunded. */
     excess: Prisma.Decimal.max(ZERO, paid.minus(REGISTRATION_FEE)),
+    refunded,
+    /** The part of `excess` that is not recorded as kept. It is in Refunds, waiting for the Admin or for Accounts. */
+    unsettled: Prisma.Decimal.max(ZERO, paid.minus(REGISTRATION_FEE).minus(kept)),
   };
 };
 
@@ -67,4 +82,5 @@ export const toPublicFee = (fee: Awaited<ReturnType<typeof readRegistrationFee>>
   pending: Number(fee.pending),
   remaining: Number(fee.remaining),
   excess: Number(fee.excess),
+  refunded: Number(fee.refunded),
 });

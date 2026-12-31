@@ -1,4 +1,4 @@
-import { HandCoins, ReceiptText, UserX, WalletCards } from "lucide-react";
+import { HandCoins, ReceiptText, Undo2, UserX, WalletCards } from "lucide-react";
 import type { useAuth } from "@/components/AuthProvider";
 import { canUseConsultancy, RECEIPT_PERMISSIONS } from "@/lib/nav-access";
 
@@ -7,6 +7,7 @@ const PAGES: Array<{ label: string; href: string; icon: typeof HandCoins; permis
   { label: "Student Consultancy List", href: "/consultancy/students", icon: WalletCards, permissions: ["consultancy:students"] },
   { label: "Fees Receivable", href: "/consultancy/receivables", icon: HandCoins, permissions: ["consultancy:receivables"] },
   { label: "Student Receipts", href: "/consultancy/receipts", icon: ReceiptText, permissions: RECEIPT_PERMISSIONS },
+  { label: "Refunds", href: "/consultancy/refunds", icon: Undo2, permissions: ["payments:write"] },
   { label: "Cancelled Students", href: "/consultancy/cancelled", icon: UserX, permissions: ["consultancy:cancelled"] },
 ];
 

@@ -25,7 +25,8 @@ export interface RegistrationAttempt {
   bank: { holder: string | null; bankName: string | null; accountNumber: string | null; ifsc: string | null; upiId: string | null; hasQr: boolean } | null;
   checkout: { key: string; orderId: string; amount: number; timeout: number } | null;
 }
-export interface RegistrationFee { limit: number; paid: number; pending: number; remaining: number }
+/** `paid` is after refunds of money above the fee. */
+export interface RegistrationFee { limit: number; paid: number; pending: number; remaining: number; refunded: number }
 export interface RegistrationPaymentData {
   formSaved: boolean;
   isCancelled: boolean;

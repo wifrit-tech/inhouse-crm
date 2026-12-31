@@ -401,6 +401,17 @@ test("online registration payments", async (t) => {
     assert.equal(records.links[0].reviewReason, "LINK_CLOSED");
   });
 
+  await t.test("money on an open link is recorded once, also when the fee was verified meanwhile", async () => {
+    const student = await addStudent();
+    const link = await openLink(student.id, 6254);
+    await inOrg(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REGISTRATION", amount: 20_000, proofFileKey: "x", attemptNo: 1, status: "VERIFIED", utr: `FULL-${student.id}` } }));
+    pay(link.id);
+    assert.deepEqual([(await sync(link.id)).status, (await sync(link.id)).status], ["PAID", "PAID"]);
+    const { payments, notices } = await recordsFor(student.id);
+    assert.deepEqual(payments.map(({ amount }: any) => Number(amount)).sort((a: number, b: number) => a - b), [6_254, 20_000], "the extra amount then waits in Refunds");
+    assert.equal(notices.filter(({ type }: any) => type === "payment.online_needs_review").length, 0);
+  });
+
   await t.test("an open link must be settled before the student can pay in the portal", async () => {
     const student = await addStudent();
     await inOrg(orgA, (tx) => tx.student.update({ where: { id: student.id }, data: { declarationAcceptedAt: new Date() } }));

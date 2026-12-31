@@ -49,6 +49,8 @@ const NOT_FOUND = { "404": { description: "The student was not found, or belongs
 const base = "/api/organization/consultancy", RECEIVABLES = "consultancy:receivables", CANCELLED = "consultancy:cancelled";
 const RECEIPTS = "consultancy:verify-receipts or payments:verify", receiptId = path("paymentId", "Receipt ID.");
 const RECEIPT_NOT_FOUND = { "404": { description: "The receipt was not found, or belongs to a student of another counsellor." } };
+const REFUNDS = "payments:write", refundId = path("refundId", "Decision ID.");
+const REFUND_NOT_FOUND = { "404": { description: "The student or decision was not found, belongs to another counsellor, or the registration is cancelled." } };
 const STATEMENT_PAGES = `${RECEIVABLES}, or ${CANCELLED} for cancelled students only,`;
 
 export const consultancyPaths: Record<string, Record<string, unknown>> = {
@@ -196,6 +198,55 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
     }, { ...RECEIPT_NOT_FOUND, "409": { description: "Already checked, the UTR is used, the confirmation is missing, no recorded payment matches, or the registration is cancelled." } }, RECEIPTS),
   },
   [`${base}/receipts/{paymentId}/file`]: { get: operation("The file of a receipt", "", { parameters: [receiptId] }, { "200": { description: "The file." }, ...RECEIPT_NOT_FOUND }, RECEIPTS) },
+  [`${base}/refunds`]: {
+    get: operation("Refunds: active students with registration money above the fee, calculated live, with what is due now and after a refund", "", {
+      parameters: [query("search", "Student name, student ID or mobile."), query("status", "Status.", { type: "string", enum: ["PENDING_DECISION", "APPROVED", "REFUNDED", "KEPT"] }), ...PAGE],
+    }, {}, REFUNDS),
+  },
+  [`${base}/refunds/summary`]: { get: operation("Number and amount in each status", "", { parameters: [query("search", "As in the list.")] }, {}, REFUNDS) },
+  [`${base}/refunds/students/{studentId}`]: { get: operation("The extra amount of a student, the payments it comes from and every decision", "", { parameters: [studentId] }, REFUND_NOT_FOUND, REFUNDS) },
+  [`${base}/refunds/students/{studentId}/payments/{paymentId}/file`]: {
+    get: operation("The proof of a registration payment of this student", "", { parameters: [studentId, path("paymentId", "Payment ID.")] }, { "200": { description: "The file." }, ...REFUND_NOT_FOUND }, REFUNDS),
+  },
+  [`${base}/refunds/students/{studentId}/decision`]: {
+    put: operation("Decide about the extra amount, or change the decision until Accounts records it. Organization Admin only. No money moves", "", {
+      parameters: [studentId],
+      requestBody: body({
+        required: ["decision", "remark", "amount", "currentDecisionId"],
+        properties: {
+          decision: { type: "string", enum: ["REFUND", "KEEP"] },
+          remark: { type: "string", maxLength: 500, description: "Only staff see it." },
+          amount: { type: "string", description: "The extra amount that the form showed." },
+          currentDecisionId: { type: "string", nullable: true, description: "The open decision that the form showed, or null." },
+          confirmed: { type: "boolean", default: false, description: "Needed for REFUND, after seeing what will be due." },
+        },
+      }, { decision: "REFUND", remark: "The student asked for it.", amount: "6254", currentDecisionId: null, confirmed: true }),
+    }, { ...REFUND_NOT_FOUND, "409": { description: "The refund is not confirmed, or the amount or decision changed meanwhile." } }, REFUNDS),
+  },
+  [`${base}/refunds/{refundId}/paid`]: {
+    post: operation("Record a refund that was already paid. The Organization Admin cannot do this. It sends no money and cannot be undone", "", {
+      parameters: [refundId],
+      requestBody: { required: true, content: { "multipart/form-data": { schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["amount", "paidOn", "utr", "note", "file"],
+        properties: {
+          amount: { type: "string", description: "Not more than the approved extra amount." },
+          paidOn: { type: "string", format: "date", description: "Not in the future." },
+          utr: { type: "string", maxLength: 100, description: "Of the refund. Can be used once." },
+          note: { type: "string", maxLength: 500, description: "Only staff see it." },
+          file: { type: "string", format: "binary", description: "PDF, JPG or PNG, up to 2 MB. The student can see it." },
+        },
+      } } } },
+    }, { ...REFUND_NOT_FOUND, "409": { description: "Already recorded, changed by the Admin, above the extra amount, or the UTR is used." }, "413": { description: "The file is larger than 2 MB." }, "415": { description: "The file is not a PDF, JPG or PNG." } }, REFUNDS),
+  },
+  [`${base}/refunds/{refundId}/kept`]: {
+    post: operation("Add the note of Accounts to a Keep decision. The Organization Admin cannot do this", "", {
+      parameters: [refundId],
+      requestBody: body({ required: ["note"], properties: { note: { type: "string", maxLength: 500 } } }, { note: "Counted in the full fee." }),
+    }, { ...REFUND_NOT_FOUND, "409": { description: "Already recorded, or changed by the Admin." } }, REFUNDS),
+  },
+  [`${base}/refunds/{refundId}/file`]: { get: operation("The proof of a refund", "", { parameters: [refundId] }, { "200": { description: "The file." }, ...REFUND_NOT_FOUND }, REFUNDS) },
   [`${base}/students/{studentId}/remarks`]: {
     get: operation("Remarks about a student", "consultancy:remarks", { parameters: [studentId] }, NOT_FOUND),
     post: operation("Add a remark", "consultancy:remarks", { parameters: [studentId], requestBody: body({ required: ["remark"], properties: { remark: { type: "string", maxLength: 1000 } } }, { remark: "Will pay next week." }) }, { ...NOT_FOUND, "201": reply("Remark added.") }),

@@ -165,7 +165,7 @@ const loadLinkForUpdate = (tx: Tx, organizationId: string, linkId: string) =>
           userId: true,
           cancelledAt: true,
           lead: { select: { assignedToId: true } },
-          payments: { where: { stage: STAGE }, orderBy: { attemptNo: "desc" }, select: { attemptNo: true, status: true } },
+          payments: { where: { stage: STAGE }, orderBy: { attemptNo: "desc" }, select: { attemptNo: true } },
         },
       },
     },
@@ -187,9 +187,8 @@ const reviewReasonFor = (link: LockedLink, remote: RemotePaymentLink) => {
   if (remote.id !== link.razorpayLinkId) return "LINK_MISMATCH";
   if (remote.status !== "paid" || remote.currency !== "INR" || remote.amount !== due || remote.amount_paid !== due) return "AMOUNT_MISMATCH";
   if (link.status !== "ACTIVE") return "LINK_CLOSED";
-  if (link.student.cancelledAt) return "REGISTRATION_CANCELLED";
-  if (link.student.payments.some(({ status }) => status === "VERIFIED")) return "ALREADY_PAID";
-  return null;
+  // Money for a fee that is already paid is recorded all the same. The extra amount then waits in Refunds.
+  return link.student.cancelledAt ? "REGISTRATION_CANCELLED" : null;
 };
 
 const settlePaidLink = async (tx: Tx, link: LockedLink, remote: RemotePaymentLink, actorUserId: string | null) => {

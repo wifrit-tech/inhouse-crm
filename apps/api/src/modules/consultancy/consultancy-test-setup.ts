@@ -232,9 +232,9 @@ before(async () => {
           }),
         );
       }
-      // As after the migration: only the Organization Admin holds these permissions through a role.
+      // As after the migration: only the Organization Admin holds these permissions through a role. payments:write opens Refunds.
       await tx.roleGrant.createMany({
-        data: CONSULTANCY_PERMISSIONS.map((permission) => ({
+        data: [...CONSULTANCY_PERMISSIONS, "payments:write"].map((permission) => ({
           id: randomUUID(),
           organizationId,
           role: "CRM_ORGANIZATION_ADMIN",
@@ -409,6 +409,7 @@ after(async () => {
         "paymentReceivingAccount",
         "paymentProof",
         "studentUpdate",
+        "studentRefund",
         "payment",
         "studentDocumentEvent",
         "studentDocument",

@@ -2,6 +2,7 @@ import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { readFeeTotals } from "../consultancy/fees.js";
 import { receiptNo } from "../consultancy/payments.js";
+import { readDecisions, toStudentRefunds } from "../consultancy/refunds.js";
 import { requirePayingStudent, type StudentActor } from "../payments/attempt-service.js";
 import { inRupees, readRegistrationFee, REGISTRATION_FEE, toPublicFee } from "../payments/registration-fee.js";
 
@@ -141,7 +142,19 @@ export const getStudentPayments = (actor: StudentActor) =>
       /** The Remaining Fee Receipt button. The upload itself checks the same rule. */
       receipt: { isShown: !student.cancelledAt && fee.paid.lessThan(REGISTRATION_FEE), blocked },
       payments: rows,
+      /** What happens to money above the registration fee. */
+      refunds: toStudentRefunds(fee.unsettled, await readDecisions(tx, organizationId, student.id)),
     };
+  });
+
+/** The proof of a refund, once Accounts has recorded it. */
+export const findOwnRefundFile = (actor: StudentActor, refundId: string) =>
+  tenantTransaction(actor.organizationId, async (tx) => {
+    const { organizationId } = actor;
+    const { id: studentId } = await requirePayingStudent(tx, actor);
+    const refund = await tx.studentRefund.findFirst({ where: { id: refundId, organizationId, studentId }, select: { fileKey: true } });
+    if (!refund?.fileKey) throw new ApiError(404, "NOT_FOUND", "This file was not found. Refresh the page.");
+    return refund.fileKey;
   });
 
 /** The stored location is for the server only. Another student's payment is reported as missing. */

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
-import { lockStudentPayments } from "../payments/registration-fee.js";
+import { lockStudentPayments, readSettledExtra } from "../payments/registration-fee.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
 
 type Tx = Prisma.TransactionClient;
@@ -36,7 +36,7 @@ export const indiaToday = () => istDay(new Date());
 
 /**
  * What the student owes. The verified registration payment is read from Payment and never copied, so it cannot be
- * counted twice. Dues can be negative when a registration payment is verified after everything was already paid.
+ * counted twice. Refunds of money above the registration fee are taken off it. Dues can be negative when a registration payment is verified after everything was already paid.
  */
 export const readFeeTotals = async (
   tx: Tx,
@@ -47,6 +47,7 @@ export const readFeeTotals = async (
     where: { studentId, organizationId },
     select: { totalFee: true, paidTotal: true, concessionTotal: true },
   });
+  const { refunded } = await readSettledExtra(tx, organizationId, studentId);
   const registration = (
     await tx.payment.findMany({
       where: {
@@ -60,7 +61,7 @@ export const readFeeTotals = async (
   ).reduce(
     (sum, payment) => sum.plus(payment.amountPaid ?? payment.amount),
     ZERO,
-  );
+  ).minus(refunded);
   const paid = account?.paidTotal ?? ZERO,
     concession = account?.concessionTotal ?? ZERO;
   const cheques = await tx.consultancyEntry.aggregate({
@@ -69,6 +70,7 @@ export const readFeeTotals = async (
   });
   return {
     totalFee: account?.totalFee ?? null,
+    /** After refunds. */
     registration,
     paid,
     concession,

@@ -22,6 +22,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 | POST | `/api/student/me/payments/proof` | Student session | Yes | Send a receipt for the unpaid part of the ₹20,000 |
 | GET | `/api/student/me/payments/:id/proof` | Student session | No | Own receipt; `?download=1` saves it |
 | GET | `/api/student/me/payments/consultancy/:entryId/files/:index` | Student session | No | File of an own payment that Accounts recorded; `?download=1` saves it |
+| GET | `/api/student/me/payments/refunds/:refundId/proof` | Student session | No | Proof of an own refund; `?download=1` saves it |
 | GET | `/api/student/me/registration-letter` | Student session | No | Generate and download the registration letter |
 | GET | `/api/student/me/admissions/:applicationId/:kind/file` | Student session | No | Preview or download own admission, invitation, or visa file |
 | GET | `/api/student/me/flight-ticket/file` | Student session | No | Preview or download own flight ticket |
@@ -40,6 +41,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file, an amount of at least ₹0.01, a UTR and the payment date.
 - Payments (`payments-page.ts`) shows total, paid, pending, remaining and excess of the ₹20,000 and, once Accounts has added the full fee, a second summary from `readFeeTotals`, so it always equals Fees Receivable. The full fee includes the registration payments.
+- Extra Amount on that page shows what happens to money above the ₹20,000: Pending decision, Approved for refund, Refunded (with date, UTR and proof) or Kept/Adjusted. Remarks, notes and staff names are never returned. See [Consultancy fees](consultancy.md).
 - The list has every receipt, online payment and payment that Accounts recorded. Open online payments are listed too, because they are part of Pending. Never returned: staff names, ledger, narration, sender, remarks on a verified payment, and the reason of a reversal. A reversed payment is listed without its reference and files, because it may have belonged to someone else. A receipt for a payment that is already in the list has `isRepeat` and a note that it is not counted again.
 - Remaining Fee Receipt is shown while less than ₹20,000 is verified, and the API refuses a receipt after that. It is switched off, with a message, while payments being checked cover the rest. See [Payment verification](payment-verification.md).
 - Saving the registration form opens the Payment section of the dashboard, where the fee is paid. The receipt popup on the Payments page is for money that was paid without that section.
@@ -69,6 +71,7 @@ No client-supplied student or organization identifier is used for student profil
 3. Sign in as a student and verify each portal route, own document previews, receipt submission, and available downloads. Sign in as staff and verify existing dashboard and routes.
 
 ## 11. Change history
+- 2026-12-31: The Payments page shows refunds.
 - 2026-12-31: Added the Payments page and moved the receipt upload there from the dashboard. No migration.
 - 2026-12-30: Added the Payment section.
 - 2026-12-26: Added the separate student portal pages, mobile-only profile editing, backend-derived dashboard stages, batch/document metadata, and direct student-to-staff API denial coverage.

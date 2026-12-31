@@ -11,6 +11,7 @@ Tracks the consultancy fee of every student whose registration fee is complete. 
 | Cons Fee (Fee Collection) | `/consultancy/receivables/collect/<student ID>` | Built |
 | Statement, with receipt and reversal | `/consultancy/receivables/statement/<student ID>` | Built |
 | Student Receipts | `/consultancy/receipts` | Built |
+| Refunds | `/consultancy/refunds` | Built |
 | Cancelled Students | `/consultancy/cancelled` | Built |
 
 The Student Consultancy List shows students whose registration fee is complete, including cancelled ones. Students who already had a total fee or a consultancy payment stay listed. It has filters with Apply and Reset, search, four cards, sorting, pages, column choice, and Excel, CSV and PDF export. Staff add or change the total fee and write remarks from it.
@@ -24,6 +25,8 @@ The Statement shows the student's details and photo, every line of the fee histo
 Cancelled Students lists everyone cancelled after registration, the latest first: cancel date, reason, cancelled by, total fee, amount paid, concession and dues at cancellation. It has the same filters, tools and table, with "Paid Something" or "Nothing Paid" as its status. The calendar button opens the Statement. Students are cancelled and restored on the Students page.
 
 Student Receipts lists every receipt that a student sent for money paid without the payment gateway, also the old Remaining Fee receipts, pending ones first. Check opens the file beside the student's totals and other payments, to verify or reject it.
+
+Refunds lists active students who paid more than the ₹20,000 registration fee, with the extra amount, what is due now and what will be due after a refund. The Organization Admin decides: Refund or Keep/Adjust. Accounts then records it. It is also in the Accounts portal menu.
 
 Manage Ledgers is a popup on Fees Receivable. The Admin, or someone with its permission, adds, edits, deactivates and activates ledgers there.
 
@@ -44,15 +47,17 @@ INTERNAL workspaces only. An Organization Admin always has full access. Nobody e
 | `consultancy:reverse` | Also reverse a payment or concession there |
 | `consultancy:cancelled` | Opens Cancelled Students. With `consultancy:statement` also the Statement, receipts and files of cancelled students, but of no active student |
 | `consultancy:verify-receipts` | Opens Student Receipts, and verifies or rejects there. `payments:verify` (Accounts) allows the same |
+| `payments:write` | Opens Refunds, and records there what the Organization Admin decided. Accounts has it |
 
 - Every action also needs the page permission.
 - Permissions do not decide who may cancel a paid student: only the Organization Admin can. See section 4.
 - The Organization Admin opens Student Receipts but cannot decide there, as in [Payment verification](payment-verification.md).
+- In Refunds only the Organization Admin decides, and the Organization Admin cannot record. The API checks both.
 - Counsellors see and change only students whose lead is assigned to them. So does anyone whose permission does not cover the whole organization. Other students are reported as not found.
 - Admission staff are always refused, even when the permissions are ticked for them.
 
 ## 3. Endpoints
-All paths start with `/api/organization/consultancy`. The `/receivables`, `/export/receivables`, `/ledgers`, `/payment-form`, `/entries` and `/payments` paths need `consultancy:receivables`. The `/cancelled` and `/export/cancelled` paths need `consultancy:cancelled`. The `/receipts` paths need `consultancy:verify-receipts` or `payments:verify`. The statement, photo and payment file open with either of these two. `/reference-data` needs any page permission, and all others need `consultancy:students`. `module-access.integration.test.ts` has the full table and checks it.
+All paths start with `/api/organization/consultancy`. The `/receivables`, `/export/receivables`, `/ledgers`, `/payment-form`, `/entries` and `/payments` paths need `consultancy:receivables`. The `/cancelled` and `/export/cancelled` paths need `consultancy:cancelled`. The `/receipts` paths need `consultancy:verify-receipts` or `payments:verify`. The `/refunds` paths need `payments:write`. The statement, photo and payment file open with either of these two. `/reference-data` needs any page permission, and all others need `consultancy:students`. `module-access.integration.test.ts` has the full table and checks it.
 
 | Method | Path | Permission besides the page | CSRF | Purpose |
 |---|---|---|---|---|
@@ -68,6 +73,14 @@ All paths start with `/api/organization/consultancy`. The `/receivables`, `/expo
 | GET | `/receipts/:paymentId` | | No | One receipt with the student's totals and other payments |
 | GET | `/receipts/:paymentId/file` | | No | The file of the receipt |
 | PATCH | `/receipts/:paymentId` | Not the Organization Admin | Yes | `decision`: `VERIFIED` (with `amountPaid`, `utr`, `moneyArrived`), `REJECTED` (with `reason`) or `RECORDED` |
+| GET | `/refunds` | | No | Refunds, with `status`, `search` and pages |
+| GET | `/refunds/summary` | | No | Number and amount in each status |
+| GET | `/refunds/students/:studentId` | | No | One student's extra amount, payments and decisions |
+| GET | `/refunds/students/:studentId/payments/:paymentId/file` | | No | Proof of a registration payment |
+| PUT | `/refunds/students/:studentId/decision` | Organization Admin only | Yes | `decision` (`REFUND` or `KEEP`), `remark`, `amount`, `currentDecisionId`, `confirmed` |
+| POST | `/refunds/:refundId/paid` | Not the Organization Admin | Yes | Multipart: `amount`, `paidOn`, `utr`, `note`, `file` |
+| POST | `/refunds/:refundId/kept` | Not the Organization Admin | Yes | `note` |
+| GET | `/refunds/:refundId/file` | | No | Proof of a refund |
 | GET | `/export/students`, `/export/receivables`, `/export/cancelled` | Export | No | File with all matching rows, up to 5000 |
 | GET | `/students/:studentId/fee` | Edit Fee | No | Total, registration fee, received, concession and dues |
 | PUT | `/students/:studentId/fee` | Edit Fee | Yes | Add or change the total fee |
@@ -171,6 +184,25 @@ Student Receipts:
 - The receipt of a student with a cancelled registration can be rejected but not verified here.
 - Accounts and everybody with the permission who may see the student are notified of each new receipt. If nobody but Accounts can check it, the Organization Admin is told.
 
+Refunds:
+- The extra amount is verified registration money above ₹20,000, less what was refunded or kept. It is calculated each time, so nobody adds a student to the list. Cancelled students are left out, because their fees are frozen.
+
+| Status | Meaning |
+|---|---|
+| Pending decision | The Organization Admin has not decided |
+| Approved for refund | Accounts must pay it and record it |
+| Refunded | Recorded with date, amount, UTR, proof and note |
+| Kept/Adjusted | The money stays in the full fee. "Accounts note pending" until Accounts adds its note |
+
+- A decision needs a remark. For Refund the Admin first sees what is due now and after the refund, and confirms (`CONFIRM_REFUND`). The decision can be changed until Accounts records it, and the earlier one stays in the history.
+- A decision moves no money, and the app never sends any. Accounts pays the refund and then records it. A recorded refund cannot be changed.
+- A refund cannot be above the approved amount or the extra amount at that moment (`ABOVE_EXTRA_AMOUNT`). After a part refund the rest is Pending decision again.
+- Extra money that arrives after a decision is shown separately and needs its own decision.
+- The original payment is never changed. The refund is its own line on the Statement, in Cr, and is taken off the registration money everywhere, so the dues go up by the same amount. Keep/Adjust changes no total.
+- The UTR of a refund cannot be the UTR of any payment or other refund, and cannot be used for a payment later.
+- A double click saves once. If somebody else acted first, the popup reloads (`DECISION_CHANGED`, `EXTRA_CHANGED`, `ALREADY_RECORDED`).
+- The student sees the status, and the date, UTR and proof of a refund. Remarks, notes and names are only for staff.
+
 ## 5. Database
 Migration `20261229210000_consultancy` adds `ConsultancyAccount`, `ConsultancyLedger`, `ConsultancyEntry`, `ConsultancyRemark` and `ConsultancyReceiptCounter`, an index on `Student` (organization and registration date), and the Organization Admin's permissions in INTERNAL workspaces. All five tables have forced RLS. No existing row changes.
 
@@ -180,7 +212,10 @@ On 2026-12-29 the first one was applied to local `crm_permissions_test` (with gr
 
 Migration `20261231150000_student_receipts_permission` gives the Organization Admin of INTERNAL workspaces `consultancy:verify-receipts`, to give it to employees. It changes no table and no existing grant. On 2026-12-31 it was applied to the same two local databases, not to the live one.
 
+Migration `20261231210000_student_refunds` adds `StudentRefund` with forced RLS. It holds decisions, not the extra amount. The app may add rows and fill in the record, but not change a decision or delete a row. The database refuses a refund above the decided amount, two open decisions for a student and a repeated refund UTR. On 2026-12-31 it was applied to local `crm_permissions_test` (with grants for `test`) and `crm_dev`, not to the live one. It gives `crm_app` its access itself, so the live database needs no separate grant. Apply it before deploying the code, because every fee total reads this table.
+
 ## 6. Files involved
+- Refunds: `consultancy/refunds.ts` and `refund-routes.ts`, `readSettledExtra` in `payments/registration-fee.ts` (what is refunded and kept), and in the web app `RefundsList.tsx`, `RefundCaseModal.tsx` and `refunds.ts`
 - Student Receipts: `consultancy/student-receipts.ts` and `receipt-routes.ts`, `payments/receipt-notices.ts` (who is notified), `verifyPayment` in `payments/service.ts` (saves the decision), and in the web app `StudentReceiptsList.tsx`, `ReceiptReviewModal.tsx` and `receipts.ts`
 - `apps/api/src/modules/consultancy/`: `access.ts` (who may do what), `filters.ts`, `student-list.ts`, `receivable-list.ts`, `cancelled-list.ts`, `fees.ts` (totals, fee changes, remarks), `payments.ts` (Cons Fee), `payment-input.ts` (details per mode), `cheques.ts`, `notices.ts` (notifications), `statement.ts`, `reversal.ts`, `ledgers.ts`, `utr.ts`, `upload.ts`, `photo.ts`, `export.ts`, `routes.ts`, `payment-routes.ts`
 - `verifyPayment` in `payments/service.ts` (UTR check) and `student/registration-cancellation.ts` (who may cancel). The cancel popup is in `apps/web/src/app/students/page.tsx`
@@ -270,8 +305,12 @@ By hand, as an Organization Admin:
 28. As a student, send a receipt on the Payments page. As an employee with only Verify Student Receipts, open Student Receipts from the notification and verify it: the student sees Verified, and the amount is on the Statement and in Fees Receivable once. Reject another one with a reason: the student sees the reason and can send the amount again.
 29. Verify a receipt that goes above ₹20,000: it is refused until the box is ticked and a remark is written.
 30. Open Student Receipts as the Organization Admin: there are no decision buttons. As a counsellor with the permission: only own students are listed.
+31. As the Organization Admin, open Refunds and choose a student with an extra amount. Choose Refund and write a remark: the popup shows what is due now and after the refund before it saves. As Accounts, record it with date, amount, UTR, proof and note. The Statement has a refund line, and Fees Receivable and the student's Payments page show the same dues.
+32. Choose Keep/Adjust for another student: the dues stay. Accounts adds a note.
+33. Try a refund above the extra amount, and the UTR of the original payment: both are refused.
 
 ## 9. Change history
+- 2026-12-31: Added Refunds.
 - 2026-12-31: Added Student Receipts and its permission.
 - 2026-12-30: Added the details per payment mode, the cheque status and notifications. The list starts after the registration fee is complete.
 - 2026-12-29: Added the tables, permissions and the Student Consultancy List.

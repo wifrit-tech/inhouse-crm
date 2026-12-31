@@ -11,6 +11,7 @@ import { addRemark, getStudentFee, listRemarks, remarkSchema, setTotalFee, total
 import { cancelledQueries, receivableQueries, studentQueries } from "./filters.js";
 import { addPaymentRoutes } from "./payment-routes.js";
 import { addReceiptRoutes } from "./receipt-routes.js";
+import { addRefundRoutes } from "./refund-routes.js";
 import { listReceivables, receivableSummary } from "./receivable-list.js";
 import { consultancyReferenceData, consultancyStudentSummary, listConsultancyStudents } from "./student-list.js";
 
@@ -164,3 +165,4 @@ consultancyRouter.post(
 
 addPaymentRoutes(consultancyRouter);
 addReceiptRoutes(consultancyRouter);
+addRefundRoutes(consultancyRouter);

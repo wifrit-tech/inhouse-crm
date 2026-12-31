@@ -9,7 +9,7 @@ import { checkOwnPaymentLink } from "../payments/link-service.js";
 import { checkPayment, getRegistrationPayment, reportFailure, retryPayment, startPayment } from "../payments/attempt-service.js";
 import { findAttemptQr, submitAttemptProof } from "../payments/attempt-proof.js";
 import { addPaymentProof } from "./payment-proof.js";
-import { findOwnConsultancyFile, getStudentPayments } from "./payments-page.js";
+import { findOwnConsultancyFile, findOwnRefundFile, getStudentPayments } from "./payments-page.js";
 import * as service from "./service.js";
 import { inRupees, REGISTRATION_FEE } from "../payments/registration-fee.js";
 import {
@@ -369,6 +369,15 @@ studentRouter.get(
     requireInternalWorkspace(req);
     const index = /^[0-4]$/.test(String(req.params.index)) ? Number(req.params.index) : -1;
     await sendStoredFile(res, await findOwnConsultancyFile(actor(req), String(req.params.entryId), index), req.query.download === "1");
+  }),
+);
+
+studentRouter.get(
+  "/me/payments/refunds/:refundId/proof",
+  withTenant(),
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    await sendStoredFile(res, await findOwnRefundFile(actor(req), String(req.params.refundId)), req.query.download === "1");
   }),
 );
 

@@ -90,6 +90,10 @@ const STAFF_PAGES: Record<string, PageRule> = {
     permissions: RECEIPT_PERMISSIONS,
     internalOnly: true,
   },
+  "/consultancy/refunds": {
+    allPermissions: ["payments:write"],
+    internalOnly: true,
+  },
   "/consultancy/cancelled": {
     allPermissions: ["consultancy:cancelled"],
     internalOnly: true,

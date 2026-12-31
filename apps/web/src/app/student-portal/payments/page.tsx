@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { useToast } from "@/components/ui/ToastProvider";
 import { money } from "@/features/payments/registration/registration-payment";
 import { ReceiptModal } from "@/features/payments/student/ReceiptModal";
-import { downloadPaymentFile, PAYMENT_STATUS, readStudentPayments, type StudentPayment, type StudentPaymentsData } from "@/features/payments/student/student-payments";
+import { downloadPaymentFile, PAYMENT_STATUS, readStudentPayments, STUDENT_REFUND_STATUS, type StudentPayment, type StudentPaymentsData, type StudentRefund } from "@/features/payments/student/student-payments";
 import { openBlob } from "@/lib/api-client";
 import { cn, formatDate } from "@/lib/cn";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
@@ -30,12 +30,35 @@ function Summary({ title, figures, children }: { title: string; figures: Figure[
   );
 }
 
-function PaymentRow({ payment }: { payment: StudentPayment }) {
+function FileButtons({ path, name, saveAs }: { path: string; name: string; saveAs: string }) {
   const toast = useToast();
-  const { label, tone } = PAYMENT_STATUS[payment.status];
   const run = async (action: Promise<void>) => {
     try { await action; } catch (error) { toast.error("The file could not be opened", error instanceof Error ? error.message : "Please try again."); }
   };
+  return (
+    <>
+      <Button size="sm" variant="secondary" aria-label={`View ${name}`} icon={<Eye className="h-3.5 w-3.5" />} onClick={() => void run(openBlob(path))}>View</Button>
+      <Button size="sm" variant="secondary" aria-label={`Download ${name}`} icon={<Download className="h-3.5 w-3.5" />} onClick={() => void run(downloadPaymentFile(path, saveAs))}>Download</Button>
+    </>
+  );
+}
+
+function RefundRow({ refund }: { refund: StudentRefund }) {
+  const { label, tone, text } = STUDENT_REFUND_STATUS[refund.status];
+  const details = [refund.date && `Refunded on ${formatDate(refund.date)}`, refund.reference && `UTR ${refund.reference}`].filter(Boolean);
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2"><span className="font-semibold tabular-nums text-ink">{money(refund.amount)}</span><Badge tone={tone}>{label}</Badge></div>
+        <p className="mt-1 break-words text-sm text-ink-secondary">{details.length ? details.join(" · ") : text}</p>
+      </div>
+      {refund.file && <div className="flex items-center gap-2"><FileButtons path={refund.file} name={`refund proof of ${money(refund.amount)}`} saveAs={`Refund ${refund.date}`} /></div>}
+    </li>
+  );
+}
+
+function PaymentRow({ payment }: { payment: StudentPayment }) {
+  const { label, tone } = PAYMENT_STATUS[payment.status];
   const details = [formatDate(payment.date), payment.mode, payment.reference && `UTR / Ref. ${payment.reference}`, payment.receiptNo && `Receipt ${payment.receiptNo}`].filter(Boolean);
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
@@ -57,8 +80,7 @@ function PaymentRow({ payment }: { payment: StudentPayment }) {
             return (
               <li key={path} className="flex items-center gap-2">
                 {payment.files.length > 1 && <span className="text-xs text-ink-muted">{name}</span>}
-                <Button size="sm" variant="secondary" aria-label={`View ${name} of ${money(payment.amount)}`} icon={<Eye className="h-3.5 w-3.5" />} onClick={() => void run(openBlob(path))}>View</Button>
-                <Button size="sm" variant="secondary" aria-label={`Download ${name} of ${money(payment.amount)}`} icon={<Download className="h-3.5 w-3.5" />} onClick={() => void run(downloadPaymentFile(path, `Payment ${payment.receiptNo ?? payment.date.slice(0, 10)}${payment.files.length > 1 ? ` ${index + 1}` : ""}`))}>Download</Button>
+                <FileButtons path={path} name={`${name} of ${money(payment.amount)}`} saveAs={`Payment ${payment.receiptNo ?? payment.date.slice(0, 10)}${payment.files.length > 1 ? ` ${index + 1}` : ""}`} />
               </li>
             );
           })}
@@ -85,7 +107,7 @@ export default function StudentPaymentsPage() {
   if (!data)
     return <Card className="p-8 text-center text-sm text-ink-muted">{failed ? <>Your payments could not be loaded. <button type="button" className="font-medium text-brand" onClick={() => void reload()}>Try again</button></> : "Loading your payments…"}</Card>;
 
-  const { registration, fullFee, receipt, payments } = data;
+  const { registration, fullFee, receipt, refunds, payments } = data;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -99,13 +121,20 @@ export default function StudentPaymentsPage() {
       </div>
       {receipt.isShown && receipt.blocked && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{receipt.blocked}</p>}
 
-      <Summary title="Registration Fee" figures={[["Total Fee", registration.limit], ["Paid", registration.paid, "text-emerald-700"], ["Pending", registration.pending, registration.pending ? "text-amber-700" : undefined], ["Remaining", registration.remaining], ["Excess", registration.excess]]}>
+      <Summary title="Registration Fee" figures={[["Total Fee", registration.limit], ["Paid", registration.paid, "text-emerald-700"], ["Pending", registration.pending, registration.pending ? "text-amber-700" : undefined], ["Remaining", registration.remaining], ["Excess", registration.excess], ...(registration.refunded > 0 ? [["Refunded", registration.refunded] as const] : [])]}>
         {registration.excess > 0 && <p className="mt-3 text-sm text-ink-secondary">You have paid {money(registration.excess)} more than the registration fee.{fullFee && " It is counted in your full fee below."}</p>}
       </Summary>
       {fullFee && (
         <Summary title="Full Fee" figures={[["Total Fee", fullFee.total], ["Paid", fullFee.registration + fullFee.paid, "text-emerald-700"], ["Cheques Not Cleared", fullFee.chequesPending], ["Concession", fullFee.concession], ["Remaining", fullFee.remaining], ...(fullFee.excess > 0 ? [["Excess", fullFee.excess] as const] : [])]}>
           <p className="mt-3 text-sm text-ink-secondary">This includes your registration fee payments of {money(fullFee.registration)}.</p>
         </Summary>
+      )}
+
+      {refunds.length > 0 && (
+        <Card>
+          <h3 className="border-b border-borderline p-5 text-lg font-semibold text-ink">Extra Amount</h3>
+          <ul className="divide-y divide-borderline">{refunds.map((refund) => <RefundRow key={refund.id} refund={refund} />)}</ul>
+        </Card>
       )}
 
       <Card>

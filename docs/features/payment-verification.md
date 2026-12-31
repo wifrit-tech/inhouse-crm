@@ -34,7 +34,7 @@ Online details return `studentName`, `registrationId`, `amount`, `status`, `paid
 - Only an active same-organization user with effective `payments:verify` can decide on the Payments page, and in Student Receipts also one with `consultancy:verify-receipts`; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
 - Registration is confirmed only when the full ₹20,000 is verified (`Student.registrationCompletedAt`).
 - A UTR that is already verified, or pending for another student or stage, is refused in any letter case. Two students submitting the same UTR at the same instant can both be pending; the unique index still stops the second approval.
-- Approval is refused with `UTR_ALREADY_USED` when the UTR is already on a [consultancy payment](consultancy.md) that was not reversed.
+- Approval is refused with `UTR_ALREADY_USED` when the UTR is already on a [consultancy payment](consultancy.md) that was not reversed, or on a refund.
 - A registration proof is refused while the student has an open [payment link](razorpay-payments.md), or once registration is paid.
 - Online payments appear in the list as verified with `paidOnline: true` and need no review.
 - If no Admission employee can take an application, organization administrators are notified.
@@ -80,6 +80,7 @@ Organization ID comes from the authenticated session. Payment queries and update
 Use the test database only (`crm_permissions_test`) after it is set up. Verify a user with `payments:verify` can decide; an organization admin, read-only user, and user from another organization cannot. In browser, upload a proof as a student; preview it as an eligible reviewer; reject with a reason; re-upload; approve with UTR and received amount; confirm the student sees confirmation and both decision parties receive notifications. Register a student and confirm no payment appears until the student submits proof.
 
 ## 11. Change history
+- 2026-12-31: A UTR that is on a refund is refused too. Money above ₹20,000 goes to [Refunds](consultancy.md).
 - 2026-12-31: Receipts can also be checked in [Student Receipts](consultancy.md), with a permission of its own.
 - 2026-12-31: Receipts from the student's Payments page are registration payments with their own row and stay within the unpaid amount. No migration.
 - 2026-12-30: Registration payments come from the Payment section and can be paid in parts. The review popup shows the account.

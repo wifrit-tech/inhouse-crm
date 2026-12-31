@@ -126,6 +126,8 @@ const STUDENT_NOTIFICATIONS: Record<string, [UpdateType, string]> = {
   "consultancy.cheque_cleared": ["PAYMENT", "Cheque cleared"],
   "consultancy.cheque_bounced": ["PAYMENT", "Cheque bounced"],
   "consultancy.payment_reversed": ["PAYMENT", "Consultancy payment corrected"],
+  "refund.paid": ["PAYMENT", "Extra amount refunded"],
+  "refund.kept": ["PAYMENT", "Extra amount kept in your fee"],
   "admission.invitation_file_uploaded": ["INVITATION", "Invitation letter available"],
   "admission.visa_file_uploaded": ["VISA", "Visa file available"],
   "admission.flight_ticket_updated": ["FLIGHT", "Flight details updated"],

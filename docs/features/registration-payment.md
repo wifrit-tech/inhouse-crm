@@ -45,13 +45,15 @@ The student POST routes allow 12 requests a minute each student, and return the 
 | `PAID` | Verified by Razorpay or Accounts | Yes |
 | `FAILED` | Failed, reported by the student, or rejected by Accounts | No |
 | `CLOSED` | Not finished in time | No |
-| `REVIEW` | Money came that cannot be counted. Accounts is alerted | Only in the account's daily limit |
+| `REVIEW` | Money came that cannot be counted, for example a wrong amount or a cancelled registration. Accounts is alerted | Only in the account's daily limit |
 
 - Online payments: the browser's result is never trusted. The webhook, the check route and the background check all read the order from Razorpay. The same event twice counts once.
 - The bank has 12 minutes to confirm. Razorpay itself returns money that is confirmed later.
 - Bank and UPI payments count only after Accounts verifies them. When Accounts rejects one, the student sees the reason. If money was deducted for a payment that was closed or reported as failed, the student can still send its UTR.
 - `Student.registrationCompletedAt` marks a complete registration. The migration sets it for everyone who already had a verified registration payment, so they keep every step they had, also those who paid less than ₹20,000.
 - Money paid without this section is sent as a receipt from the [Payments page](student-portal.md). It has no receiving account, so it does not count in an account's daily limit, but it does count in the student's ₹20,000. Pending Remaining Fee receipts from before 2026-12-31 count there too.
+- Online money that arrives late, after the fee was paid another way, is recorded as received. The part above ₹20,000 waits in [Refunds](consultancy.md), and the Organization Admin is told.
+- `paid` in `readRegistrationFee` is after refunds. `refunded` and `unsettled` (extra money without a finished decision) come from `StudentRefund`.
 
 ## 5. Error cases
 | Code | Meaning |
@@ -83,5 +85,6 @@ Migration `20261230180000_registration_payment_accounts` adds `PaymentReceivingA
 API tests: `payment-attempts.integration.test.ts` covers failure, retry, both limits with simultaneous payments, and a repeated webhook.
 
 ## 9. Change history
+- 2026-12-31: Late online money above the fee is recorded instead of only flagged.
 - 2026-12-31: Pending Remaining Fee receipts count in the student's limit, and the fee has `excess`.
 - 2026-12-30: Added.

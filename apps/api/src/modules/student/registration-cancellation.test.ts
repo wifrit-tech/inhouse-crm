@@ -55,6 +55,7 @@ const makeTransaction = (
     },
     consultancyEntry: { aggregate: async () => ({ _sum: { amount: options.chequePending ? new Prisma.Decimal(4000) : null } }) },
     paymentLink: { findFirst: async () => (options.openPaymentLink ? { id: "link-a" } : null) },
+    studentRefund: { findMany: async () => [] },
     paymentAttempt: { findFirst: async () => (options.openAttempt ? { id: "attempt-a" } : null) },
     student: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {

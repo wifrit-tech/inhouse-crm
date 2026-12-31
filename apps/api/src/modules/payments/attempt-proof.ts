@@ -1,6 +1,6 @@
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
-import { cleanUtr, isUtrInConsultancy, lockUtr } from "../consultancy/utr.js";
+import { cleanUtr, isUtrUsed, lockUtr } from "../consultancy/utr.js";
 import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { MAX_PAYMENT_PROOF_BYTES, type ParsedUpload } from "../student/upload.js";
 import { acceptsProof, assertFits, getRegistrationPayment, isOpen, readOwnAttempt, requirePayingStudent, writeAttemptAudit, type StudentActor } from "./attempt-service.js";
@@ -22,12 +22,9 @@ export const requireProofReference = (fields: ParsedUpload["fields"]) => {
   return { utr, paidOn };
 };
 
-/** Refuses a UTR that is on any other payment that counts or is being checked. Take lockUtr first when saving. */
+/** Refuses a UTR that is on any other payment that counts or is being checked, or on a refund. Take lockUtr first when saving. */
 export const assertUtrFree = async (tx: Tx, organizationId: string, utr: string) => {
-  const [used] = await tx.$queryRaw<unknown[]>`
-    SELECT 1 FROM "Payment" WHERE "organizationId" = ${organizationId} AND "status" IN ('PENDING', 'VERIFIED')
-      AND lower(regexp_replace("utr", '\\s', '', 'g')) = ${utr.toLowerCase()} LIMIT 1`;
-  if (used || (await isUtrInConsultancy(tx, organizationId, utr)))
+  if (await isUtrUsed(tx, organizationId, utr))
     throw new ApiError(409, "UTR_ALREADY_USED", "This UTR has already been submitted. Check the number and try again.");
 };
 

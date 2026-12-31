@@ -253,7 +253,7 @@ test("registration fee in parts", async (t) => {
     await useAccounts(["razorpay", 100_000]);
     const student = await addStudent({ withCollege: true });
     const first = await start(student, 5_000.5);
-    assert.deepEqual(first.fee, { limit: 20_000, paid: 0, pending: 5_000.5, remaining: 14_999.5, excess: 0 });
+    assert.deepEqual(first.fee, { limit: 20_000, paid: 0, pending: 5_000.5, remaining: 14_999.5, excess: 0, refunded: 0 });
     const orderId = orderOf(first);
     report(orderId, "captured", 5_000.5);
     assert.deepEqual(await Promise.all([webhook("payment.captured", orderId), webhook("order.paid", orderId), webhook("payment.captured", orderId)]), [200, 200, 200]);
@@ -261,7 +261,7 @@ test("registration fee in parts", async (t) => {
     let saved = await records(student);
     assert.equal(saved.payments.length, 1, "one payment, however often it is reported");
     assert.deepEqual([saved.completedAt, saved.assignedTo], [null, null], "a part opens nothing");
-    assert.deepEqual((await state(student)).fee, { limit: 20_000, paid: 5_000.5, pending: 0, remaining: 14_999.5, excess: 0 });
+    assert.deepEqual((await state(student)).fee, { limit: 20_000, paid: 5_000.5, pending: 0, remaining: 14_999.5, excess: 0, refunded: 0 });
     assert.match(saved.notices.find(({ userId }) => userId === student.userId)!.payload.message, /5,000\.5 received.*14,999\.5 is left/);
     assert.equal((await send(users.counsellor.id, `/organization/students/${student.id}`)).json.data.registrationPaid, false);
 
@@ -374,7 +374,7 @@ test("registration fee in parts", async (t) => {
     assert.deepEqual(saved.attempts.map(({ status }: any) => status), ["PAID", "CLOSED"]);
     assert.equal(saved.payments.length, 1);
 
-    // The student paid the whole fee elsewhere before the first payment came through.
+    // The student paid the whole fee elsewhere before the first payment came through. The money arrived, so it is recorded.
     const other = await addStudent();
     const first = await start(other, 20_000), firstOrder = orderOf(first);
     const lateToo = report(firstOrder, "failed", 20_000);
@@ -382,12 +382,24 @@ test("registration fee in parts", async (t) => {
     const second = await retry(other, first.attempts[0]!.id, "OTHER");
     assert.equal((await submit(other, second.attempts[0]!.id, `UTR-LATE-${orgA.slice(0, 6)}`)).status, 201);
     report(firstOrder, "captured", 20_000, { id: lateToo.id });
-    assert.equal(await sync(firstOrder), "REVIEW");
-    assert.equal(await sync(firstOrder), "REVIEW");
+    await Promise.all([sync(firstOrder), sync(firstOrder)]);
+    assert.equal(await sync(firstOrder), "PAID");
     const after = await records(other);
-    assert.equal(after.attempts[0].reviewReason, "ABOVE_REGISTRATION_FEE");
-    assert.equal(after.payments.filter(({ status }: any) => status === "VERIFIED").length, 0);
-    assert.equal(after.notices.filter(({ type }) => type === "payment.online_needs_review").length, 1);
+    assert.equal(after.attempts[0].reviewReason, null);
+    assert.deepEqual(after.payments.filter(({ status }: any) => status === "VERIFIED").map(({ amount }: any) => Number(amount)), [20_000]);
+    assert.equal(after.notices.filter(({ type }) => type === "payment.online_needs_review").length, 0);
+
+    // The same with a fee that was already verified: the second payment is above it, and the Admin is told once.
+    const extraPayer = await addStudent();
+    const begun = await start(extraPayer, 20_000), lateOrder = orderOf(begun);
+    const slow = report(lateOrder, "failed", 20_000);
+    await sync(lateOrder);
+    await inOrg(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: extraPayer.id, stage: "REGISTRATION", amount: 20_000, proofFileKey: "x", attemptNo: 1, status: "VERIFIED", utr: `UTR-FIRST-${orgA}` } }));
+    report(lateOrder, "captured", 20_000, { id: slow.id });
+    assert.deepEqual([await sync(lateOrder), await sync(lateOrder)], ["PAID", "PAID"]);
+    const extra = await records(extraPayer);
+    assert.equal(extra.payments.length, 2);
+    assert.equal(extra.notices.filter(({ type }) => type === "refund.decision_needed").length, 1);
   });
 
   await t.test("a wrong amount, currency or order is never counted", async () => {

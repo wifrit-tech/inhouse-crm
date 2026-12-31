@@ -35,7 +35,7 @@ test("student Payments page", async (t) => {
     for (const who of ["admin", "accounts", "counsellor", "foreignAdmin"] as const) assert.equal((await call(who, "GET", PAGE)).status, 403, who);
     const data = await page();
     // Accounts verified 10,000 for a receipt of 9,000. A rejected receipt does not count.
-    assert.deepEqual([data.registration, data.fullFee, data.receipt], [{ limit: 20_000, paid: 10_000, pending: 0, remaining: 10_000, excess: 0 }, null, { isShown: true, blocked: null }]);
+    assert.deepEqual([data.registration, data.fullFee, data.receipt], [{ limit: 20_000, paid: 10_000, pending: 0, remaining: 10_000, excess: 0, refunded: 0 }, null, { isShown: true, blocked: null }]);
     assert.deepEqual(data.payments.map(({ status, amount, submittedAmount }: any) => [status, amount, submittedAmount]).sort(), [["REJECTED", 500, null], ["VERIFIED", 10_000, 9_000]]);
   });
 

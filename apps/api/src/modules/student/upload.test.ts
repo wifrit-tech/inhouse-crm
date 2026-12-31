@@ -374,6 +374,7 @@ test("staff list, detail, and document endpoints enforce assigned counsellor sco
       callback({
         $executeRaw: async () => {},
         payment: { findMany: async () => [] },
+        studentRefund: { findMany: async () => [] },
         paymentAttempt: { aggregate: async () => ({ _sum: { amount: null } }) },
         paymentLink: { aggregate: async () => ({ _sum: { amount: null } }) },
         refreshToken: {

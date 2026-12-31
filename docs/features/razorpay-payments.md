@@ -31,7 +31,8 @@ Create takes `{ "amount": 15000 }`. The three staff routes return `{ id, stage, 
 - `syncPaymentLink` is the only code that settles a link. The webhook, Check status, the returning student, cancel and the 10-minute background check all call it. It reads the link from Razorpay, so webhook contents are never trusted for amounts.
 - Under a per-student lock it checks the link ID, currency, amount, amount paid and status. One transaction then saves the payment, audit entries, handoff and notifications. Repeated events change nothing.
 - The Razorpay payment ID is stored as the payment's `utr`, so the verified-UTR unique index also blocks duplicates.
-- A mismatch, or money on a closed link, cancelled registration or already-paid registration, sets the link to `REVIEW`, creates no payment and alerts Accounts. Any refund is made in the Razorpay dashboard.
+- A mismatch, or money on a closed link or cancelled registration, sets the link to `REVIEW`, creates no payment and alerts Accounts. Any refund is made in the Razorpay dashboard.
+- Money on an open link counts also when the registration fee was paid meanwhile. The part above ₹20,000 then waits in [Refunds](consultancy.md).
 - Pay online opens in the same tab. After paying, Razorpay sends the student to `FRONTEND_URL/student-portal?payment=return`. The portal shows "Confirming payment" and checks up to 4 times in about 16 seconds. After that the webhook or background check confirms it. The result Razorpay adds to the address is ignored.
 - Links created before 2026-12-27 have no return address. Someone who pays without being signed in reaches the login page; the payment is still confirmed.
 - `payment.authorized`, `payment.captured`, `payment.failed` and `order.paid` belong to payments inside the portal. Every other event is acknowledged and ignored.
@@ -71,6 +72,7 @@ Migration `20261226180000_razorpay_payment_links` adds `PaymentLink` with forced
 The local test login needs access to new tables: after applying this migration to `crm_permissions_test`, grant it on `PaymentLink`.
 
 ## 11. Change history
+- 2026-12-31: Money on an open link is recorded also when the fee is already paid.
 - 2026-12-30: Closed the creation of links.
 - 2026-12-27: Students return to the portal after paying, in the same tab, and the portal confirms the payment. No migration.
 - 2026-12-26: Added payment links, webhook, status check and background check.

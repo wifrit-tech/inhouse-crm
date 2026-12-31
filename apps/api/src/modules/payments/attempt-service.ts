@@ -295,12 +295,10 @@ export const syncOrder = async (organizationId: string, razorpayOrderId: string,
   });
 };
 
-const reviewReasonFor = async (tx: Tx, organizationId: string, attempt: OrderAttempt, razorpayOrderId: string, captured: OrderPayment, isCancelled: boolean) => {
+/** Money that arrived is always recorded, also above the registration fee. The extra amount then waits in Refunds. */
+const reviewReasonFor = (attempt: OrderAttempt, razorpayOrderId: string, captured: OrderPayment, isCancelled: boolean) => {
   if (captured.order_id !== razorpayOrderId || captured.currency !== "INR" || captured.amount !== Math.round(Number(attempt.amount) * 100)) return "AMOUNT_MISMATCH";
-  if (isCancelled) return "REGISTRATION_CANCELLED";
-  // An open attempt already has its place in the limit. One that was closed lost it, and the student may have paid elsewhere.
-  if (isOpen(attempt.status)) return null;
-  return attempt.amount.greaterThan((await readRegistrationFee(tx, organizationId, attempt.studentId)).remaining) ? "ABOVE_REGISTRATION_FEE" : null;
+  return isCancelled ? "REGISTRATION_CANCELLED" : null;
 };
 
 const settle = async (tx: Tx, { organizationId, razorpayOrderId, attempts, open, captured, actorUserId, now }: {
@@ -313,7 +311,7 @@ const settle = async (tx: Tx, { organizationId, razorpayOrderId, attempts, open,
     await tx.paymentAttempt.update({ where: { id: open.id, organizationId }, data: { status: "CLOSED", failReason: "The earlier try was paid.", finishedAt: now }, select: { id: true } });
   }
   const student = await tx.student.findFirstOrThrow({ where: { id: studentId, organizationId }, select: { fullName: true, userId: true, cancelledAt: true, lead: { select: { assignedToId: true } } } });
-  const reviewReason = await reviewReasonFor(tx, organizationId, attempt, razorpayOrderId, captured, Boolean(student.cancelledAt));
+  const reviewReason = reviewReasonFor(attempt, razorpayOrderId, captured, Boolean(student.cancelledAt));
   await lockAccounts(tx, organizationId);
   const result = { razorpayPaymentId: captured.id, reference: captured.id, countedOn: limitDay(now), finishedAt: now };
   if (reviewReason) {

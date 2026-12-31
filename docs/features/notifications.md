@@ -27,6 +27,8 @@ Any staff account can access only notifications addressed to their user ID in th
 
 - Document verification (INTERNAL only): `documents.waiting_1` and `documents.waiting_2` tell everyone who can verify that level and reaches the student, except the person who caused it. There is one unread alert per student and level. `documents.rejected` tells the assigned counsellor. None of them reaches somebody who may not know about an HIV Report. Students see decisions in Updates.
 
+- Refunds (INTERNAL only): `refund.decision_needed` tells the Organization Admins when a payment goes above the registration fee. `refund.decided` tells Accounts. `refund.paid` and `refund.kept` go to the student, the counsellor, Accounts and the Organization Admins. No message contains a remark, note or UTR.
+
 ## 6. Error cases
 | Code | Meaning | What to do |
 |---|---|---|
@@ -49,6 +51,7 @@ Organization and user IDs come from the authenticated session. Messages contain 
 Run `npm test --workspace=apps/api` after the test database guard passes. Verify own-only notification listing and update scoping. In browser, check the bell and unread count on the staff, Accounts and Admission screens, mark a notification as read, and verify the count decreases.
 
 ## 11. Change history
+- 2026-12-31: Added the refund notifications.
 - 2026-12-31: Added the document verification alerts.
 - 2026-12-29: Lead reminders also go to the assigned employee and show as a toast.
 - 2026-12-29: Added `lead.reminder`.

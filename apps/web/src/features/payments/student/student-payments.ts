@@ -30,12 +30,23 @@ export interface StudentPayment {
   isRepeat: boolean;
   files: string[];
 }
+/** What happens to money above the registration fee. */
+export type RefundStatus = "PENDING_DECISION" | "APPROVED" | "REFUNDED" | "KEPT";
+export const STUDENT_REFUND_STATUS: Record<RefundStatus, { label: string; tone: BadgeTone; text: string }> = {
+  PENDING_DECISION: { label: "Pending decision", tone: "amber", text: "Your consultancy is deciding whether to refund this amount or keep it in your fee." },
+  APPROVED: { label: "Approved for refund", tone: "sky", text: "This amount will be refunded. The date, UTR and proof appear here after it is paid." },
+  REFUNDED: { label: "Refunded", tone: "emerald", text: "" },
+  KEPT: { label: "Kept/Adjusted", tone: "slate", text: "This amount stays in your full fee and is not refunded." },
+};
+export interface StudentRefund { id: string; status: RefundStatus; amount: number; date: string | null; reference: string | null; file: string | null }
+
 export interface StudentPaymentsData {
   registration: RegistrationFee & { excess: number };
   /** Null until Accounts has added the full fee. */
   fullFee: { total: number; registration: number; paid: number; concession: number; chequesPending: number; remaining: number; excess: number } | null;
   /** `blocked` says why nothing can be sent although the button is shown. */
   receipt: { isShown: boolean; blocked: string | null };
+  refunds: StudentRefund[];
   /** Newest first. */
   payments: StudentPayment[];
 }

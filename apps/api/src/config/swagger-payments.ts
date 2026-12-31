@@ -72,6 +72,7 @@ export const paymentPaths: Record<string, Record<string, unknown>> = {
   },
   [`${own}/{paymentId}/proof`]: { get: page("Receipt of an own registration payment", { parameters: [path("paymentId", "Payment ID."), download] }, ownFile) },
   [`${own}/consultancy/{entryId}/files/{index}`]: { get: page("File of an own payment that Accounts recorded. Files of a reversed payment are not available", { parameters: [path("entryId", "Payment entry ID."), path("index", "File number, from 0."), download] }, ownFile) },
+  [`${own}/refunds/{refundId}/proof`]: { get: page("Proof of an own refund, once Accounts has recorded it", { parameters: [path("refundId", "Refund ID."), download] }, ownFile) },
 
   [`${base}/attempts`]: {
     get: accounts("Every attempt to pay the registration fee, with totals per status", {

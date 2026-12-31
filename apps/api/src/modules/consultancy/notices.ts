@@ -1,7 +1,7 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { notifyRole } from "../payments/service.js";
 
-type NoticeType = "consultancy.payment_added" | "consultancy.cheque_received" | "consultancy.cheque_cleared" | "consultancy.cheque_bounced" | "consultancy.payment_reversed";
+type NoticeType = "consultancy.payment_added" | "consultancy.cheque_received" | "consultancy.cheque_cleared" | "consultancy.cheque_bounced" | "consultancy.payment_reversed" | "refund.paid" | "refund.kept";
 
 /** Tells the student, their counsellor and Accounts, in the transaction of the change itself. */
 export const notifyPaymentChange = async (

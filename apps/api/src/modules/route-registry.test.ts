@@ -511,6 +511,11 @@ test("the Consultancy module exposes only its approved routes", () => {
       "GET /api/organization/consultancy/receipts/summary",
       "GET /api/organization/consultancy/receivables",
       "GET /api/organization/consultancy/receivables/summary",
+      "GET /api/organization/consultancy/refunds",
+      "GET /api/organization/consultancy/refunds/:refundId/file",
+      "GET /api/organization/consultancy/refunds/students/:studentId",
+      "GET /api/organization/consultancy/refunds/students/:studentId/payments/:paymentId/file",
+      "GET /api/organization/consultancy/refunds/summary",
       "GET /api/organization/consultancy/reference-data",
       "GET /api/organization/consultancy/students",
       "GET /api/organization/consultancy/students/:studentId/fee",
@@ -524,9 +529,12 @@ test("the Consultancy module exposes only its approved routes", () => {
       "PATCH /api/organization/consultancy/receipts/:paymentId",
       "PATCH /api/organization/consultancy/students/:studentId/payments/:entryId/cheque",
       "POST /api/organization/consultancy/ledgers",
+      "POST /api/organization/consultancy/refunds/:refundId/kept",
+      "POST /api/organization/consultancy/refunds/:refundId/paid",
       "POST /api/organization/consultancy/students/:studentId/entries/:entryId/reversal",
       "POST /api/organization/consultancy/students/:studentId/payments",
       "POST /api/organization/consultancy/students/:studentId/remarks",
+      "PUT /api/organization/consultancy/refunds/students/:studentId/decision",
       "PUT /api/organization/consultancy/students/:studentId/fee",
     ].sort(),
   );
@@ -554,7 +562,7 @@ test("a student reads their own payments and files, and sends a receipt", () => 
   const routes = routeRegistry(studentRouter as unknown as RouterLike, "/api/student");
   const base = "/api/student/me/payments";
   assert.deepEqual(routes.filter((route) => route.includes(base)), [
-    `GET ${base}`, `GET ${base}/:id/proof`, `GET ${base}/consultancy/:entryId/files/:index`, `POST ${base}/proof`,
+    `GET ${base}`, `GET ${base}/:id/proof`, `GET ${base}/consultancy/:entryId/files/:index`, `GET ${base}/refunds/:refundId/proof`, `POST ${base}/proof`,
   ].sort());
 });
 

@@ -103,14 +103,14 @@ export interface PaymentFormData {
 export interface SavedPayment { entryId: string; receiptNo: string; amount: string; concession: string | null; fileCount: number; chequeStatus: ChequeStatus | null; dues: string | null }
 export interface StatementLine {
   id: string;
-  type: "REGISTRATION" | "FEE" | "PAYMENT" | "CONCESSION" | "REVERSAL";
+  type: "REGISTRATION" | "FEE" | "PAYMENT" | "CONCESSION" | "REVERSAL" | "REFUND";
   date: string;
   particulars: string;
   /** Negative when the total fee was lowered. */
   amount: string;
   /** Money received. */
   debit: string | null;
-  /** Money taken back by a reversal. */
+  /** Money taken back by a reversal, or refunded. */
   credit: string | null;
   /** The money received up to this line. */
   balance: string;

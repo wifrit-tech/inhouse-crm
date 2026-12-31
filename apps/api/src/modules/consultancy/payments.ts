@@ -14,7 +14,7 @@ import { detailColumns, indiaNow, type PaymentInput } from "./payment-input.js";
 import { findStudentPhoto } from "./photo.js";
 import { readStudentDetails } from "./student-list.js";
 import { MAX_FILE_BYTES } from "./upload.js";
-import { isUtrInConsultancy, isUtrInRegistration, lockUtr } from "./utr.js";
+import { isUtrInConsultancy, isUtrInRefund, isUtrInRegistration, lockUtr } from "./utr.js";
 
 type Tx = Prisma.TransactionClient;
 export const FEE_NAME = "Consultancy Fee";
@@ -117,6 +117,8 @@ const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, in
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR is already used for another consultancy payment. Check the number.");
     if (await isUtrInRegistration(tx, organizationId, input.utr))
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR is already used for a registration payment. Check the number.");
+    if (await isUtrInRefund(tx, organizationId, input.utr))
+      throw new ApiError(409, "UTR_ALREADY_USED", "This UTR belongs to a refund that was paid to a student, not to a payment. Check the number.");
   }
   return input.restAsConcession ? open.minus(paid) : new Prisma.Decimal(0);
 };
@@ -239,7 +241,9 @@ export const findPaymentFile = (user: ConsultancyUser, studentId: string, entryI
       where: { id: entryId, studentId, organizationId: user.organizationId, type: "PAYMENT" },
       select: { fileKeys: true },
     });
-    const fileKey = entry?.fileKeys[index];
+    // The Statement shows refunds too, and each has one proof.
+    const refund = entry || index !== 0 ? null : await tx.studentRefund.findFirst({ where: { id: entryId, studentId, organizationId: user.organizationId }, select: { fileKey: true } });
+    const fileKey = entry?.fileKeys[index] ?? refund?.fileKey;
     if (!fileKey) throw new ApiError(404, "NOT_FOUND", "This file was not found.");
     return fileKey;
   });

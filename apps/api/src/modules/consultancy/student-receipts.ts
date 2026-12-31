@@ -8,7 +8,7 @@ import { readPaymentRows } from "../student/payments-page.js";
 import type { ConsultancyUser } from "./access.js";
 import { amount, readFeeTotals } from "./fees.js";
 import { receiptNo } from "./payments.js";
-import { findConsultancyUtr, findOtherRegistrationUtr, lockUtr } from "./utr.js";
+import { findConsultancyUtr, findOtherRegistrationUtr, isUtrInRefund, lockUtr } from "./utr.js";
 
 type Tx = Prisma.TransactionClient;
 /** `isAdmin`: the Organization Admin sees every receipt and decides none. */
@@ -124,6 +124,7 @@ const findUtrWarning = async (tx: Tx, organizationId: string, row: ReceiptRow) =
     return entry.studentId === row.studentId
       ? `This UTR is already on this student's payment ${receiptNo(entry.receiptNumber)}, but with ${inRupees(entry.amount)}. Check which amount is right.`
       : "This UTR is already used for a payment of another student.";
+  if (await isUtrInRefund(tx, organizationId, row.utr)) return "This UTR belongs to a refund that was paid to a student, not to a payment.";
   const other = await findOtherRegistrationUtr(tx, organizationId, row.utr, row.id);
   if (!other) return null;
   return `This UTR is also on another ${other.status === "VERIFIED" ? "verified payment" : "receipt that is waiting"} of ${other.studentId === row.studentId ? "this" : "another"} student.`;

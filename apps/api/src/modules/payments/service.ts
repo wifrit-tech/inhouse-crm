@@ -2,7 +2,7 @@ import { Prisma } from "../../generated/prisma/client.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { handoffVerifiedStudent } from "../admissions/payment-handoff.js";
-import { findConsultancyUtr, findOtherRegistrationUtr, lockUtr } from "../consultancy/utr.js";
+import { findConsultancyUtr, findOtherRegistrationUtr, isUtrInRefund, lockUtr } from "../consultancy/utr.js";
 import { inRupees, lockStudentPayments, openForReceipt, readRegistrationFee, REGISTRATION_FEE } from "./registration-fee.js";
 
 type Decision = "VERIFIED" | "REJECTED";
@@ -148,7 +148,7 @@ export const afterRegistrationPayment = async (
 ) => {
   const { organizationId, studentId, decidedAt } = input;
   const lookup = await findDecisionLookup(tx, organizationId, "VERIFIED");
-  const { paid } = await readRegistrationFee(tx, organizationId, studentId);
+  const { paid, unsettled } = await readRegistrationFee(tx, organizationId, studentId);
   const isFull = paid.greaterThanOrEqualTo(REGISTRATION_FEE);
   // Students confirmed before the fee could be paid in parts already have this date and keep it.
   const completedNow = isFull && (await tx.student.updateMany({
@@ -170,6 +170,13 @@ export const afterRegistrationPayment = async (
     },
   });
   if (completedNow) await handoffToAdmission(tx, { organizationId, studentId, actorUserId: input.actorUserId });
+  if (unsettled.greaterThan(0)) {
+    const student = await tx.student.findFirst({ where: { id: studentId, organizationId }, select: { fullName: true } });
+    await notifyRole(tx, organizationId, "CRM_ORGANIZATION_ADMIN", "refund.decision_needed", {
+      studentId, link: "/consultancy/refunds",
+      message: `${student?.fullName ?? "A student"} has paid ${inRupees(unsettled)} more than the registration fee. Open Refunds to decide whether it is refunded or kept.`,
+    });
+  }
 };
 
 export const listAccountPayments = async (
@@ -393,6 +400,8 @@ export const verifyPayment = (input: {
           "UTR_ALREADY_USED",
           "This UTR has already been used for a consultancy payment.",
         );
+      if (await isUtrInRefund(tx, input.organizationId, normalizedUtr))
+        throw new ApiError(409, "UTR_ALREADY_USED", "This UTR belongs to a refund that was paid to a student, not to a payment. Check the receipt.");
       const other = await findOtherRegistrationUtr(tx, input.organizationId, normalizedUtr, payment.id);
       if (other?.status === "VERIFIED")
         throw new ApiError(

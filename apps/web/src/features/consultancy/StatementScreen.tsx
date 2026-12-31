@@ -42,6 +42,7 @@ const underParticulars = ({ type, debit, credit, amount, cheque }: StatementLine
 };
 
 function PayModeDetails({ line }: { line: StatementLine }) {
+  if (line.type === "REFUND") return <><span className="font-medium">Refund paid by Accounts</span><span className="block text-xs text-ink-secondary">UTR No. {text(line.utr)}</span></>;
   if (line.type !== "PAYMENT" && line.type !== "REGISTRATION") return <>—</>;
   if (line.paidOnline)
     return <><span className="font-medium">Razorpay</span><span className="block text-xs text-ink-secondary">Payment ID: {text(line.utr)}</span></>;

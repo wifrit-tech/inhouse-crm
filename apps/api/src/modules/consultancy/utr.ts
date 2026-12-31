@@ -34,6 +34,19 @@ export const findOtherRegistrationUtr = async (tx: Tx, organizationId: string, u
   return payment ?? null;
 };
 
+/** A refund that was paid to a student. Its receipt must not come back as a payment. */
+export const isUtrInRefund = async (tx: Tx, organizationId: string, utr: string) =>
+  Boolean((await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "StudentRefund" WHERE "organizationId" = ${organizationId} AND lower("utr") = ${comparable(utr)} LIMIT 1`).length);
+
+/** On any payment that counts or is being checked, or on a refund. Take lockUtr first when saving. */
+export const isUtrUsed = async (tx: Tx, organizationId: string, utr: string) => {
+  const payments = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "Payment" WHERE "organizationId" = ${organizationId} AND "status" IN ('PENDING', 'VERIFIED')
+      AND lower(regexp_replace("utr", '\\s', '', 'g')) = ${comparable(utr)} LIMIT 1`;
+  return payments.length > 0 || (await isUtrInConsultancy(tx, organizationId, utr)) || isUtrInRefund(tx, organizationId, utr);
+};
+
 /** Submitted and approved registration payments. A rejected one never counted, so its UTR stays free. */
 export const isUtrInRegistration = async (
   tx: Tx,

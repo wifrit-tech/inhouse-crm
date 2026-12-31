@@ -11,7 +11,7 @@ import { readStudentDetails } from "./student-list.js";
 type Tx = Prisma.TransactionClient;
 /** Lines of the same moment are shown in this order. */
 const NO_DETAILS = { paidAt: null, receivedBy: null, senderName: null, card: null, cheque: null };
-const TYPES = ["REGISTRATION", "FEE", "PAYMENT", "CONCESSION", "REVERSAL"] as const;
+const TYPES = ["REGISTRATION", "FEE", "PAYMENT", "CONCESSION", "REVERSAL", "REFUND"] as const;
 
 interface Line {
   id: string;
@@ -23,7 +23,7 @@ interface Line {
   /** What the line is worth. Negative when the total fee was lowered. */
   amount: Prisma.Decimal;
   /**
-   * Money received is in Dr and money taken back by a reversal in Cr. Fee changes and concessions are in neither, and
+   * Money received is in Dr, and money taken back by a reversal or refunded in Cr. Fee changes and concessions are in neither, and
    * so is a cheque that is not cleared.
    */
   debit: Prisma.Decimal | null;
@@ -69,6 +69,19 @@ const registrationLines = async (tx: Tx, organizationId: string, studentId: stri
   });
 };
 
+/** Refunds of money above the registration fee. The payment itself stays on its own line. */
+const refundLines = async (tx: Tx, organizationId: string, studentId: string): Promise<Line[]> => {
+  const refunds = await tx.studentRefund.findMany({
+    where: { organizationId, studentId, decision: "REFUND", recordedAt: { not: null } },
+    select: { id: true, amount: true, paidOn: true, utr: true, note: true, recordedAt: true, recordedBy: { select: { name: true } } },
+  });
+  return refunds.map(({ id, amount, paidOn, utr, note, recordedAt, recordedBy }) => ({
+    id, type: "REFUND" as const, date: paidOn!.toISOString().slice(0, 10), createdAt: recordedAt!, particulars: "Refund of extra registration payment",
+    amount: amount!, debit: null, credit: amount!, narration: note, mode: null, paidOnline: false, ledger: null, utr, transNo: utr,
+    fileCount: 1, createdBy: recordedBy?.name ?? null, reversedOn: null, canBeReversed: false, concession: null, ...NO_DETAILS,
+  }));
+};
+
 const consultancyLines = async (tx: Tx, organizationId: string, studentId: string, isCancelled: boolean): Promise<Line[]> => {
   const entries = await tx.consultancyEntry.findMany({
     where: { organizationId, studentId },
@@ -111,6 +124,7 @@ export const getStatement = (user: ConsultancyUser, studentId: string) =>
     const lines = [
       ...(await registrationLines(tx, organizationId, studentId)),
       ...(await consultancyLines(tx, organizationId, studentId, Boolean(cancelledAt))),
+      ...(await refundLines(tx, organizationId, studentId)),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime() || TYPES.indexOf(a.type) - TYPES.indexOf(b.type));
     let balance = new Prisma.Decimal(0);
     return {
