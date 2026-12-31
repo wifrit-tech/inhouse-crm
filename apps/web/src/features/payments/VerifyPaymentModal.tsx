@@ -90,7 +90,7 @@ function VerifyPaymentDialog({
           {/* Left: Receipt Preview */}
           <div className="flex flex-col justify-between rounded-xl border border-borderline bg-slate-50 p-4">
             {active.hasProof ? (
-              <ProofViewer paymentId={active.id} />
+              <ProofViewer path={`/api/organization/payments/${active.id}/proof`} />
             ) : (
               <div className="flex h-72 items-center justify-center rounded-lg border border-dashed border-borderline bg-white text-xs text-ink-muted">
                 No receipt file attached

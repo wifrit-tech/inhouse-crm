@@ -21,6 +21,8 @@ interface StudentPaymentRow {
   status: Status;
   /** Why a receipt was rejected. Never a note between staff. */
   reason: string | null;
+  /** This receipt is for a payment that is already in the list, so its amount is not counted again. */
+  isRepeat: boolean;
   files: string[];
 }
 const ONLINE = "Online (Razorpay)";
@@ -31,7 +33,7 @@ const registrationRows = async (tx: Tx, organizationId: string, studentId: strin
   const payments = await tx.payment.findMany({
     where: { organizationId, studentId, amount: { gt: 0 }, NOT: { status: "PENDING", proofFileKey: "" } },
     select: {
-      id: true, amount: true, amountPaid: true, paidOn: true, createdAt: true, utr: true, proofFileKey: true, status: true, rejectionReason: true, remarks: true,
+      id: true, stage: true, amount: true, amountPaid: true, paidOn: true, createdAt: true, utr: true, proofFileKey: true, status: true, rejectionReason: true, remarks: true,
       paymentLink: { select: { id: true } }, paymentAttempt: { select: { razorpayOrderId: true, account: { select: { name: true } } } },
     },
   });
@@ -48,6 +50,8 @@ const registrationRows = async (tx: Tx, organizationId: string, studentId: strin
       receiptNo: null,
       status,
       reason: status === "REJECTED" ? (payment.rejectionReason ?? payment.remarks) : null,
+      // Only closeRecordedReceipt verifies a receipt and leaves it out of the registration fee.
+      isRepeat: status === "VERIFIED" && payment.stage === "REMAINING",
       files: payment.proofFileKey ? [`/api/student/me/payments/${payment.id}/proof`] : [],
     };
   });
@@ -67,7 +71,7 @@ const unfinishedRows = async (tx: Tx, organizationId: string, studentId: string)
     }),
   ];
   const row = (id: string, amount: number, date: Date, status: string, mode: string, reference: string | null): StudentPaymentRow => ({
-    id, kind: "REGISTRATION", date, amount, submittedAmount: null, mode, reference, receiptNo: null, reason: null, files: [],
+    id, kind: "REGISTRATION", date, amount, submittedAmount: null, mode, reference, receiptNo: null, reason: null, isRepeat: false, files: [],
     status: status === "REVIEW" ? "CHECKING" : status === "PROCESSING" ? "PENDING" : "IN_PROGRESS",
   });
   return [
@@ -97,9 +101,18 @@ const consultancyRows = async (tx: Tx, organizationId: string, studentId: string
     receiptNo: entry.receiptNumber === null ? null : receiptNo(entry.receiptNumber),
     status: reversedAt ? "REVERSED" : chequeStatus === "PENDING" ? "CHEQUE_PENDING" : chequeStatus === "BOUNCED" ? "CHEQUE_BOUNCED" : "VERIFIED",
     reason: null,
+    isRepeat: false,
     files: reversedAt ? [] : fileKeys.map((_key, index) => `/api/student/me/payments/consultancy/${id}/files/${index}`),
   }));
 };
+
+/** Every payment of the student, newest first. */
+export const readPaymentRows = async (tx: Tx, organizationId: string, studentId: string) =>
+  [
+    ...(await registrationRows(tx, organizationId, studentId)),
+    ...(await unfinishedRows(tx, organizationId, studentId)),
+    ...(await consultancyRows(tx, organizationId, studentId)),
+  ].sort((a, b) => b.date.getTime() - a.date.getTime() || b.id.localeCompare(a.id));
 
 /** Everything on the student's Payments page. The full fee uses the same totals as Fees Receivable. */
 export const getStudentPayments = (actor: StudentActor) =>
@@ -108,11 +121,7 @@ export const getStudentPayments = (actor: StudentActor) =>
     const student = await requirePayingStudent(tx, actor);
     const fee = await readRegistrationFee(tx, organizationId, student.id);
     const full = await readFeeTotals(tx, organizationId, student.id);
-    const rows = [
-      ...(await registrationRows(tx, organizationId, student.id)),
-      ...(await unfinishedRows(tx, organizationId, student.id)),
-      ...(await consultancyRows(tx, organizationId, student.id)),
-    ].sort((a, b) => b.date.getTime() - a.date.getTime() || b.id.localeCompare(a.id));
+    const rows = await readPaymentRows(tx, organizationId, student.id);
     const blocked = !student.declarationAcceptedAt && !student.registrationCompletedAt
       ? "Fill in and save your registration form first."
       : fee.remaining.isZero()

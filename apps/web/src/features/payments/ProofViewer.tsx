@@ -8,8 +8,8 @@ const ZOOM_STEP = 0.5;
 const MAX_ZOOM = 4;
 const toolButton = "rounded-lg border border-borderline bg-white p-1.5 text-ink-secondary hover:bg-subtle disabled:opacity-40";
 
-/** Shows the whole proof first. PDFs use the browser's own viewer, which has its own zoom. */
-export function ProofViewer({ paymentId }: { paymentId: string }) {
+/** Shows the whole file at `path` first. PDFs use the browser's own viewer, which has its own zoom. */
+export function ProofViewer({ path }: { path: string }) {
   const [proof, setProof] = useState<{ url: string; isImage: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -17,7 +17,7 @@ export function ProofViewer({ paymentId }: { paymentId: string }) {
   useEffect(() => {
     let closed = false;
     let objectUrl: string | null = null;
-    apiBlob(`/api/organization/payments/${paymentId}/proof`).then(
+    apiBlob(path).then(
       ({ url, contentType }) => {
         if (closed) return URL.revokeObjectURL(url);
         objectUrl = url;
@@ -29,7 +29,7 @@ export function ProofViewer({ paymentId }: { paymentId: string }) {
       closed = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [paymentId]);
+  }, [path]);
 
   if (!proof)
     return (

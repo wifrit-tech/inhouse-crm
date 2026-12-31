@@ -47,6 +47,8 @@ const operation = (summary: string, action: string, extra: Json = {}, responses:
 });
 const NOT_FOUND = { "404": { description: "The student was not found, or belongs to another counsellor." } };
 const base = "/api/organization/consultancy", RECEIVABLES = "consultancy:receivables", CANCELLED = "consultancy:cancelled";
+const RECEIPTS = "consultancy:verify-receipts or payments:verify", receiptId = path("paymentId", "Receipt ID.");
+const RECEIPT_NOT_FOUND = { "404": { description: "The receipt was not found, or belongs to a student of another counsellor." } };
 const STATEMENT_PAGES = `${RECEIVABLES}, or ${CANCELLED} for cancelled students only,`;
 
 export const consultancyPaths: Record<string, Record<string, unknown>> = {
@@ -171,6 +173,29 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
       parameters: [studentId, path("entryId", "Payment ID."), path("index", "File position, starting at 0.", { type: "integer", minimum: 0, maximum: 4 })],
     }, { "200": { description: "The file." }, "404": { description: "The student or file was not found." } }, STATEMENT_PAGES),
   },
+  [`${base}/receipts`]: {
+    get: operation("Student Receipts: every receipt that a student sent without Razorpay, newest first", "", {
+      parameters: [query("search", "Student name, student ID, mobile or UTR."), query("status", "Status. VERIFIED includes receipts that were already recorded.", { type: "string", enum: ["PENDING", "VERIFIED", "REJECTED"] }), ...PAGE],
+    }, {}, RECEIPTS),
+  },
+  [`${base}/receipts/summary`]: { get: operation("Number and amount of pending, verified and rejected receipts", "", { parameters: [query("search", "As in the list.")] }, {}, RECEIPTS) },
+  [`${base}/receipts/{paymentId}`]: {
+    get: operation("A receipt with the student's fee totals, other payments and warnings", "", { parameters: [receiptId] }, RECEIPT_NOT_FOUND, RECEIPTS),
+    patch: operation("Verify a receipt, reject it, or close it because Accounts already entered the payment. The Organization Admin cannot do this", "", {
+      parameters: [receiptId],
+      requestBody: body({
+        required: ["decision"],
+        properties: {
+          decision: { type: "string", enum: ["VERIFIED", "REJECTED", "RECORDED"] },
+          amountPaid: { type: "string", description: "Received rupees, for VERIFIED." },
+          utr: { type: "string", maxLength: 100, description: "For VERIFIED." },
+          moneyArrived: { type: "boolean", description: "The money is in the bank statement. Needed, with a reason, above the registration fee." },
+          reason: { type: "string", maxLength: 500, description: "Needed for REJECTED, for a different amount, and above the registration fee. The student sees it only for REJECTED." },
+        },
+      }, { decision: "VERIFIED", amountPaid: "5000", utr: "412345678901" }),
+    }, { ...RECEIPT_NOT_FOUND, "409": { description: "Already checked, the UTR is used, the confirmation is missing, no recorded payment matches, or the registration is cancelled." } }, RECEIPTS),
+  },
+  [`${base}/receipts/{paymentId}/file`]: { get: operation("The file of a receipt", "", { parameters: [receiptId] }, { "200": { description: "The file." }, ...RECEIPT_NOT_FOUND }, RECEIPTS) },
   [`${base}/students/{studentId}/remarks`]: {
     get: operation("Remarks about a student", "consultancy:remarks", { parameters: [studentId] }, NOT_FOUND),
     post: operation("Add a remark", "consultancy:remarks", { parameters: [studentId], requestBody: body({ required: ["remark"], properties: { remark: { type: "string", maxLength: 1000 } } }, { remark: "Will pay next week." }) }, { ...NOT_FOUND, "201": reply("Remark added.") }),

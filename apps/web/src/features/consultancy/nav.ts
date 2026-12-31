@@ -1,13 +1,15 @@
-import { HandCoins, UserX, WalletCards } from "lucide-react";
+import { HandCoins, ReceiptText, UserX, WalletCards } from "lucide-react";
 import type { useAuth } from "@/components/AuthProvider";
-import { canUseConsultancy } from "@/lib/nav-access";
+import { canUseConsultancy, RECEIPT_PERMISSIONS } from "@/lib/nav-access";
 
-const PAGES = [
-  { label: "Student Consultancy List", href: "/consultancy/students", icon: WalletCards, permission: "consultancy:students" },
-  { label: "Fees Receivable", href: "/consultancy/receivables", icon: HandCoins, permission: "consultancy:receivables" },
-  { label: "Cancelled Students", href: "/consultancy/cancelled", icon: UserX, permission: "consultancy:cancelled" },
+/** Any one of the permissions opens the page. */
+const PAGES: Array<{ label: string; href: string; icon: typeof HandCoins; permissions: readonly string[] }> = [
+  { label: "Student Consultancy List", href: "/consultancy/students", icon: WalletCards, permissions: ["consultancy:students"] },
+  { label: "Fees Receivable", href: "/consultancy/receivables", icon: HandCoins, permissions: ["consultancy:receivables"] },
+  { label: "Student Receipts", href: "/consultancy/receipts", icon: ReceiptText, permissions: RECEIPT_PERMISSIONS },
+  { label: "Cancelled Students", href: "/consultancy/cancelled", icon: UserX, permissions: ["consultancy:cancelled"] },
 ];
 
 /** The Consultancy pages this person may open. */
 export const consultancyLinks = (auth: Pick<ReturnType<typeof useAuth>, "session">) =>
-  PAGES.filter(({ permission }) => canUseConsultancy(auth, permission)).map(({ label, href, icon }) => ({ label, href, icon }));
+  PAGES.filter(({ permissions }) => permissions.some((permission) => canUseConsultancy(auth, permission))).map(({ label, href, icon }) => ({ label, href, icon }));

@@ -6,7 +6,7 @@ import { allow, call, inOrg, orgA, students, users, type Who } from "./consultan
 import { consultancyRouter } from "./routes.js";
 
 type Permission = (typeof CONSULTANCY_PERMISSIONS)[number];
-const LIST: Permission = "consultancy:students", DUES: Permission = "consultancy:receivables", GONE: Permission = "consultancy:cancelled";
+const LIST: Permission = "consultancy:students", DUES: Permission = "consultancy:receivables", GONE: Permission = "consultancy:cancelled", RECEIPTS: Permission = "consultancy:verify-receipts";
 /** Every route, with each set of permissions that opens it. */
 const ROUTES: Record<string, Permission[][]> = {
   "GET /students": [[LIST]],
@@ -19,6 +19,11 @@ const ROUTES: Record<string, Permission[][]> = {
   "GET /cancelled": [[GONE]],
   "GET /cancelled/summary": [[GONE]],
   "GET /export/cancelled": [[GONE, "consultancy:export"]],
+  "GET /receipts": [[RECEIPTS]],
+  "GET /receipts/summary": [[RECEIPTS]],
+  "GET /receipts/:paymentId": [[RECEIPTS]],
+  "GET /receipts/:paymentId/file": [[RECEIPTS]],
+  "PATCH /receipts/:paymentId": [[RECEIPTS]],
   "GET /students/:studentId/fee": [[LIST, "consultancy:edit-fee"]],
   "PUT /students/:studentId/fee": [[LIST, "consultancy:edit-fee"]],
   "GET /students/:studentId/remarks": [[LIST, "consultancy:remarks"]],
@@ -37,7 +42,7 @@ const ROUTES: Record<string, Permission[][]> = {
 /** Without a body or format, a route that lets the person in answers 400, 404 or 415 and changes nothing. */
 const statusOf = async (who: Who, route: string, headers = {}) => {
   const [method, path] = route.split(" ") as [string, string];
-  const url = path.replace(":studentId", students.mine).replace(":entryId", randomUUID()).replace(":ledgerId", randomUUID()).replace(":index", "0");
+  const url = path.replace(":studentId", students.mine).replace(":entryId", randomUUID()).replace(":ledgerId", randomUUID()).replace(":paymentId", randomUUID()).replace(":index", "0");
   return (await call(who, method, url, undefined, headers)).status;
 };
 const allRoutes = Object.keys(ROUTES);

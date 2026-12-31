@@ -4,7 +4,8 @@ import { lockUtr } from "../consultancy/utr.js";
 import { assertUtrFree, requireProofReference } from "../payments/attempt-proof.js";
 import { assertFits, requirePayingStudent, type StudentActor } from "../payments/attempt-service.js";
 import { inRupees, lockStudentPayments, readRegistrationFee, REGISTRATION_FEE } from "../payments/registration-fee.js";
-import { MIN_PAYMENT_AMOUNT, notifyRole } from "../payments/service.js";
+import { notifyReceiptSent } from "../payments/receipt-notices.js";
+import { MIN_PAYMENT_AMOUNT } from "../payments/service.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { mapPayment, studentPaymentSelect } from "./service.js";
 import { removeStoredFile, storeStudentFile } from "./stored-file.js";
@@ -80,10 +81,6 @@ const saveReceipt = (actor: StudentActor, studentId: string, receipt: Receipt, u
       select: studentPaymentSelect,
     });
     await tx.paymentProof.create({ data: { organizationId, paymentId: payment.id, storageKey: fileKey, fileName: upload.fileName, mimeType: upload.mimeType, sizeBytes: upload.file.length, uploadedById: userId } });
-    await notifyRole(tx, organizationId, "ACCOUNTS", "payment.registration_proof_uploaded", {
-      paymentId: payment.id,
-      studentId,
-      message: `A student uploaded a receipt for ${inRupees(receipt.amount)}. Open Payments to review it.`,
-    });
+    await notifyReceiptSent(tx, { organizationId, studentId, paymentId: payment.id, amount: receipt.amount });
     return { payment, isNew: true };
   });

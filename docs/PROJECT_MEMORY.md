@@ -95,7 +95,8 @@
 
 ## Student Payments page (since 2026-12-31)
 - `/student-portal/payments` reads `getStudentPayments` in `student/payments-page.ts`. It must keep using `readRegistrationFee` and `readFeeTotals`, so the student and Accounts see the same amounts. Never add staff names, narration, ledger or a reversal reason to it, or show the reference or files of a reversed payment.
-- Each receipt from that page is its own `REGISTRATION` payment without an attempt. `REMAINING` is only on receipts from before 2026-12-31; new code must not write it.
+- Each receipt from that page is its own `REGISTRATION` payment without an attempt. `REMAINING` is only on receipts from before 2026-12-31; new code must not write it. No total reads it: a verified one is a receipt closed in Student Receipts because Accounts had already recorded the money.
+- Student Receipts (`consultancy/student-receipts.ts`) decides through `verifyPayment`, like the Payments page. Keep it the only code that verifies a registration payment by hand. Its page opens with `consultancy:verify-receipts` or `payments:verify`; the Organization Admin can only view.
 - Extra money is `excess` in `readRegistrationFee`: verified registration money above ₹20,000. It already counts in the full consultancy fee, so refunding it raises what is due.
 
 ## Online payments (Razorpay)

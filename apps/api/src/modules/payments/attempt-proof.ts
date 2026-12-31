@@ -5,8 +5,8 @@ import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { MAX_PAYMENT_PROOF_BYTES, type ParsedUpload } from "../student/upload.js";
 import { acceptsProof, assertFits, getRegistrationPayment, isOpen, readOwnAttempt, requirePayingStudent, writeAttemptAudit, type StudentActor } from "./attempt-service.js";
 import { lockAccounts } from "./receiving-accounts.js";
-import { inRupees, limitDay, lockStudentPayments } from "./registration-fee.js";
-import { notifyRole } from "./service.js";
+import { limitDay, lockStudentPayments } from "./registration-fee.js";
+import { notifyReceiptSent } from "./receipt-notices.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -72,9 +72,7 @@ export const submitAttemptProof = async (actor: StudentActor, attemptId: string,
       select: { id: true },
     });
     await writeAttemptAudit(tx, { organizationId, studentId, attemptId, actorUserId: userId, action: "submitted", details: { paymentId: payment.id } });
-    await notifyRole(tx, organizationId, "ACCOUNTS", "payment.registration_proof_uploaded", {
-      paymentId: payment.id, studentId, message: `A student sent a receipt for ${inRupees(attempt.amount)} paid to ${attempt.account.name}. Open Payments to review it.`,
-    });
+    await notifyReceiptSent(tx, { organizationId, studentId, paymentId: payment.id, amount: attempt.amount, paidTo: attempt.account.name });
   }).catch(async (error: unknown) => {
     await removeStoredFile(fileKey);
     throw error;

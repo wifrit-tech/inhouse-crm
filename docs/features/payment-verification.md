@@ -27,18 +27,18 @@ Online details return `studentName`, `registrationId`, `amount`, `status`, `paid
 - Since 2026-12-30 each registration payment belongs to an attempt and shows the account it was paid into (`receivedIn`). Approval sets the attempt to `PAID`, and rejection to `FAILED` with the reason.
 - Registration creates no payment. Since 2026-12-31 every `POST /api/student/me/payments/proof` creates its own `REGISTRATION` payment, so it is in the Accounts list at once and a rejected receipt stays in the history. It needs a saved form, a valid file and an amount of at least ₹0.01. The same receipt sent twice within a minute is saved once.
 - The amount can never be above what remains of the ₹20,000 after verified and pending money, and nothing is accepted once ₹20,000 is verified (`REGISTRATION_ALREADY_PAID`).
-- Receipts sent before that have the stage `REMAINING` and are still in no Accounts list. While pending they use the student's limit (`olderReceipts` in `readRegistrationFee`), but they do not lower what Accounts may approve for another payment. A list for them is planned.
+- Receipts sent before that have the stage `REMAINING` and are not on the Accounts Payments page. They are checked in [Student Receipts](consultancy.md), which also lists the newer ones. While pending they use the student's limit (`olderReceipts` in `readRegistrationFee`), but they do not lower what Accounts may approve for another payment. Verifying one turns it into a `REGISTRATION` payment.
 - Registrations before 2026-12-26 left empty pending rows (zero amount, no proof). They are kept in the database, left out of every Accounts list and count and of the student portal, and cannot be decided. A new receipt gets its own row.
 - The list accepts `status` as `PENDING`, `VERIFIED` or `REJECTED` only.
 - Approval requires a proof, UTR, and a received amount of at least ₹0.01. Differing amounts require remarks. Rejection requires a reason.
-- Only an active same-organization user with effective `payments:verify` can decide; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
+- Only an active same-organization user with effective `payments:verify` can decide on the Payments page, and in Student Receipts also one with `consultancy:verify-receipts`; organization administrators cannot. The list response includes `canDecide` for the UI. Review uses an organization-scoped conditional update and audit entry.
 - Registration is confirmed only when the full ₹20,000 is verified (`Student.registrationCompletedAt`).
 - A UTR that is already verified, or pending for another student or stage, is refused in any letter case. Two students submitting the same UTR at the same instant can both be pending; the unique index still stops the second approval.
 - Approval is refused with `UTR_ALREADY_USED` when the UTR is already on a [consultancy payment](consultancy.md) that was not reversed.
 - A registration proof is refused while the student has an open [payment link](razorpay-payments.md), or once registration is paid.
 - Online payments appear in the list as verified with `paidOnline: true` and need no review.
 - If no Admission employee can take an application, organization administrators are notified.
-- Proof upload notifies active same-organization Accounts users. Decisions notify the student and linked counsellor; rejection includes the reason.
+- Proof upload notifies active same-organization Accounts users, and in INTERNAL workspaces those with Verify Student Receipts (`payments/receipt-notices.ts`). Decisions notify the student and linked counsellor; rejection includes the reason.
 - The list returns `submittedAt`: the latest proof upload time, falling back to `paidOn`, then `createdAt`.
 - After a rejection the student sends a new receipt, also with the same UTR. The rejected payment and its reason stay.
 - Payment proofs are signature-checked PDF/JPG/PNG uploads capped at 2 MB and stored privately in Cloudinary; see [Student documents](student-documents.md) for the format and for older local files. Each upload is recorded in the existing `PaymentProof` table; the same file key is kept on `Payment` for previews. The file is uploaded after the first check and removed again if the payment cannot be saved. Accounts list responses expose only `hasProof`, never the private storage key.
@@ -80,6 +80,7 @@ Organization ID comes from the authenticated session. Payment queries and update
 Use the test database only (`crm_permissions_test`) after it is set up. Verify a user with `payments:verify` can decide; an organization admin, read-only user, and user from another organization cannot. In browser, upload a proof as a student; preview it as an eligible reviewer; reject with a reason; re-upload; approve with UTR and received amount; confirm the student sees confirmation and both decision parties receive notifications. Register a student and confirm no payment appears until the student submits proof.
 
 ## 11. Change history
+- 2026-12-31: Receipts can also be checked in [Student Receipts](consultancy.md), with a permission of its own.
 - 2026-12-31: Receipts from the student's Payments page are registration payments with their own row and stay within the unpaid amount. No migration.
 - 2026-12-30: Registration payments come from the Payment section and can be paid in parts. The review popup shows the account.
 - 2026-12-22: Added Step 1 payment proof display, review rules, and notifications using existing APIs and storage.

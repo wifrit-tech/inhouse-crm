@@ -54,6 +54,13 @@ export const readRegistrationFee = async (tx: Tx, organizationId: string, studen
   };
 };
 
+/**
+ * What can still be approved for a receipt that is being checked without going above the fee. Its own amount is part of
+ * the pending money, so it is free for it.
+ */
+export const openForReceipt = (fee: Awaited<ReturnType<typeof readRegistrationFee>>, receipt: { stage: string; amount: Prisma.Decimal }) =>
+  Prisma.Decimal.max(ZERO, new Prisma.Decimal(REGISTRATION_FEE).minus(fee.paid).minus(fee.pending).plus(fee.olderReceipts).plus(receipt.stage === "REGISTRATION" ? receipt.amount : 0));
+
 export const toPublicFee = (fee: Awaited<ReturnType<typeof readRegistrationFee>>) => ({
   limit: REGISTRATION_FEE,
   paid: Number(fee.paid),

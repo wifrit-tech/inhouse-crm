@@ -1,9 +1,9 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { handoffVerifiedStudent } from "../admissions/payment-handoff.js";
-import { isUtrInConsultancy, lockUtr } from "../consultancy/utr.js";
-import { inRupees, lockStudentPayments, readRegistrationFee, REGISTRATION_FEE } from "./registration-fee.js";
+import { findConsultancyUtr, findOtherRegistrationUtr, lockUtr } from "../consultancy/utr.js";
+import { inRupees, lockStudentPayments, openForReceipt, readRegistrationFee, REGISTRATION_FEE } from "./registration-fee.js";
 
 type Decision = "VERIFIED" | "REJECTED";
 export const canUserDecidePayment = (role: string | undefined, scope: string) =>
@@ -23,6 +23,17 @@ export const isListedPayment = (payment: {
   amount: number | { toString(): string };
   proofFileKey: string;
 }) => payment.status !== "PENDING" || hasSubmittedPaymentProof(payment);
+
+/** What students sent themselves. Payments through Razorpay are confirmed by Razorpay, so nobody checks them. */
+export const SENT_BY_STUDENT = {
+  amount: { gt: 0 },
+  proofFileKey: { not: "" },
+  paymentLink: { is: null },
+  OR: [{ paymentAttempt: { is: null } }, { paymentAttempt: { is: { razorpayOrderId: null } } }],
+} satisfies Prisma.PaymentWhereInput;
+
+/** Either one opens Student Receipts and decides there. */
+export const RECEIPT_PERMISSIONS = ["consultancy:verify-receipts", "payments:verify"] as const;
 
 export const paymentDecisionNotifications = (input: {
   organizationId: string;
@@ -236,7 +247,13 @@ export const verifyPayment = (input: {
   utr?: string;
   amountPaid?: number;
   reason?: string;
+  /**
+   * Set for a decision made in Student Receipts. It also takes the older Remaining Fee receipts, and money above the
+   * registration fee when staff confirm that it arrived.
+   */
+  receipts?: { ownOnly: boolean; moneyArrived: boolean };
 }) => {
+  const { receipts } = input;
   if (input.decision === "REJECTED" && !input.reason?.trim())
     throw new ApiError(
       400,
@@ -271,38 +288,49 @@ export const verifyPayment = (input: {
       );
     const { getUserEffectivePermissionScope } =
       await import("../../lib/access/effective-permissions.js");
-    if (
-      !canUserDecidePayment(
+    let mayDecide = false;
+    for (const permission of receipts ? RECEIPT_PERMISSIONS : ["payments:verify"])
+      mayDecide ||= canUserDecidePayment(
         actor.role,
         await getUserEffectivePermissionScope(
           tx as unknown as import("../../generated/prisma/client.js").PrismaClient,
           input.organizationId,
           input.actorUserId,
-          "payments:verify",
+          permission,
         ),
-      )
-    )
+      );
+    if (!mayDecide)
       throw new ApiError(
         403,
         "FORBIDDEN",
-        "You need the payments:verify permission to approve or reject payments.",
+        receipts
+          ? "You can view receipts but cannot verify or reject them. This needs the Verify Student Receipts permission, and Organization Admins cannot do it."
+          : "You need the payments:verify permission to approve or reject payments.",
       );
     // Payments of one student are decided one at a time, so together they cannot pass the registration fee.
     const owner = await tx.payment.findFirst({
-      where: { id: input.paymentId, organizationId: input.organizationId },
+      where: {
+        id: input.paymentId,
+        organizationId: input.organizationId,
+        ...(receipts && SENT_BY_STUDENT),
+        ...(receipts?.ownOnly ? { student: { lead: { assignedToId: input.actorUserId } } } : {}),
+      },
       select: { studentId: true },
     });
+    if (receipts && !owner)
+      throw new ApiError(404, "NOT_FOUND", "This receipt was not found. Refresh the list and try again.");
     if (owner) await lockStudentPayments(tx, input.organizationId, owner.studentId);
     const payment = await tx.payment.findFirst({
       where: {
         id: input.paymentId,
         organizationId: input.organizationId,
-        stage: "REGISTRATION",
+        ...(receipts ? {} : { stage: "REGISTRATION" as const }),
         status: "PENDING",
       },
       select: {
         id: true,
         studentId: true,
+        stage: true,
         amount: true,
         proofFileKey: true,
         student: {
@@ -310,6 +338,7 @@ export const verifyPayment = (input: {
             fullName: true,
             registrationId: true,
             userId: true,
+            cancelledAt: true,
             lead: { select: { assignedToId: true } },
           },
         },
@@ -336,36 +365,36 @@ export const verifyPayment = (input: {
         "VALIDATION_ERROR",
         "Explain why the received amount differs from the submitted amount.",
       );
+    let above = new Prisma.Decimal(0);
     if (input.decision === "VERIFIED") {
-      const fee = await readRegistrationFee(tx, input.organizationId, payment.studentId);
-      // This payment is part of the pending money, so its own amount is free for it.
-      const most = Math.max(0, REGISTRATION_FEE - Number(fee.paid) - Number(fee.pending) + Number(fee.olderReceipts) + Number(payment.amount));
-      if (input.amountPaid! > most)
+      if (receipts && payment.student.cancelledAt)
+        throw new ApiError(409, "REGISTRATION_CANCELLED", "This registration is cancelled, so no payment can be added. You can still reject the receipt.");
+      const most = openForReceipt(await readRegistrationFee(tx, input.organizationId, payment.studentId), payment);
+      above = Prisma.Decimal.max(0, new Prisma.Decimal(input.amountPaid!).minus(most));
+      if (above.greaterThan(0) && !receipts)
         throw new ApiError(
           409,
           "ABOVE_REGISTRATION_FEE",
-          `This would take the registration fee above ${inRupees(REGISTRATION_FEE)}. Up to ${inRupees(most)} can be approved for this payment.`,
+          `This would take the registration fee above ${inRupees(REGISTRATION_FEE)}. Up to ${inRupees(most)} can be approved for this payment here. If more money arrived, open Student Receipts.`,
+        );
+      if (above.greaterThan(0) && !(receipts!.moneyArrived && input.reason?.trim()))
+        throw new ApiError(
+          409,
+          "CONFIRM_ABOVE_FEE",
+          `This is ${inRupees(above)} above the registration fee of ${inRupees(REGISTRATION_FEE)}. Check the bank statement, confirm that this money arrived and write a remark.`,
         );
     }
     const normalizedUtr = input.utr?.trim();
     if (input.decision === "VERIFIED" && normalizedUtr) {
       await lockUtr(tx, input.organizationId, normalizedUtr);
-      if (await isUtrInConsultancy(tx, input.organizationId, normalizedUtr))
+      if (await findConsultancyUtr(tx, input.organizationId, normalizedUtr))
         throw new ApiError(
           409,
           "UTR_ALREADY_USED",
           "This UTR has already been used for a consultancy payment.",
         );
-      const duplicate = await tx.payment.findFirst({
-        where: {
-          organizationId: input.organizationId,
-          stage: "REGISTRATION",
-          status: "VERIFIED",
-          utr: { equals: normalizedUtr, mode: "insensitive" },
-        },
-        select: { id: true },
-      });
-      if (duplicate && duplicate.id !== payment.id)
+      const other = await findOtherRegistrationUtr(tx, input.organizationId, normalizedUtr, payment.id);
+      if (other?.status === "VERIFIED")
         throw new ApiError(
           409,
           "UTR_ALREADY_USED",
@@ -378,6 +407,13 @@ export const verifyPayment = (input: {
       input.decision,
     );
     const decidedAt = new Date();
+    // An older Remaining Fee receipt becomes a registration payment, the only kind that every total reads.
+    const moved = payment.stage === "REMAINING" && input.decision === "VERIFIED"
+      ? {
+          stage: "REGISTRATION" as const,
+          attemptNo: ((await tx.payment.findFirst({ where: { organizationId: input.organizationId, studentId: payment.studentId, stage: "REGISTRATION" }, orderBy: { attemptNo: "desc" }, select: { attemptNo: true } }))?.attemptNo ?? 0) + 1,
+        }
+      : {};
     const updated = await tx.payment.updateMany({
       where: {
         id: payment.id,
@@ -385,6 +421,7 @@ export const verifyPayment = (input: {
         status: "PENDING",
       },
       data: {
+        ...moved,
         status: input.decision,
         utr: normalizedUtr || undefined,
         amountPaid: input.decision === "VERIFIED" ? input.amountPaid : null,
@@ -418,7 +455,7 @@ export const verifyPayment = (input: {
         action: `accounts.registration_payment_${input.decision.toLowerCase()}`,
         recordType: "Payment",
         recordId: payment.id,
-        metadata: { studentId: payment.studentId },
+        metadata: { studentId: payment.studentId, ...(above.greaterThan(0) ? { aboveFee: above.toFixed(2) } : {}) },
       },
     });
     // The attempt the student paid with, if this receipt came from one.

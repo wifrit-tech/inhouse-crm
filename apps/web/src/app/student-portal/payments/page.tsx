@@ -47,6 +47,7 @@ function PaymentRow({ payment }: { payment: StudentPayment }) {
         </div>
         <p className="mt-1 break-words text-sm text-ink-secondary">{details.join(" · ")}</p>
         {payment.submittedAmount !== null && <p className="mt-1 text-sm text-ink-secondary">You entered {money(payment.submittedAmount)}. Accounts verified {money(payment.amount)}.</p>}
+        {payment.isRepeat && <p className="mt-1 text-sm text-ink-secondary">This receipt is for a payment that is already in this list, so it is not counted again.</p>}
         {payment.reason && <p className="mt-1 break-words text-sm text-rose-700">Reason: {payment.reason}</p>}
       </div>
       {payment.files.length > 0 && (

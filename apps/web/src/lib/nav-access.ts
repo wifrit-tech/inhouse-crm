@@ -20,6 +20,8 @@ interface PageRule {
 }
 
 const ORG_ADMIN = "CRM_ORGANIZATION_ADMIN";
+/** Either one opens Student Receipts, as in the API. */
+export const RECEIPT_PERMISSIONS = ["consultancy:verify-receipts", "payments:verify"] as const;
 
 /** Each verification has its own permission, and either one is enough to open a student from its list. */
 const documentPages = (base: string): Record<string, PageRule> => ({
@@ -82,6 +84,10 @@ const STAFF_PAGES: Record<string, PageRule> = {
   },
   "/consultancy/receivables/statement": {
     allPermissions: ["consultancy:receivables", "consultancy:statement"],
+    internalOnly: true,
+  },
+  "/consultancy/receipts": {
+    permissions: RECEIPT_PERMISSIONS,
     internalOnly: true,
   },
   "/consultancy/cancelled": {
@@ -196,6 +202,7 @@ const CONSULTANCY_PERMISSION_LABELS: Record<string, string> = {
   "consultancy:reverse": "Reverse Entry",
   "consultancy:export": "Export",
   "consultancy:manage-ledgers": "Manage Ledgers",
+  "consultancy:verify-receipts": "Verify Student Receipts",
 };
 
 /** Admission staff never have access. The API limits counsellors to their own students. */

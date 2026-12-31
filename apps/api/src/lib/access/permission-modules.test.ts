@@ -64,7 +64,7 @@ test("Batch actions are available only to INTERNAL workspaces", () => {
 });
 
 test("Consultancy permissions are available only to INTERNAL workspaces", () => {
-  assert.equal(CONSULTANCY_PERMISSIONS.length, 11);
+  assert.equal(CONSULTANCY_PERMISSIONS.length, 12);
   for (const permission of CONSULTANCY_PERMISSIONS) {
     assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
     assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);

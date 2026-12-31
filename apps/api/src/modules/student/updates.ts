@@ -135,6 +135,13 @@ const STUDENT_NOTIFICATIONS: Record<string, [UpdateType, string]> = {
 };
 const messageSchema = z.object({ message: z.string(), status: z.string().optional() });
 
+/**
+ * Reversal messages from before 2026-12-31 also have the reason that staff wrote. The saved message stays as it is, and
+ * the student reads it without the reason. A message of an unknown form ends before the reason.
+ */
+export const withoutReversalReason = (message: string) =>
+  message.replace(/^([\s\S]*? was reversed\.) Reason: [\s\S]*?( ₹-?[\d,.]+ is due now\.)?$/, "$1$2");
+
 const notificationUpdates = async (tx: Tx, organizationId: string, userId: string): Promise<StudentUpdate[]> => {
   const rows = await tx.notification.findMany({
     where: { organizationId, userId, type: { in: Object.keys(STUDENT_NOTIFICATIONS) } },
@@ -146,7 +153,8 @@ const notificationUpdates = async (tx: Tx, organizationId: string, userId: strin
     if (!payload.success) return [];
     const [type, title] = STUDENT_NOTIFICATIONS[row.type]!;
     const status = row.type === "payment.registration_rejected" ? "REJECTED" : payload.data.status ?? null;
-    return [{ id: `notice-${row.id}`, type, title, description: payload.data.message, status, createdAt: row.createdAt, ...(type === "PAYMENT" ? { link: PAYMENTS_PAGE } : {}) }];
+    const description = row.type === "consultancy.payment_reversed" ? withoutReversalReason(payload.data.message) : payload.data.message;
+    return [{ id: `notice-${row.id}`, type, title, description, status, createdAt: row.createdAt, ...(type === "PAYMENT" ? { link: PAYMENTS_PAGE } : {}) }];
   });
 };
 

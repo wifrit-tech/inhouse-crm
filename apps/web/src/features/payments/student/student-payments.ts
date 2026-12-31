@@ -26,6 +26,8 @@ export interface StudentPayment {
   receiptNo: string | null;
   status: StudentPaymentStatus;
   reason: string | null;
+  /** This receipt is for a payment that is already in the list. */
+  isRepeat: boolean;
   files: string[];
 }
 export interface StudentPaymentsData {

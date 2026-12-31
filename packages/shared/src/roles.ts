@@ -121,7 +121,7 @@ export const BATCH_ACTION_PERMISSIONS = [
   "batches:apply",
   "batches:export",
 ] as const;
-/** Consultancy fees. Three pages, then the actions on them. INTERNAL workspaces only. */
+/** Consultancy fees. Three pages, then the actions on them, then the Student Receipts page. INTERNAL workspaces only. */
 export const CONSULTANCY_PERMISSIONS = [
   "consultancy:students",
   "consultancy:receivables",
@@ -134,6 +134,7 @@ export const CONSULTANCY_PERMISSIONS = [
   "consultancy:reverse",
   "consultancy:export",
   "consultancy:manage-ledgers",
+  "consultancy:verify-receipts",
 ] as const;
 export const CRM_PERMISSIONS = [
   "leads:read",
