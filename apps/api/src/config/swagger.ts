@@ -1,6 +1,8 @@
 import { PASSWORD_MIN_LENGTH } from "@crm/shared";
 import swaggerJSDoc, { type Options } from "swagger-jsdoc";
 import { batchPaths } from "./swagger-batches.js";
+import { translationPaths } from "./swagger-translations.js";
+import { youTuberPaths } from "./swagger-youtubers.js";
 
 type Schema = Record<string, unknown>;
 type Responses = Record<string, unknown>;
@@ -423,6 +425,9 @@ const definition = {
           "META_ADS",
           "REFERRAL",
           "OTHER",
+          "YOUTUBE",
+          "INSTAGRAM",
+          "FACEBOOK",
         ],
       },
       Lead: {
@@ -4192,6 +4197,10 @@ apiDoc.paths["/api/webhooks/whatsapp"] = {
   }),
 };
 
+const collegeDetailFields = {
+  state: { type: ["string", "null"], maxLength: 120 },
+  collegeType: { type: ["string", "null"], enum: ["SELF", "OTHER", null], description: "SELF: direct admissions. OTHER: through a mediator." },
+};
 const collegeRecordSchema = {
   type: "object",
   properties: {
@@ -4200,6 +4209,7 @@ const collegeRecordSchema = {
     code: { type: ["string", "null"] },
     city: { type: "string" },
     country: { type: "string" },
+    ...collegeDetailFields,
     isActive: { type: "boolean" },
     createdAt: { type: "string", format: "date-time" },
     updatedAt: { type: "string", format: "date-time" },
@@ -4263,9 +4273,10 @@ apiDoc.paths["/api/organization/colleges"] = {
           code: { type: ["string", "null"], maxLength: 80 },
           city: { type: "string", maxLength: 120 },
           country: { type: "string", maxLength: 120 },
+          ...collegeDetailFields,
         },
       },
-      { name: "North College", city: "Delhi", country: "India" },
+      { name: "North College", city: "Delhi", country: "India", state: "Delhi", collegeType: "SELF" },
     ),
     responses: {
       "201": response(
@@ -4298,7 +4309,7 @@ apiDoc.paths["/api/organization/colleges/{id}"] = {
   }),
   patch: operation("Update college details", {
     description:
-      "Requires colleges:manage and CSRF. Only name, code, city, and country can change. Use the deactivate endpoint to set isActive=false; hard deletion is unavailable.",
+      "Requires colleges:manage and CSRF. Only name, code, city, country, state, and collegeType can change. Use the deactivate endpoint to set isActive=false; hard deletion is unavailable.",
     security: tenant("colleges:manage"),
     parameters: collegeIdParams,
     requestBody: requestBody(
@@ -4311,6 +4322,7 @@ apiDoc.paths["/api/organization/colleges/{id}"] = {
           code: { type: ["string", "null"], maxLength: 80 },
           city: { type: "string", maxLength: 120 },
           country: { type: "string", maxLength: 120 },
+          ...collegeDetailFields,
         },
       },
       { name: "Updated College" },
@@ -4424,10 +4436,12 @@ apiDoc.paths["/api/organization/colleges/{id}/employees/{employeeId}"] = {
   }),
 };
 
-Object.assign(apiDoc.paths, batchPaths);
+Object.assign(apiDoc.paths, batchPaths, translationPaths, youTuberPaths);
 
 const tagForPath = (path: string) => {
   if (path.startsWith("/api/organization/batches")) return "Batches";
+  if (path.startsWith("/api/organization/translations")) return "Document Translation";
+  if (path.startsWith("/api/organization/youtubers") || path.startsWith("/api/youtuber/")) return "YouTubers";
   if (path.startsWith("/api/organization/colleges")) return "Colleges";
   if (path.startsWith("/api/webhooks/")) return "Webhooks";
   if (path.startsWith("/api/platform/auth")) return "Platform Authentication";

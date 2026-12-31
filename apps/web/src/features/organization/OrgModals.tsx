@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Search } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
@@ -397,6 +398,10 @@ export function CollegeEmployeesModal({
   );
 }
 
+const PERMISSION_SEARCH_DELAY_MS = 250;
+/** "Students read" and "students:read" are the same search. */
+const searchWords = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
 export function EmployeePermissionsModal({
   open,
   employee,
@@ -412,9 +417,28 @@ export function EmployeePermissionsModal({
   const { busy, setBusy } = useBusy();
   const [permissions, setPermissions] = useState<Array<{ permission: string; scope: string; effective: boolean }>>([]);
   const [enabled, setEnabled] = useState<string[]>([]);
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+
+  // The list is filtered only after typing pauses.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchText), PERMISSION_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  // Search only hides rows; ticks on hidden rows are kept and saved.
+  const shownPermissions = useMemo(() => {
+    const words = searchWords(search);
+    return permissions.filter(({ permission }) => {
+      const text = `${permission} ${permissionLabel(permission)}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }, [permissions, search]);
 
   useEffect(() => {
     if (!open || !employee) return;
+    setSearchText("");
+    setSearch("");
     orgApi
       .employeePermissions(employee.id)
       .then((r) => {
@@ -460,8 +484,21 @@ export function EmployeePermissionsModal({
         </>
       }
     >
+      <div className="sticky -top-4 z-10 -mx-5 -mt-4 mb-3 bg-white px-5 pb-2 pt-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" />
+          <input
+            type="search"
+            aria-label="Search permissions"
+            placeholder="Search permissions, e.g. students"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none"
+          />
+        </div>
+      </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        {permissions.map((p) => (
+        {shownPermissions.map((p) => (
           <label key={p.permission} className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-borderline px-3 py-2 text-xs">
             <span className="flex items-center gap-2 font-mono text-ink">
               <input
@@ -479,6 +516,9 @@ export function EmployeePermissionsModal({
         ))}
         {permissions.length === 0 && (
           <p className="col-span-full py-6 text-center text-xs text-ink-muted">No permissions available for this employee.</p>
+        )}
+        {permissions.length > 0 && shownPermissions.length === 0 && (
+          <p className="col-span-full py-6 text-center text-xs text-ink-muted">No permission matches your search. Try another word.</p>
         )}
       </div>
     </Modal>

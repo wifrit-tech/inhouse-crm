@@ -1,3 +1,4 @@
+import { EMPLOYEE_ROLES } from "../employees/service.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 
 /**
@@ -26,7 +27,7 @@ export const batchReferenceData = (organizationId: string, isAdmin: boolean) =>
       managers: await tx.user.findMany({ where: { organizationId, managedBatches: { some: {} } }, orderBy: byName, select: employee }),
       employees: isAdmin
         ? await tx.user.findMany({
-            where: { organizationId, status: "ACTIVE", role: { not: "STUDENT" }, studentProfile: { is: null } },
+            where: { organizationId, status: "ACTIVE", role: { in: [...EMPLOYEE_ROLES] }, studentProfile: { is: null } },
             orderBy: byName,
             select: { ...employee, role: true },
           })

@@ -1,3 +1,4 @@
+import { EMPLOYEE_ROLES } from "../employees/service.js";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
@@ -79,7 +80,7 @@ const assertCollege = async (tx: Tx, organizationId: string, collegeId: string) 
 
 const findManager = async (tx: Tx, organizationId: string, managedById: string) => {
   const manager = await tx.user.findFirst({
-    where: { id: managedById, organizationId, status: "ACTIVE", role: { not: "STUDENT" }, studentProfile: { is: null } },
+    where: { id: managedById, organizationId, status: "ACTIVE", role: { in: [...EMPLOYEE_ROLES] }, studentProfile: { is: null } },
     select: { name: true },
   });
   if (!manager) throw new ApiError(400, "VALIDATION_ERROR", "Choose an active employee for Who Manage.");

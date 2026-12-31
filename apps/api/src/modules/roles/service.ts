@@ -11,6 +11,7 @@ import {
   filterPermissionsForWorkspace,
   isPermissionEnabledForWorkspace,
   runWithEnabledPermissions,
+  withoutRetiredPermissions,
 } from "../../lib/access/permission-modules.js";
 
 export const listRoles = async (
@@ -237,13 +238,13 @@ export const assignRole = async (
     if (!role) return null;
     return runWithEnabledPermissions(
       workspaceType,
-      role.grants.map(({ permission }) => permission),
+      withoutRetiredPermissions(role.grants.map(({ permission }) => permission)),
       async () => {
         const user = await tx.user.findFirst({
           where: { id: userId, organizationId },
           select: { id: true, role: true, customRoleId: true, permissionMode: true, customPermissions: { select: { permissionId: true } } },
         });
-        if (!user) return null;
+        if (!user || user.role === "YOUTUBER") return null;
         if (user.role === "CRM_ORGANIZATION_ADMIN") throw new Error("ADMIN_ROLE_ASSIGN_FORBIDDEN");
         await tx.userPermission.deleteMany({ where: { organizationId, userId } });
         const updated = await tx.user.update({

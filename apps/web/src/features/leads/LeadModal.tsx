@@ -26,6 +26,9 @@ const LEAD_SOURCES = [
   { value: "META_ADS", label: "Meta Ads" },
   { value: "REFERRAL", label: "Referral" },
   { value: "OTHER", label: "Other" },
+  { value: "YOUTUBE", label: "YouTube" },
+  { value: "INSTAGRAM", label: "Instagram" },
+  { value: "FACEBOOK", label: "Facebook" },
 ];
 
 // Backend LEAD_PURPOSE_VALUES (required on create)

@@ -123,7 +123,6 @@ export const grants: Record<AllRoles, Record<string, "ALL" | "TEAM" | "SELF" | "
     "payments:write": "ALL",
     "payments:receipts:read": "ALL",
     "payments:verify": "ALL",
-    "student:updates:read": "NONE",
   },
   ADMISSION: {
     "agents:manage": "NONE",

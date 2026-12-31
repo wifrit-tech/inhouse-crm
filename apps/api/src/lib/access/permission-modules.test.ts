@@ -7,6 +7,7 @@ import {
   isPermissionEnabledForWorkspace,
   PermissionModuleError,
   runWithEnabledPermissions,
+  withoutRetiredPermissions,
 } from "./permission-modules.js";
 
 const testPermissionModules = {
@@ -139,4 +140,14 @@ test("assignment validation checks every grant and rejects disabled or unknown p
       error.permissions.includes("study_abroad:test") &&
       error.permissions.includes("unknown:permission"),
   );
+});
+
+test("a role that still holds a retired permission can be assigned, and the permission allows nothing", () => {
+  const retired = "student:updates:read";
+  assert.equal((CRM_PERMISSIONS as readonly string[]).includes(retired), false);
+  assert.equal(isPermissionEnabledForWorkspace("INTERNAL", retired), false);
+  assert.throws(() => assertPermissionsEnabledForWorkspace("INTERNAL", ["leads:read", retired]), PermissionModuleError);
+  const kept = withoutRetiredPermissions(["leads:read", retired, "unknown:permission"]);
+  assert.deepEqual(kept, ["leads:read", "unknown:permission"]);
+  assert.throws(() => assertPermissionsEnabledForWorkspace("INTERNAL", kept), PermissionModuleError);
 });

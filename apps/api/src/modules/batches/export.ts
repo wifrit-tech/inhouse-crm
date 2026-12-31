@@ -8,9 +8,9 @@ import { listBatches, listBatchStudents, type BatchRow, type BatchStudentRow, ty
 
 export type ExportFormat = "xlsx" | "csv" | "pdf";
 /** Building a file holds every row in memory, and a longer PDF would not be readable. */
-const MAX_ROWS = 5000;
+export const MAX_ROWS = 5000;
 
-interface ExportColumn<T> { key: string; header: string; width: number; value: (row: T) => string | number | null }
+export interface ExportColumn<T> { key: string; header: string; width: number; value: (row: T) => string | number | null }
 
 const shownDate = (date: Date | null, timeZone: "UTC" | "Asia/Kolkata") =>
   date ? new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(date).replaceAll("/", "-") : "";
@@ -19,7 +19,7 @@ const calendarDay = (date: Date | null) => shownDate(date, "UTC");
 const momentDay = (date: Date | null) => shownDate(date, "Asia/Kolkata");
 const step = (done: boolean, doneLabel: string, detail: string) => [done ? doneLabel : "Pending", detail].filter(Boolean).join(", ");
 /** Leads have no short number, so the end of the internal ID is shown, as on the screen. */
-const shortLeadId = (id: string | null) => (id ? id.slice(-8).toUpperCase() : "");
+export const shortLeadId = (id: string | null) => (id ? id.slice(-8).toUpperCase() : "");
 
 const BATCH_COLUMNS: ExportColumn<BatchRow>[] = [
   { key: "batchNo", header: "Batch No", width: 12, value: (r) => r.batchNo },
@@ -127,7 +127,7 @@ export const buildExport = async (format: ExportFormat, sheet: Sheet) => ({
   body: await { csv: async () => toCsv(sheet), xlsx: () => toXlsx(sheet), pdf: () => toPdf(sheet) }[format](),
 });
 
-const toSheet = <T>(title: string, columns: readonly ExportColumn<T>[], rows: readonly T[], wanted: readonly string[] | undefined): Sheet => {
+export const toSheet = <T>(title: string, columns: readonly ExportColumn<T>[], rows: readonly T[], wanted: readonly string[] | undefined): Sheet => {
   const shown = wanted?.length ? columns.filter(({ key }) => wanted.includes(key)) : columns;
   if (!shown.length) throw new ApiError(400, "VALIDATION_ERROR", "Show at least one column, then export again.");
   return {
@@ -137,24 +137,25 @@ const toSheet = <T>(title: string, columns: readonly ExportColumn<T>[], rows: re
   };
 };
 
+export const assertExportSize = (total: number) => {
+  if (total > MAX_ROWS)
+    throw new ApiError(413, "EXPORT_TOO_LARGE", `This export has ${total} rows, and the limit is ${MAX_ROWS}. Use the filters to make it smaller.`);
+};
+
 export type ExportList = "batches" | StudentList;
 const TITLES: Record<ExportList, string> = { batches: "Batches", apply: "Batch Apply", assigned: "Batch Assign List", final: "Batch Final List" };
 
 /** Exports everything that matches the filters, not only the page on the screen. */
 export const exportList = async (organizationId: string, list: ExportList, filters: BatchFilters, format: ExportFormat, columns?: readonly string[]) => {
   const slice = { limit: MAX_ROWS, offset: 0 };
-  const assertSize = (total: number) => {
-    if (total > MAX_ROWS)
-      throw new ApiError(413, "EXPORT_TOO_LARGE", `This export has ${total} rows, and the limit is ${MAX_ROWS}. Use the filters to make it smaller.`);
-  };
   const build = async () => {
     if (list === "batches") {
       const { rows, total } = await listBatches(organizationId, filters, slice);
-      assertSize(total);
+      assertExportSize(total);
       return toSheet(TITLES[list], BATCH_COLUMNS, rows, columns);
     }
     const { rows, total } = await listBatchStudents(organizationId, list, filters, slice);
-    assertSize(total);
+    assertExportSize(total);
     return toSheet(TITLES[list], list === "apply" ? APPLY_COLUMNS : TRAVEL_COLUMNS, rows, columns);
   };
   return { ...(await buildExport(format, await build())), fileName: `${TITLES[list].toLowerCase().replaceAll(" ", "-")}.${format}` };

@@ -22,7 +22,7 @@ import { writeAudit } from "../../lib/audit.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { sendAuthEmail, sendNotificationBestEffort } from "../../lib/email.js";
 import { notifyCounsellorOfStudentLogin } from "../notifications/service.js";
-const HASH_ROUNDS = 12;
+export const HASH_ROUNDS = 12;
 const TEMPORARY_PASSWORD_TTL_MS = 72 * 60 * 60 * 1000;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   "not-a-real-user-password",
@@ -452,7 +452,8 @@ export async function invite(
   });
   if (user && user.organizationId !== organizationId)
     throw new Error("EMAIL_IN_USE");
-  if (user?.status === "ACTIVE") throw new Error("USER_EXISTS");
+  // A YouTuber login must never turn into a staff account.
+  if (user?.status === "ACTIVE" || user?.role === "YOUTUBER") throw new Error("USER_EXISTS");
   if (customRoleId) {
     const customRole = await tenantPrisma.customRole.findFirst({
       where: { id: customRoleId, organizationId, active: true },
@@ -479,6 +480,17 @@ export async function invite(
         status: "INVITED",
       },
     });
+  await sendInvitation(organizationId, user, meta, { role });
+  return { userId: user.id };
+}
+
+/** Emails a link to create a password. Any earlier invitation link stops working. */
+export async function sendInvitation(
+  organizationId: string,
+  user: { id: string; email: string; name: string },
+  meta: RequestMeta,
+  metadata: Record<string, unknown>,
+) {
   const raw = newRefreshToken();
   await prisma.$transaction(async (tx) => {
     await tx.authToken.updateMany({
@@ -500,7 +512,7 @@ export async function invite(
     action: "user.invited",
     recordType: "User",
     recordId: user.id,
-    metadata: { role },
+    metadata,
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
   });
@@ -510,7 +522,6 @@ export async function invite(
     "Your CRM invitation",
     `Hello ${user.name},\n\nYou are invited to join your CRM organization. Accept the invitation and create your password here:\n${url}\n\nThis invitation expires in 7 days.`,
   );
-  return { userId: user.id };
 }
 
 /** Checks an emailed link without using it up, so opening the link twice still works. */

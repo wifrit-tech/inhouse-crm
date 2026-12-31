@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { AnimatedOverlay } from "./AnimatedOverlay";
 
 interface DrawerProps {
   open: boolean;
@@ -45,8 +46,9 @@ export function Drawer({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
+    <AnimatedOverlay
+      hiddenPanel={{ opacity: 1, transform: "translateX(100%)" }}
+      className="fixed inset-0 z-50 flex justify-end overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -80,6 +82,6 @@ export function Drawer({
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </aside>
-    </div>
+    </AnimatedOverlay>
   );
 }

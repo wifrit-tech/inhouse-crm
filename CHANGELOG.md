@@ -1,6 +1,19 @@
 # Changelog
 
+## 2026-12-31
+- INTERNAL workspaces only: added the Document Translation module for the Organization Admin, with an Overview page and a Send to Translation page. Paid students are listed for their 1st college, sent to a translator, and marked received; each step can be undone and is in the history. Has filters, sorting, column choice and Excel, CSV and PDF export. See [Document Translation](docs/features/document-translation.md).
+- Added a Colleges page (`/colleges`) for the Organization Admin with name, country, state, city and type: Self (direct admission) or Other (through a mediator). Existing colleges show Not set until edited.
+- Both need migration `20261231100000_document_translation`. Without it, every screen that reads colleges fails. No role grant changed.
+
+## 2026-12-30
+- The Employee Permissions window has a search box. Removed the `student:updates:read` permission from the permission screens, because nothing used it. Access does not change, and no migration is needed.
+- A Lead Manager with `students:read` can now open the Students page and view all students and their documents. If an admin also gives `students:write`, they can cancel registrations, verify or reject documents and upload admission letters. Restoring a registration stays with admins, and payment links with the assigned counsellor. A Lead Manager who manages a branch sees only that branch. No database change.
+- Removed the Registration Done and Registration Cancelled boxes from the Lead Dashboard. The Overdue Follow-ups box is now Follow Ups: it counts all follow-ups and opens the Follow-ups page. No API or database change.
+- Removed the Source, YouTuber Name and YouTuber Email choices from the CSV import page, with the route `GET /api/crm/leads/import/source-options`. Source and YouTuber come from the columns of the file again, so Source is a required column in every workspace.
+
 ## 2026-12-29
+- Shared modals and side panels now ease in and out when they open and close. Their design and behaviour are unchanged, and users who prefer reduced motion see no animation.
+- Added YouTuber logins for INTERNAL workspaces. Org Hub has a YouTubers tab (`users:manage`) to add one with name, email, phone and state; they get the same emailed link as employees to create a password. YouTubers have their own dashboard at `/youtuber-portal` with counts and the students credited to them, including phone numbers and a read-only detail view (overview and activities, without staff notes), a paged and searchable My Students list (`GET /api/youtuber/me/students`), and the API refuses them everything else. The portal has a side menu (Dashboard, My Students) that becomes a slide-in menu on small screens, and an account icon with name, email and Logout. Clicking the icon opens Personal Settings, where a YouTuber changes their name, email, phone, state, password and photo. An email change needs the current password. Photos need migration `20261229160000_youtuber_photo`. Added the YouTube, Instagram and Facebook lead sources (migrations `20261229170000_youtube_lead_source` and `20261229180000_social_lead_sources`, then the lead source seed). Staff can resend an invitation or deactivate a login. New routes under `/api/organization/youtubers` and `GET /api/youtuber/me/dashboard`. Needs migration `20261229150000_youtuber_login`.
 - Removed the date, branch and source filters from the Lead Dashboard, which now always counts all leads the user can see. The Leads page keeps its filters. No API or database change.
 - Leads by Status on the Lead Dashboard is now a coloured column chart instead of progress bars. Leads by Source is now a ring chart with the total in the middle. Clicking a column, slice or source name still opens those leads. No API or database change.
 

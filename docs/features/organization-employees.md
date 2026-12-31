@@ -1,5 +1,5 @@
 # Organization Employee Directory
-**Status:** Completed | **Last updated:** 2026-12-22 | **Owner area:** employees
+**Status:** Completed | **Last updated:** 2026-12-30 | **Owner area:** employees
 
 ## 1. What it does
 Returns a paginated, searchable list of users in the authenticated user's organization.
@@ -29,10 +29,11 @@ Successful response data contains only `id`, `name`, `email`, `role`, `status`, 
 - Permission edits are Organization Admin only, cannot target the acting admin, and never target another organization. Platform and `roles:manage` permissions cannot be overridden.
 - For an employee with an active custom role, the role below means that custom role, not the built-in one.
 - UserPermission stores only differences from the target employee's role: DENY for unchecked role grants, ALLOW for checked permissions absent from the role, and no row when the effective choice matches the role. ALLOW resolves to ALL within the employee's organization. Role grants are untouched; a role reassignment clears the employee's overrides.
+- The Employee Permissions window has a search box that filters the loaded list after a 250 ms pause. Search only hides rows; ticks on hidden rows are still saved.
 - Each protected API resolves current effective permissions on the request, so changes apply to existing sessions immediately.
 - For every role, the sidebar, dashboard, Org Hub tabs and page access follow these permissions; the screen updates after a refresh. A restricted URL shows Access Denied. Page rules are in `apps/web/src/lib/nav-access.ts`.
 - For every role, buttons on Leads, Follow-ups, Students, Org Hub and Security appear only when the user has the permission the API requires. The Roles & Grants tab, employee Permissions and college Employees buttons are for the Organization Admin only.
-- Admissions, Agents, Integrations and Platform Admin appear only for the Organization Admin, whatever permissions others hold. Students appears for the admin and for counsellors with `students:read`. Admission employees work in their own portal.
+- Admissions, Agents, Integrations and Platform Admin appear only for the Organization Admin, whatever permissions others hold. Students appears for the admin and for counsellors and Lead Managers with `students:read`. Admission employees work in their own portal.
 - Admissions, Agents, Students and Payments never appear in SAAS workspaces, because the API refuses them there.
 - A role with no permissions, such as Batch by default, sees only the Dashboard.
 

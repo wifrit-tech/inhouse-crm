@@ -443,6 +443,9 @@ export interface CollegeRecord {
   city?: string;
   country?: string;
   countryId?: string | null;
+  state?: string | null;
+  /** SELF: direct admissions. OTHER: through a mediator. Null until an admin chooses. */
+  collegeType?: "SELF" | "OTHER" | null;
   isActive?: boolean;
 }
 
@@ -489,6 +492,76 @@ export interface EmployeeRecord {
   customRole?: { id: string; name: string; code: string } | null;
   status: string;
   assignedCollegeCount?: number;
+}
+
+export interface YouTuberRecord {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  state?: string | null;
+  status: "INVITED" | "ACTIVE" | "DISABLED" | "NO_LOGIN";
+  leadCount: number;
+  createdAt: string;
+}
+
+export interface YouTuberProfile {
+  name: string;
+  email: string;
+  phone?: string | null;
+  stateId?: string | null;
+  hasPhoto: boolean;
+  states: Array<{ id: string; name: string }>;
+}
+
+type Maybe<T> = T | null | undefined;
+
+export interface YouTuberStudent {
+  id: string;
+  name: string;
+  status: string;
+  phone: Maybe<string>;
+  alternatePhone: Maybe<string>;
+  email: Maybe<string>;
+  address: Maybe<string>;
+  city: Maybe<string>;
+  state: Maybe<string>;
+  areaName: Maybe<string>;
+  pincode: Maybe<string>;
+  parentName: Maybe<string>;
+  dateOfBirth: Maybe<string>;
+  gender: Maybe<string>;
+  neetScore: Maybe<number>;
+  hsScore: Maybe<string | number>;
+  hsPassYear: Maybe<number>;
+  source: Maybe<string>;
+  campaign: Maybe<string>;
+  youTuberName: Maybe<string>;
+  course: Maybe<string>;
+  purpose: Maybe<string>;
+  priority: Maybe<string>;
+  branchName: Maybe<string>;
+  assignedToName: Maybe<string>;
+  enquiryDate: Maybe<string>;
+  nextFollowUpAt: Maybe<string>;
+  createdAt: string;
+  assignments: Array<{ id: string; createdAt: string; from: string | null; to: string | null; by: string | null }>;
+  activities: Array<{
+    id: string;
+    title: string;
+    actorName: string | null;
+    createdAt: string;
+    status: { from: string; to: string } | null;
+    assignee: { from: string | null; to: string | null } | null;
+    scheduledAt: string | null;
+    callOutcome: string | null;
+  }>;
+}
+
+export interface YouTuberDashboard {
+  profile: { name: string; email?: string | null; phone?: string | null; state?: string | null };
+  counts: { total: number; inProgress: number; registered: number; notInterested: number };
+  leads: Array<{ id: string; name: string; phone?: string | null; state?: string | null; status: string; createdAt: string }>;
 }
 
 export interface BuiltInRolePermissions {

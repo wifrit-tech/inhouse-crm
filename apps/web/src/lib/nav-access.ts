@@ -13,6 +13,8 @@ interface PageRule {
   allPermissions?: readonly string[];
   /** Built-in roles the API accepts, whatever permissions others hold. Empty means no staff. */
   roles?: readonly string[];
+  /** Lead Managers may open it too, whatever their built-in role. */
+  leadManager?: boolean;
   /** The API refuses SAAS workspaces, including their admins. */
   internalOnly?: boolean;
   /** The permissions count only when they cover the whole organization. */
@@ -34,10 +36,12 @@ const STAFF_PAGES: Record<string, PageRule> = {
   "/follow-ups": { permissions: ["leads:read"] },
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },
-  "/students": { roles: [ORG_ADMIN, "COUNSELLOR"], permissions: ["students:read"], internalOnly: true },
+  "/students": { roles: [ORG_ADMIN, "COUNSELLOR"], leadManager: true, permissions: ["students:read"], internalOnly: true },
   "/student-portal": { roles: [] },
   "/batches": { allPermissions: ["batches:read"], internalOnly: true, wholeOrganization: true },
   "/batches/apply": { allPermissions: ["batches:read", "batches:apply"], internalOnly: true, wholeOrganization: true },
+  "/translations": { roles: [ORG_ADMIN], internalOnly: true },
+  "/colleges": { roles: [ORG_ADMIN], internalOnly: true },
   "/payments": { permissions: ["payments:read", "payments:verify"], internalOnly: true },
   "/organization": { permissions: ["branches:read", "colleges:read", "users:manage", "lookups:read"] },
   "/integrations": { roles: [ORG_ADMIN] },
@@ -109,11 +113,12 @@ export function canOpenPath(access: Access, path: string): boolean {
 
   const role = session.user.role.toUpperCase();
   if (role === "STUDENT") return STUDENT_PAGES.includes(page);
+  if (role === "YOUTUBER") return false;
   if (role === "ADMISSION" && page === "/settings/security") return true;
 
-  const { permissions, allPermissions, roles, internalOnly, wholeOrganization } = STAFF_PAGES[page]!;
+  const { permissions, allPermissions, roles, leadManager, internalOnly, wholeOrganization } = STAFF_PAGES[page]!;
   if (internalOnly && session.workspaceType !== "INTERNAL") return false;
-  if (roles && !roles.includes(role)) return false;
+  if (roles && !roles.includes(role) && !(leadManager && isLeadManager(session))) return false;
   if (allPermissions && !(wholeOrganization ? canUseBatches(access, ...allPermissions) : allPermissions.every(access.can))) return false;
   return !permissions || hasAnyPermission(access, permissions);
 }

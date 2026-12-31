@@ -107,7 +107,7 @@ const STUDENT_SORT: Record<string, Prisma.Sql[]> = {
   ticket: [TICKET_COMPLETED, Prisma.sql`s."departureAt"`],
 };
 
-const REGISTRATION_PAID = Prisma.sql`EXISTS (
+export const REGISTRATION_PAID = Prisma.sql`EXISTS (
   SELECT 1 FROM "Payment" p WHERE p."studentId" = s."id" AND p."organizationId" = s."organizationId"
     AND p."stage" = 'REGISTRATION' AND p."status" = 'VERIFIED')`;
 const READY_FOR_BATCH = Prisma.sql`(${REGISTRATION_PAID} AND ${hasApplication(Prisma.sql`true`)})`;

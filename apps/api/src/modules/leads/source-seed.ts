@@ -13,6 +13,9 @@ export const defaultLeadSources: ReadonlyArray<{
   { code: "META_ADS", name: "Meta Ads" },
   { code: "REFERRAL", name: "Referral" },
   { code: "OTHER", name: "Other" },
+  { code: "YOUTUBE", name: "YouTube" },
+  { code: "INSTAGRAM", name: "Instagram" },
+  { code: "FACEBOOK", name: "Facebook" },
 ];
 
 /** Adds only missing sources. Call it inside a transaction. */

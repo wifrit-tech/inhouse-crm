@@ -6,10 +6,12 @@ export type StudentRegistrationActor = {
   organizationId: string;
   userId: string;
   role: string;
+  /** The leads a LEAD_MANAGER can see. Required for that role. */
+  leadWhere?: Prisma.LeadWhereInput;
 };
 
-const assertStaffRole = (role: string) => {
-  if (role !== "CRM_ORGANIZATION_ADMIN" && role !== "COUNSELLOR") {
+const assertStaffRole = ({ role, leadWhere }: StudentRegistrationActor) => {
+  if (role !== "CRM_ORGANIZATION_ADMIN" && role !== "COUNSELLOR" && !(role === "LEAD_MANAGER" && leadWhere)) {
     throw new ApiError(403, "FORBIDDEN", "You cannot manage student registrations.");
   }
 };
@@ -18,6 +20,7 @@ const studentScope = (actor: StudentRegistrationActor, studentId: string) => ({
   id: studentId,
   organizationId: actor.organizationId,
   ...(actor.role === "COUNSELLOR" ? { lead: { assignedToId: actor.userId } } : {}),
+  ...(actor.role === "LEAD_MANAGER" && Object.keys(actor.leadWhere ?? {}).length ? { lead: actor.leadWhere } : {}),
 });
 
 export const cancelStudentRegistrationInTransaction = async (
@@ -26,7 +29,7 @@ export const cancelStudentRegistrationInTransaction = async (
   studentId: string,
   reason: string,
 ) => {
-  assertStaffRole(actor.role);
+  assertStaffRole(actor);
   const student = await tx.student.findFirst({
     where: studentScope(actor, studentId),
     select: { id: true, organizationId: true, userId: true, cancelledAt: true },

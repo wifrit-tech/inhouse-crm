@@ -40,6 +40,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "CollegeApplication",
   "CollegeApplicationHistory",
   "CollegeApplicationAssignmentHistory",
+  "DocumentTranslation",
   "LookupValue",
   "LeadSource",
   "LeadCampaign",
@@ -66,6 +67,7 @@ export const ORGANIZATION_SCOPED_MODELS = [
   "Notification",
   "LeadAssignmentCursor",
   "FieldBinding",
+  "YouTuber",
 ] as const;
 export const CRM_ROLES = [
   "CRM_ORGANIZATION_ADMIN",
@@ -147,7 +149,6 @@ export const CRM_PERMISSIONS = [
   "payments:write",
   "payments:receipts:read",
   "payments:verify",
-  "student:updates:read",
   "applications:read",
   "applications:manage",
   "agents:manage",

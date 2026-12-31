@@ -11,9 +11,12 @@ import {
   FileSpreadsheet,
   GraduationCap,
   Handshake,
+  Languages,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
+  Send,
   Settings,
   Shield,
   Sparkles,
@@ -95,8 +98,16 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: "Document Translation",
+    items: [
+      { label: "Overview", href: "/translations/overview", icon: <Languages className="h-4 w-4" /> },
+      { label: "Send to Translation", href: "/translations/send", icon: <Send className="h-4 w-4" /> },
+    ],
+  },
+  {
     title: "Organization",
     items: [
+      { label: "Colleges", href: "/colleges", icon: <Landmark className="h-4 w-4" /> },
       { label: "Org Hub & Roles", href: "/organization", icon: <Building2 className="h-4 w-4" /> },
       { label: "Integrations", href: "/integrations", icon: <Webhook className="h-4 w-4" /> },
       { label: "Security & MFA", href: "/settings/security", icon: <Shield className="h-4 w-4" /> },
@@ -112,12 +123,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const isStudent = session?.user.role.toUpperCase() === "STUDENT";
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
+  const isYouTuber = session?.user.role.toUpperCase() === "YOUTUBER";
   const admissionSecurityPage = isAdmission && pathname === "/settings/security";
 
   useEffect(() => {
     if (loading) return;
     if (!session) {
       router.replace("/login");
+      return;
+    }
+    if (isYouTuber) {
+      router.replace("/youtuber-portal");
       return;
     }
     if (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal")) {
@@ -129,7 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!isStudent && pathname === "/student-portal") router.replace("/");
-  }, [isAdmission, isStudent, loading, pathname, router, session]);
+  }, [isAdmission, isStudent, isYouTuber, loading, pathname, router, session]);
 
   const visibleGroups = useMemo(() => {
     const batchGroup: NavGroup = {
@@ -145,7 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       .filter((group) => group.items.length > 0);
   }, [can, session]);
 
-  if (loading || !session || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
+  if (loading || !session || isYouTuber || (isStudent && pathname !== "/student-portal" && pathname !== "/settings/security") || (!isStudent && pathname === "/student-portal") || (isAdmission && pathname !== "/settings/security" && !pathname.startsWith("/admission-portal"))) {
     return <div className="min-h-screen bg-canvas" />;
   }
 

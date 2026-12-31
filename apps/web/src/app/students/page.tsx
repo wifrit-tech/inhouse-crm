@@ -16,7 +16,7 @@ import { PaymentLinkPanel } from "@/features/payments/PaymentLinkPanel";
 import { studentsApi } from "@/lib/api";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, statusCodeOf } from "@/lib/cn";
-import { isOrgAdmin } from "@/lib/nav-access";
+import { isLeadManager, isOrgAdmin } from "@/lib/nav-access";
 
 function isCancelled(r: StudentDetail | null | undefined): boolean {
   if (!r) return false;
@@ -31,8 +31,9 @@ export default function StudentsStaffPage() {
   const toast = useToast();
   const { session, can } = useAuth();
   const isAdmin = isOrgAdmin(session);
-  // The API lets only counsellors review documents, not admins.
-  const canReviewDocs = session?.user?.role === "COUNSELLOR" && can("students:write");
+  const isCounsellor = session?.user?.role === "COUNSELLOR";
+  // The API lets counsellors and Lead Managers review documents, not admins.
+  const canReviewDocs = (isCounsellor || (!isAdmin && isLeadManager(session))) && can("students:write");
   const canWrite = isAdmin || canReviewDocs;
   const [rows, setRows] = useState<StudentDetail[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,11 +71,13 @@ export default function StudentsStaffPage() {
   const reload = useLiveData(load);
 
   useEffect(() => {
+    // Only the admin's Add College form needs these.
+    if (!isAdmin) return;
     studentsApi
       .countries()
       .then((r) => setCountries(unwrapList<{ id: string; name: string }>(r).items))
       .catch(() => setCountries([]));
-  }, []);
+  }, [isAdmin]);
 
   const activeId = active?.id;
   const loadActive = useCallback(async (run: LiveRun) => {
@@ -296,7 +299,7 @@ export default function StudentsStaffPage() {
             <PaymentLinkPanel
               key={active.id}
               student={active}
-              canManage={canReviewDocs && !activeCancelled}
+              canManage={isCounsellor && canReviewDocs && !activeCancelled}
               onChanged={reloadActive}
             />
 

@@ -5,6 +5,11 @@ import {
   type WorkspaceModule,
 } from "../workspace-modules.js";
 
+/** Removed from the catalog because nothing used them. Saved role grants may still hold them, and they allow nothing. */
+const RETIRED_PERMISSIONS: ReadonlySet<string> = new Set(["student:updates:read"]);
+export const withoutRetiredPermissions = (permissions: readonly string[]) =>
+  permissions.filter((permission) => !RETIRED_PERMISSIONS.has(permission));
+
 const BATCH_ACTIONS: ReadonlySet<string> = new Set(BATCH_ACTION_PERMISSIONS);
 
 export const PERMISSION_MODULES: Readonly<Record<string, WorkspaceModule>> =
@@ -13,7 +18,7 @@ export const PERMISSION_MODULES: Readonly<Record<string, WorkspaceModule>> =
       permission,
       permission.startsWith("colleges:") || permission === "agents:manage" || permission === "leads:clash-view" || BATCH_ACTIONS.has(permission)
         ? "study_abroad"
-        : permission.startsWith("payments:") || permission.startsWith("student:updates:")
+        : permission.startsWith("payments:")
           ? "study_abroad"
           : permission.startsWith("lookups:")
             ? "lms"

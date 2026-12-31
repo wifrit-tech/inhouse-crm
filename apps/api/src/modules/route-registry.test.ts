@@ -88,6 +88,8 @@ const { lookupRouter } = await import("./lookups/routes.js");
 const { notificationRouter } = await import("./notifications/routes.js");
 const { branchRouter } = await import("./branches/routes.js");
 const { batchRouter } = await import("./batches/routes.js");
+const { translationRouter } = await import("./translations/routes.js");
+const { youTuberPortalRouter, youTuberRouter } = await import("./youtubers/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -107,6 +109,9 @@ test("registered permission middleware is marked as using the shared resolver", 
     notificationRouter,
     branchRouter,
     batchRouter,
+    translationRouter,
+    youTuberRouter,
+    youTuberPortalRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -406,6 +411,27 @@ test("staff student routes include only the approved payment link actions", () =
   );
 });
 
+test("YouTuber logins expose only their approved routes", () => {
+  assert.deepEqual(routeRegistry(youTuberRouter as unknown as RouterLike, "/api/organization/youtubers"), [
+    "GET /api/organization/youtubers",
+    "GET /api/organization/youtubers/states",
+    "PATCH /api/organization/youtubers/:youTuberId/status",
+    "POST /api/organization/youtubers",
+    "POST /api/organization/youtubers/:youTuberId/resend-invite",
+  ]);
+  assert.deepEqual(routeRegistry(youTuberPortalRouter as unknown as RouterLike, "/api/youtuber"), [
+    "DELETE /api/youtuber/me/photo",
+    "GET /api/youtuber/me/dashboard",
+    "GET /api/youtuber/me/photo",
+    "GET /api/youtuber/me/profile",
+    "GET /api/youtuber/me/students",
+    "GET /api/youtuber/me/students/:leadId",
+    "PATCH /api/youtuber/me/profile",
+    "POST /api/youtuber/me/password",
+    "PUT /api/youtuber/me/photo",
+  ]);
+});
+
 test("the Batch module exposes only its approved routes", () => {
   assert.deepEqual(
     routeRegistry(batchRouter as unknown as RouterLike, "/api/organization/batches"),
@@ -429,6 +455,22 @@ test("the Batch module exposes only its approved routes", () => {
       "POST /api/organization/batches/:batchId/students",
       "POST /api/organization/batches/:batchId/students/remove",
       "PUT /api/organization/batches/:batchId",
+    ].sort(),
+  );
+});
+
+test("the Document Translation module exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(translationRouter as unknown as RouterLike, "/api/organization/translations"),
+    [
+      "GET /api/organization/translations",
+      "GET /api/organization/translations/:applicationId",
+      "GET /api/organization/translations/export",
+      "GET /api/organization/translations/reference-data",
+      "GET /api/organization/translations/summary",
+      "POST /api/organization/translations/:applicationId/undo",
+      "POST /api/organization/translations/apply",
+      "POST /api/organization/translations/receive",
     ].sort(),
   );
 });

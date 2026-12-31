@@ -3,6 +3,7 @@ import { ACCESS_COOKIE } from "../lib/cookies.js";
 import { tenantTransaction } from "../lib/prisma.js";
 import { verifyAccessToken, type AccessClaims } from "../lib/tokens.js";
 import { sendError } from "../lib/errors.js";
+import { isYouTuberApiAllowed } from "./youtuber-role-boundary.js";
 export type AuthRequest = Request & {
   auth?: AccessClaims;
   workspaceType?: string;
@@ -65,6 +66,7 @@ export const requireAuth = (
               user: {
                 select: {
                   status: true,
+                  role: true,
                   organization: { select: { status: true, workspaceType: true } },
                 },
               },
@@ -87,6 +89,10 @@ export const requireAuth = (
           "UNAUTHORIZED",
           "Your session has expired. Please log in again.",
         );
+        return;
+      }
+      if (session.user.role === "YOUTUBER" && !isYouTuberApiAllowed(req.method, req.originalUrl.split("?")[0] ?? req.path)) {
+        onFailure(req, res, 403, "FORBIDDEN", "This area is for staff. YouTubers can use their own dashboard.");
         return;
       }
       (req as AuthRequest).auth = claims;

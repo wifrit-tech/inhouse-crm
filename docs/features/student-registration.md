@@ -1,22 +1,22 @@
 # Student registration management
-**Status:** In progress | **Last updated:** 2026-12-26 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** Student portal
 
 ## 1. What it does
 The employee Students API lists registered students with registration timestamps and Active/Cancelled status. The Internal CRM Students page supports name, phone, and Student ID search, pagination, and a staff detail view. Registration time comes from `Student.createdAt` and is displayed in IST. Course is read from the linked Lead; missing values display as an em dash. Staff can cancel an unpaid registration with a required reason. Organization administrators can restore a cancelled registration. Cancellation preserves the student and all related records.
 
 ## 2. Who can use it
-Only authenticated employees in an INTERNAL workspace may access the staff Students API. Organization administrators can manage students in their organization. Counsellors need `students:read` to view students, and `students:write` to cancel a registration, review documents or upload an admission letter. With either permission they still reach only students whose lead is assigned to them. Only organization administrators can restore registrations.
+Only authenticated employees in an INTERNAL workspace may access the staff Students API. Organization administrators can manage students in their organization. Counsellors need `students:read` to view students, and `students:write` to cancel a registration, review documents or upload an admission letter. With either permission they still reach only students whose lead is assigned to them. Only organization administrators can restore registrations. A Lead Manager (active custom role `lead_manager`) with `students:read` can view the students of every lead they can see, including document previews. With `students:write` they can also cancel a registration, review documents and upload an admission letter for those students. Restoring stays with the admin and payment links with the assigned counsellor. A Lead Manager whose built-in role is COUNSELLOR follows the counsellor rules.
 
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |
 |---|---|---|---|---|
-| GET | `/api/organization/students` | Organization admin, or counsellor with `students:read` | No | List students in the caller's scope; optional `search`, `page`, `pageSize` query; pagination in `meta` |
-| GET | `/api/organization/students/:id` | Organization admin, or assigned counsellor with `students:read` | No | Read a scoped staff student detail |
-| GET | `/api/organization/students/:studentId/documents/:documentId/file` | Organization admin, or assigned counsellor with `students:read` | No | Preview a same-tenant document after current assignment authorization |
-| POST | `/api/organization/students/:studentId/cancel-registration` | Organization admin, or assigned counsellor with `students:write` | Yes | Cancel an unpaid registration; requires a reason |
+| GET | `/api/organization/students` | Organization admin, or counsellor or Lead Manager with `students:read` | No | List students in the caller's scope; optional `search`, `page`, `pageSize` query; pagination in `meta` |
+| GET | `/api/organization/students/:id` | Organization admin, or assigned counsellor or Lead Manager with `students:read` | No | Read a scoped staff student detail |
+| GET | `/api/organization/students/:studentId/documents/:documentId/file` | Organization admin, or assigned counsellor or Lead Manager with `students:read` | No | Preview a same-tenant document after current assignment authorization |
+| POST | `/api/organization/students/:studentId/cancel-registration` | Organization admin, or assigned counsellor or Lead Manager with `students:write` | Yes | Cancel an unpaid registration; requires a reason |
 | POST | `/api/organization/students/:studentId/restore-registration` | Organization admin | Yes | Restore a cancelled registration |
-| PATCH | `/api/organization/students/:studentId/documents/:documentId/review` | Assigned counsellor with `students:write` | Yes | Verify or reject a document |
-| POST | `/api/organization/students/:studentId/admission-letter` | Organization admin, or assigned counsellor with `students:write` | Yes | Upload an admission letter |
+| PATCH | `/api/organization/students/:studentId/documents/:documentId/review` | Assigned counsellor or Lead Manager with `students:write` | Yes | Verify or reject a document |
+| POST | `/api/organization/students/:studentId/admission-letter` | Organization admin, or assigned counsellor or Lead Manager with `students:write` | Yes | Upload an admission letter |
 
 ## 4. Request / Response examples
 Cancel with `{ "reason": "Duplicate registration" }`. The API returns HTTP 409 if already cancelled or if a registration payment is verified. Restore takes no body.
@@ -83,3 +83,4 @@ It reads `LOCAL_DATABASE_URL`, or `NEON_DATABASE_URL` when `NODE_ENV=production`
 - 2026-12-26: A registration cannot be cancelled while the student has an open [payment link](razorpay-payments.md); the student detail returns `paymentLink` and `registrationPaid`.
 - 2026-12-26: Registration no longer creates an empty registration payment.
 - 2026-12-26: Counsellors now need `students:read` or `students:write` in the staff Students API; added a read-only report of counsellors who lack them. Organization admins are unchanged.
+- 2026-12-30: Lead Managers with `students:read` can view students. With `students:write` they can cancel registrations, review documents and upload admission letters.

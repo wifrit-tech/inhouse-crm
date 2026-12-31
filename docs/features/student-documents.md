@@ -7,7 +7,7 @@ Every uploaded student file is stored in Cloudinary as a private `authenticated`
 Files made on demand (registration letter PDF, lead export and import report CSVs) and uploaded CSVs are not stored anywhere.
 
 ## 2. Who can use it
-The authenticated student can upload and view their own documents. Student staff access is limited to an organization administrator or the counsellor assigned to that student. Every request is scoped to the authenticated organization.
+The authenticated student can upload and view their own documents. Student staff access is limited to an organization administrator, the counsellor assigned to that student, or a Lead Manager with `students:read` (`students:write` to review or upload an admission letter). Every request is scoped to the authenticated organization.
 
 ## 3. Endpoints
 | Method | Path | Auth | CSRF | Purpose |

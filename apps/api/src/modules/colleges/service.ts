@@ -10,6 +10,9 @@ const collegeFields = {
   code: z.string().trim().max(80).nullable().optional(),
   city: z.string().trim().min(1).max(120),
   country: z.string().trim().min(1).max(120),
+  state: z.string().trim().min(1).max(120).nullable().optional(),
+  /** SELF: direct admissions. OTHER: through a mediator. */
+  collegeType: z.enum(["SELF", "OTHER"]).nullable().optional(),
 };
 const countryIdField = { countryId: z.string().trim().min(1).optional() };
 
@@ -44,6 +47,8 @@ export const collegeSelect = {
   city: true,
   country: true,
   countryId: true,
+  state: true,
+  collegeType: true,
   isActive: true,
   createdAt: true,
   updatedAt: true,

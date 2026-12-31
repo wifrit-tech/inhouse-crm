@@ -20,6 +20,7 @@ enum Role {
   ADMISSION
   BATCH
   STUDENT
+  YOUTUBER
 }
 
 enum AccountStatus {
@@ -86,6 +87,9 @@ enum LeadSourceKind {
   META_ADS
   REFERRAL
   OTHER
+  YOUTUBE
+  INSTAGRAM
+  FACEBOOK
 }
 
 enum LeadPurpose {
@@ -331,6 +335,7 @@ model Organization {
   collegeApplicationHistories           CollegeApplicationHistory[]
   collegeApplicationAssignmentHistories CollegeApplicationAssignmentHistory[]
   documentMovements                     DocumentMovement[]
+  documentTranslations                  DocumentTranslation[]
   batches                               Batch[]
   batchStudents                         BatchStudent[]
 
@@ -463,6 +468,7 @@ model User {
   authTokens                                AuthToken[]
   mfaFactor                                 MfaFactor?
   temporaryPassword                         StudentTemporaryPassword?
+  youTuberProfile                           YouTuber?
   recoveryCodes                             MfaRecoveryCode[]
   teamLinks                                 TeamMember[]
   leads                                     Lead[]                                @relation("LeadOwner")
@@ -519,6 +525,8 @@ model User {
   receivedDocumentMovements                 DocumentMovement[]                    @relation("DocumentMovementReceivedBy")
   cancelledBatchStudents                    BatchStudent[]                        @relation("BatchStudentCancelledBy")
   managedBatches                            Batch[]                               @relation("BatchManager")
+  appliedDocumentTranslations               DocumentTranslation[]                 @relation("DocumentTranslationAppliedBy")
+  receivedDocumentTranslations              DocumentTranslation[]                 @relation("DocumentTranslationReceivedBy")
 
   @@unique([id, organizationId])
   @@index([organizationId, role])
@@ -900,6 +908,7 @@ model State {
   branches  Branch[]
   leads     Lead[]
   students  Student[]
+  youTubers YouTuber[]
 
   @@unique([countryId, stateCode])
   @@unique([id, countryId])
@@ -952,6 +961,11 @@ model Branch {
   @@index([organizationId, branchTypeId])
 }
 
+enum CollegeType {
+  SELF
+  OTHER
+}
+
 model College {
   id                    String                         @id @default(cuid())
   organizationId        String
@@ -960,6 +974,9 @@ model College {
   city                  String
   country               String
   countryId             String?
+  state                 String?
+  /// SELF: direct admissions. OTHER: through a mediator. Empty until an admin chooses.
+  collegeType           CollegeType?
   isActive              Boolean                        @default(true)
   createdAt             DateTime                       @default(now())
   updatedAt             DateTime                       @updatedAt
@@ -1577,11 +1594,19 @@ model YouTuber {
   phone          String?
   email          String?
   isActive       Boolean      @default(true)
+  /// The login. YouTubers known only from leads have none.
+  userId         String?
+  stateId        String?
+  /// Private file; never returned by the API.
+  photoFileKey   String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user           User?        @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  state          State?       @relation(fields: [stateId], references: [id], onDelete: Restrict)
   leads          Lead[]
 
+  @@unique([userId, organizationId])
   @@unique([id, organizationId])
   @@unique([organizationId, name])
   @@index([organizationId, isActive])
@@ -1615,6 +1640,7 @@ model LookupValue {
   applicationVisaStatuses            CollegeApplication[]  @relation("CollegeApplicationVisaStatus")
   documentMovementDocTypes           DocumentMovement[]    @relation("DocumentMovementDocType")
   documentMovementConditions         DocumentMovement[]    @relation("DocumentMovementCondition")
+  documentTranslations               DocumentTranslation[] @relation("DocumentTranslationTranslator")
   batchStatuses                      Batch[]               @relation("BatchStatus")
   batchStudentStatuses               BatchStudent[]        @relation("BatchStudentStatus")
   paymentStatusValues                Payment[]             @relation("PaymentStatusLookup")
@@ -1953,6 +1979,7 @@ model CollegeApplication {
   histories          CollegeApplicationHistory[]
   studentUpdates     StudentUpdate[]
   assignmentHistory  CollegeApplicationAssignmentHistory[]
+  translation        DocumentTranslation?
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
@@ -1998,6 +2025,38 @@ model CollegeApplicationAssignmentHistory {
   @@unique([id, organizationId])
   @@index([organizationId, applicationId, createdAt])
   @@index([organizationId, newAssigneeId, createdAt])
+}
+
+enum DocumentTranslationStatus {
+  APPLIED
+  RECEIVED
+}
+
+/// Internal only: students never see it. An application without a row still has to be sent.
+model DocumentTranslation {
+  id             String                    @id @default(cuid())
+  organizationId String
+  applicationId  String
+  /// A LookupValue of the category "translator".
+  translatorId   String
+  status         DocumentTranslationStatus @default(APPLIED)
+  remarks        String?
+  appliedAt      DateTime                  @default(now())
+  appliedById    String
+  receivedAt     DateTime?
+  receivedById   String?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  application    CollegeApplication        @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  translator     LookupValue               @relation("DocumentTranslationTranslator", fields: [translatorId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  appliedBy      User                      @relation("DocumentTranslationAppliedBy", fields: [appliedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  receivedBy     User?                     @relation("DocumentTranslationReceivedBy", fields: [receivedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([applicationId, organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, translatorId])
 }
 
 model DocumentMovement {

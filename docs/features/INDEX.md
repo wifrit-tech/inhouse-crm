@@ -7,6 +7,7 @@
 | Platform administration         | In progress | `/api/platform/*`                            | [Platform administration](../platform.md)                                                             |
 | Platform Admin workspace type   | In progress | `/api/platform/organizations`                | [Workspace type controls](platform-workspace-type.md)                                                  |
 | Organization employee directory and permissions | In progress | `/api/organization/employees/*` | [Employee directory](organization-employees.md), [API module notes](../employees.md) |
+| YouTuber logins | In progress | `/api/organization/youtubers/*`, `/api/youtuber/me/*` | [YouTuber logins](youtubers.md) |
 | College management               | Completed   | `/api/organization/colleges/*`                | [College management](colleges.md)                                                                       |
 | Admission portal                  | In progress | `/api/organization/admissions/*` (including grouped `/portal/*` routes), `/api/organization/payments/:paymentId/verify` (ADMISSION API boundary is assigned-only; Admin retains assignment management) | [Admission portal](admission-portal.md) |
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
@@ -14,6 +15,7 @@
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student portal | In progress | `/api/student/me/*` (including `/updates`) | [Student portal](student-portal.md) |
 | Batches | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |
+| Document Translation | In progress | `/api/organization/translations/*` | [Document Translation](document-translation.md) |
 | Student registration management | In progress | `/api/organization/students`, `/api/organization/students/:id`, `/api/organization/students/:studentId/documents/:documentId/file`, registration cancellation/restoration | [Student registration](student-registration.md) |
 | Payment verification | In progress | `/api/student/me/payments/proof`, `/api/organization/payments/*` | [Payment verification](payment-verification.md) |
 | Razorpay payment links | In progress | `/api/organization/students/:studentId/payment-links*`, `/api/student/me/payment-link/check`, `/api/webhooks/razorpay` | [Razorpay payments](razorpay-payments.md) |

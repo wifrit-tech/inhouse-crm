@@ -9,6 +9,7 @@ import {
   EmployeePermissionsModal,
 } from "@/features/organization/OrgModals";
 import { BranchesTab } from "@/features/organization/BranchesTab";
+import { YouTubersTab } from "@/features/organization/YouTubersTab";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
@@ -64,6 +65,7 @@ export default function OrganizationPage() {
   const [saving, setSaving] = useState(false);
 
   const [branchCount, setBranchCount] = useState<number>();
+  const [youTuberCount, setYouTuberCount] = useState<number>();
   const [bindings, setBindings] = useState<FieldBindingRecord[]>([]);
   const [fbKey, setFbKey] = useState(FIELD_KEYS[0]);
   const [fbCategory, setFbCategory] = useState("");
@@ -237,6 +239,7 @@ export default function OrganizationPage() {
     { id: "branches", label: "Branches", count: branchCount, permission: "branches:read" },
     { id: "colleges", label: "Colleges", count: colleges.length, permission: "colleges:read" },
     { id: "employees", label: "Employees", count: employees.length, permission: "users:manage" },
+    ...(session?.workspaceType === "INTERNAL" ? [{ id: "youtubers", label: "YouTubers", count: youTuberCount, permission: "users:manage" }] : []),
     { id: "roles", label: "Roles & Grants", count: roles.length, permission: "roles:manage" },
     { id: "lookups", label: "Lookups", count: lookups.length, permission: "lookups:read" },
   ].filter((item) => (item.id === "roles" ? isAdmin : hasAnyPermission(auth, [item.permission])));
@@ -279,6 +282,8 @@ export default function OrganizationPage() {
           <DataTable columns={withActions(empCols, isAdmin)} rows={employees} rowKey={(r) => r.id} />
         </div>
       )}
+
+      {tab === "youtubers" && <YouTubersTab onCount={setYouTuberCount} />}
 
       {tab === "roles" && (
         <div className="grid gap-5 lg:grid-cols-3">

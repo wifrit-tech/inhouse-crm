@@ -1,12 +1,13 @@
 # Lead Management
-**Status:** In progress | **Last updated:** 2026-12-28 | **Owner area:** leads
+**Status:** In progress | **Last updated:** 2026-12-30 | **Owner area:** leads
 
 ### Lead Dashboard and call responses (2026-12-28)
 - The Lead Manager's home page (`/`) reads `GET /api/crm/leads/dashboard` (`reports:read`, record scope applied; filters: dates up to 366 days, branch, source, campaign). It is separate from `/stats`, which is unchanged and still counts days in UTC.
 - The dashboard screen has no filters (removed 2026-12-29) and calls the API without any; the API still accepts them, and the Leads page keeps its own.
+- The dashboard has no Overdue, Registration Done or Registration Cancelled cards (removed 2026-12-30); the API still returns those counts and the Leads page still filters by them. The Follow Ups card shows the total of `GET /api/crm/follow-ups` and opens `/follow-ups` on its All tab.
 - Leads by Status is a column chart (`StatusChart`) with one fixed colour per status; a new status needs a colour in `STATUS_COLORS`.
 - Leads by Source is a ring chart (`SourceChart`) with fixed colours in `SOURCE_COLORS`; leads without a source are grey and have no link.
-- `leadViewWhere` in `service.ts` defines every list. The dashboard counts and `GET /api/crm/leads?view=` both use it, so numbers and lists match. All counts are leads, not follow-ups.
+- `leadViewWhere` in `service.ts` defines every list. The dashboard counts and `GET /api/crm/leads?view=` both use it, so numbers and lists match. All counts are leads, not follow-ups, except the Follow Ups card.
 
 | View | Rule |
 |---|---|

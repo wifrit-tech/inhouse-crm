@@ -37,8 +37,7 @@ function Menu({ label, icon, disabled, children }: { label: string; icon: React.
   );
 }
 
-export function BatchTableToolbar<T>({ list, columns, hidden, onHidden, conditions, total, canExport, children }: {
-  list: "batches" | StudentListName;
+interface ToolbarProps<T> {
   columns: BatchColumn<T>[];
   hidden: string[];
   onHidden: (hidden: string[]) => void;
@@ -46,6 +45,16 @@ export function BatchTableToolbar<T>({ list, columns, hidden, onHidden, conditio
   total: number;
   canExport: boolean;
   children?: React.ReactNode;
+}
+
+export function BatchTableToolbar<T>({ list, ...props }: ToolbarProps<T> & { list: "batches" | StudentListName }) {
+  return <TableToolbar {...props} fileName={`batch-${list}`} exportPath={(query) => batchesApi.exportPath(list, query)} />;
+}
+
+/** Row count, column choice and export of any server-side list. */
+export function TableToolbar<T>({ fileName, exportPath, columns, hidden, onHidden, conditions, total, canExport, children }: ToolbarProps<T> & {
+  fileName: string;
+  exportPath: (query: BatchQuery) => string;
 }) {
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
@@ -55,7 +64,7 @@ export function BatchTableToolbar<T>({ list, columns, hidden, onHidden, conditio
     setExporting(true);
     try {
       const shown = optional.filter(({ key }) => !hidden.includes(key)).flatMap(({ key, exportKeys }) => exportKeys ?? [key]);
-      await saveBlob(batchesApi.exportPath(list, { ...conditions, format, columns: shown.join(",") }), `batch-${list}.${format}`);
+      await saveBlob(exportPath({ ...conditions, format, columns: shown.join(",") }), `${fileName}.${format}`);
     } catch (error) {
       toast.error("Export failed", errorText(error));
     } finally {

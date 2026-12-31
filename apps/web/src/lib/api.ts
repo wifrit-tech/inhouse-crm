@@ -335,6 +335,30 @@ export const batchesApi = {
     apiRequest(`/api/organization/students/${studentId}/batch`, { method: "PUT", body: { batchId } }),
 };
 
+const TRANSLATIONS = "/api/organization/translations";
+
+export const translationsApi = {
+  list: (query?: BatchQuery) => apiRequest(TRANSLATIONS, { query }),
+  summary: () => apiRequest(`${TRANSLATIONS}/summary`),
+  referenceData: () => apiRequest(`${TRANSLATIONS}/reference-data`),
+  detail: (applicationId: string) => apiRequest(`${TRANSLATIONS}/${applicationId}`),
+  apply: (body: { applicationIds: string[]; translatorId: string; remarks: string | null }) =>
+    apiRequest(`${TRANSLATIONS}/apply`, { method: "POST", body }),
+  receive: (applicationIds: string[]) =>
+    apiRequest(`${TRANSLATIONS}/receive`, { method: "POST", body: { applicationIds } }),
+  undo: (applicationId: string, from: "APPLIED" | "RECEIVED") =>
+    apiRequest(`${TRANSLATIONS}/${applicationId}/undo`, { method: "POST", body: { from } }),
+  /** For openBlob and saveBlob. */
+  documentPath: (applicationId: string, documentId: string) =>
+    `/api/organization/admissions/applications/${applicationId}/documents/${documentId}/file`,
+  exportPath: (query: BatchQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    return `${TRANSLATIONS}/export?${params}`;
+  },
+};
+
 export const agentsApi = {
   list: (query?: Record<string, string | number | boolean | undefined>) =>
     apiRequest("/api/organization/admissions/agents", { query }),
@@ -635,6 +659,33 @@ export const orgApi = {
     apiRequest(`/api/organization/lookups/field-bindings/${fieldKey}`, {
       method: "DELETE",
     }),
+};
+
+export const youTubersApi = {
+  states: () => apiRequest("/api/organization/youtubers/states"),
+  list: (query: { page: number; limit: number; search?: string }) =>
+    apiRequest("/api/organization/youtubers", { query }),
+  create: (body: { name: string; email: string; phone: string; stateId: string }) =>
+    apiRequest("/api/organization/youtubers", { method: "POST", body }),
+  resendInvite: (id: string) =>
+    apiRequest(`/api/organization/youtubers/${id}/resend-invite`, { method: "POST" }),
+  setActive: (id: string, active: boolean) =>
+    apiRequest(`/api/organization/youtubers/${id}/status`, { method: "PATCH", body: { active } }),
+  dashboard: () => apiRequest("/api/youtuber/me/dashboard"),
+  students: (query: { page: number; limit: number; search?: string }) => apiRequest("/api/youtuber/me/students", { query }),
+  student: (id: string) => apiRequest(`/api/youtuber/me/students/${encodeURIComponent(id)}`),
+  profile: () => apiRequest("/api/youtuber/me/profile"),
+  updateProfile: (body: { name: string; email: string; phone: string; stateId: string; currentPassword?: string }) =>
+    apiRequest("/api/youtuber/me/profile", { method: "PATCH", body }),
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    apiRequest("/api/youtuber/me/password", { method: "POST", body }),
+  photoPath: "/api/youtuber/me/photo",
+  uploadPhoto: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest("/api/youtuber/me/photo", { method: "PUT", body: fd });
+  },
+  removePhoto: () => apiRequest("/api/youtuber/me/photo", { method: "DELETE" }),
 };
 
 export const notificationsApi = {

@@ -54,6 +54,8 @@ The dashboard reads effective grants from `/api/auth/me`; each API request check
 
 After deployment, run `npm run db:deploy` to add `security:mfa` and `security:sessions` rows to `RoleGrant` for existing organizations. It uses `ON CONFLICT DO NOTHING`; it does not update existing built-in grant rows or touch `CustomRoleGrant`.
 
+`student:updates:read` was removed on 2026-12-30 because nothing used it. Saved grants may still hold it; they allow nothing, and `withoutRetiredPermissions` lets such a role still be assigned.
+
 `leads:clash-view` is shown as "Clash Leads: View". Only the Organization Admin has it by default; an admin can grant it to other roles. It never opens more leads: results are limited by both this scope and the `leads:read` scope. SAAS workspaces do not list it and cannot grant it.
 
 ## Test coverage

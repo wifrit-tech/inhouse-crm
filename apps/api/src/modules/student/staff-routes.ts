@@ -4,7 +4,10 @@ import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
+import { LEAD_MANAGER_ROLE_CODE } from "../../lib/access/lead-manager-role.js";
 import { ApiError } from "../../lib/errors.js";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import { leadScopeWhere } from "../leads/service.js";
 import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile } from "./upload.js";
 import { removeStoredFile, storeStudentFile } from "./stored-file.js";
@@ -48,36 +51,49 @@ const allowed = async (
   const a = auth(req);
   const user = await tenantPrisma.user.findFirst({
     where: { id: a.userId, organizationId: a.organizationId },
-    select: { role: true },
+    select: { role: true, customRole: { select: { code: true, active: true } } },
   });
-  if (!user || !["CRM_ORGANIZATION_ADMIN", "COUNSELLOR"].includes(user.role))
+  if (user?.role === "CRM_ORGANIZATION_ADMIN")
+    return { ...a, role: user.role as string, leadWhere: {} as Prisma.LeadWhereInput };
+  const isCounsellor = user?.role === "COUNSELLOR";
+  // Restoring stays with the admin and payment links with the assigned counsellor.
+  const isLeadManager =
+    !isCounsellor &&
+    user?.customRole?.active === true &&
+    user.customRole.code === LEAD_MANAGER_ROLE_CODE;
+  if (!isCounsellor && !isLeadManager)
     throw new ApiError(403, "FORBIDDEN", "You cannot access student records.");
-  // The grant opens the module. studentWhere still limits counsellors to assigned students.
-  if (
-    user.role === "COUNSELLOR" &&
-    (await getUserEffectivePermissionScope(
-      tenantPrisma as unknown as import("../../generated/prisma/client.js").PrismaClient,
-      a.organizationId,
-      a.userId,
-      permission,
-    )) === "NONE"
-  )
+  const scope = await getUserEffectivePermissionScope(
+    tenantPrisma as unknown as PrismaClient,
+    a.organizationId,
+    a.userId,
+    permission,
+  );
+  if (scope === "NONE")
     throw new ApiError(
       403,
       "FORBIDDEN",
       "You do not have permission to do this. Ask your organization admin for access to student records.",
     );
-  return { ...a, role: user.role };
+  // The grant opens the module. Counsellors still reach only assigned students,
+  // and Lead Managers only students whose leads they can see.
+  const leadWhere: Prisma.LeadWhereInput = isCounsellor
+    ? { assignedToId: a.userId }
+    : await leadScopeWhere(tenantPrisma as unknown as Prisma.TransactionClient, {
+        organizationId: a.organizationId,
+        userId: a.userId,
+        workspaceType: "INTERNAL",
+        scope,
+      });
+  return { ...a, role: isCounsellor ? "COUNSELLOR" : "LEAD_MANAGER", leadWhere };
 };
 const studentWhere = (
-  organizationId: string,
-  userId: string,
-  role: string,
+  a: { organizationId: string; leadWhere: Prisma.LeadWhereInput },
   id?: string,
 ) => ({
-  organizationId,
+  organizationId: a.organizationId,
   ...(id ? { id } : {}),
-  ...(role === "COUNSELLOR" ? { lead: { assignedToId: userId } } : {}),
+  ...(Object.keys(a.leadWhere).length ? { lead: a.leadWhere } : {}),
 });
 const assignedCounsellor = async (req: Request) => {
   const a = await allowed(req, "students:write");
@@ -121,7 +137,7 @@ studentStaffRouter.get(
       );
     const { search, page, pageSize } = query.data;
     const where = {
-      ...studentWhere(a.organizationId, a.userId, a.role),
+      ...studentWhere(a),
       ...(search
         ? {
             OR: [
@@ -377,12 +393,7 @@ studentStaffRouter.get(
   asyncRoute(async (req, res) => {
     const a = await allowed(req, "students:read");
     const student = await tenantPrisma.student.findFirst({
-      where: studentWhere(
-        a.organizationId,
-        a.userId,
-        a.role,
-        String(req.params.id),
-      ),
+      where: studentWhere(a, String(req.params.id)),
       select: {
         id: true,
         fullName: true,
@@ -451,11 +462,11 @@ studentStaffRouter.patch(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await allowed(req, "students:write");
-    if (a.role !== "COUNSELLOR")
+    if (a.role !== "COUNSELLOR" && a.role !== "LEAD_MANAGER")
       throw new ApiError(
         403,
         "FORBIDDEN",
-        "Only the assigned counsellor can review documents.",
+        "Only the assigned counsellor or a Lead Manager can review documents.",
       );
     const body = z
       .object({
@@ -474,12 +485,7 @@ studentStaffRouter.patch(
       );
     const result = await tenantTransaction(a.organizationId, async (tx) => {
       const student = await tx.student.findFirst({
-        where: studentWhere(
-          a.organizationId,
-          a.userId,
-          a.role,
-          String(req.params.studentId),
-        ),
+        where: studentWhere(a, String(req.params.studentId)),
         select: { id: true },
       });
       if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
@@ -539,7 +545,7 @@ studentStaffRouter.get(
         id: String(req.params.documentId),
         organizationId: a.organizationId,
         studentId,
-        student: studentWhere(a.organizationId, a.userId, a.role),
+        student: studentWhere(a),
       },
       select: {
         storageProvider: true,
@@ -576,21 +582,10 @@ studentStaffRouter.post(
   withTenant(),
   asyncRoute(async (req, res) => {
     const a = await allowed(req, "students:write");
-    if (a.role !== "COUNSELLOR" && a.role !== "CRM_ORGANIZATION_ADMIN")
-      throw new ApiError(
-        403,
-        "FORBIDDEN",
-        "You cannot upload an admission letter.",
-      );
     const upload = await parseSingleFile(req, { studentDocument: true });
     const findTarget = async (tx: Parameters<Parameters<typeof tenantTransaction>[1]>[0]) => {
       const student = await tx.student.findFirst({
-        where: studentWhere(
-          a.organizationId,
-          a.userId,
-          a.role,
-          String(req.params.studentId),
-        ),
+        where: studentWhere(a, String(req.params.studentId)),
         select: { id: true },
       });
       if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");

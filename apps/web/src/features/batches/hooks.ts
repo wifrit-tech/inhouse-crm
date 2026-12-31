@@ -26,14 +26,22 @@ export function useBatchReference(enabled = true) {
   return { reference, reload };
 }
 
-/** Filters, sorting and pages of one server-side list. Wrap `fetchPage` in useCallback. */
-export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true) {
+export const useBatchList = <T,>(fetchPage: (query: BatchQuery) => Promise<unknown>, enabled = true) =>
+  useServerList<T, FilterValues>(fetchPage, EMPTY_FILTERS, filterQuery, enabled);
+
+/** Filters, sorting and pages of one server-side list. `fetchPage` and `toQuery` must not change on every render. */
+export function useServerList<T, F extends { search: string }>(
+  fetchPage: (query: BatchQuery) => Promise<unknown>,
+  initialFilters: F,
+  toQuery: (values: F) => BatchQuery,
+  enabled = true,
+) {
   const toast = useToast();
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilterValues] = useState<FilterValues>(EMPTY_FILTERS);
-  const [search, setSearch] = useState("");
+  const [filters, setFilterValues] = useState<F>(initialFilters);
+  const [search, setSearch] = useState(initialFilters.search);
   const [sort, setSort] = useState<TableSort | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSizeValue] = useState(20);
@@ -45,11 +53,11 @@ export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknow
   }, [filters.search]);
 
   const conditions = useMemo(() => ({
-    ...filterQuery({ ...filters, search }),
+    ...toQuery({ ...filters, search }),
     ...(sort ? { sort: sort.key, order: sort.order } : {}),
     // Typing changes filters.search at once, but only the delayed search may reload the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [JSON.stringify({ ...filters, search: "" }), search, sort]);
+  }), [JSON.stringify({ ...filters, search: "" }), search, sort, toQuery]);
 
   const load = useCallback(async (run: LiveRun) => {
     if (run.kind === "load") setLoading(true);
@@ -70,7 +78,7 @@ export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknow
   }, [conditions, fetchPage, page, pageSize, toast]);
   const reload = useLiveData(load, enabled);
 
-  const setFilters = useCallback((values: FilterValues) => {
+  const setFilters = useCallback((values: F) => {
     setFilterValues(values);
     setPage(1);
   }, []);

@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Bell,
   CalendarClock,
-  CheckCircle2,
   CircleHelp,
   Inbox,
   PhoneMissed,
@@ -15,7 +14,6 @@ import {
   ThumbsDown,
   ThumbsUp,
   Users,
-  XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -23,7 +21,7 @@ import { Card, KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { leadsApi } from "@/lib/api";
-import { unwrapData } from "@/lib/api-client";
+import { unwrapData, unwrapList } from "@/lib/api-client";
 import { humanizeEnum } from "@/lib/cn";
 import {
   LEAD_SOURCES,
@@ -41,12 +39,9 @@ const VIEW_CARDS: Array<{ view: LeadViewId; hint: string; tone: CardTone; icon: 
   { view: "UNTOUCHED", hint: "No call result or note yet", tone: "amber", icon: <Inbox className={iconClass} /> },
   { view: "NOT_PICKED", hint: "Last call was not answered", tone: "amber", icon: <PhoneMissed className={iconClass} /> },
   { view: "REMINDER_TODAY", hint: "Still to do today", tone: "sky", icon: <Bell className={iconClass} /> },
-  { view: "OVERDUE", hint: "Follow-up time has passed", tone: "rose", icon: <CalendarClock className={iconClass} /> },
   { view: "INTERESTED", hint: "Status is Qualified", tone: "emerald", icon: <ThumbsUp className={iconClass} /> },
   { view: "NOT_SURE", hint: "Still deciding", tone: "amber", icon: <CircleHelp className={iconClass} /> },
   { view: "NOT_INTERESTED", hint: "Lost or invalid number", tone: "rose", icon: <ThumbsDown className={iconClass} /> },
-  { view: "REGISTERED", hint: "Active student registration", tone: "emerald", icon: <CheckCircle2 className={iconClass} /> },
-  { view: "CANCELLED", hint: "Registration was cancelled", tone: "rose", icon: <XCircle className={iconClass} /> },
   { view: "REFERRAL", hint: "Source is Referral", tone: "indigo", icon: <Share2 className={iconClass} /> },
 ];
 
@@ -161,6 +156,9 @@ const SOURCE_COLORS: Record<string, string> = {
   META_ADS: "#ee7fac",
   REFERRAL: "#008a17",
   OTHER: "#6a4ce2",
+  YOUTUBE: "#e34948",
+  INSTAGRAM: "#a8327e",
+  FACEBOOK: "#1899b0",
 };
 const SOURCE_ORDER = Object.keys(SOURCE_COLORS);
 const sourceRank = (source: string) => (SOURCE_ORDER.includes(source) ? SOURCE_ORDER.indexOf(source) : SOURCE_ORDER.length);
@@ -263,6 +261,7 @@ function SourceChart({ rows }: { rows: Array<{ source: string; label: string; co
 /** The home page of a Lead Manager. */
 export function LeadDashboardScreen() {
   const [data, setData] = useState<LeadDashboard | null>(null);
+  const [followUps, setFollowUps] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -285,6 +284,16 @@ export function LeadDashboardScreen() {
       })
       .finally(() => {
         if (current) setLoading(false);
+      });
+    // The same list as the All tab of the Follow-ups page, so the numbers match.
+    leadsApi
+      .listAllFollowUps({ page: 1, limit: 1 })
+      .then((res) => {
+        const total = unwrapList(res).meta?.total;
+        if (current) setFollowUps(total === undefined ? null : Number(total));
+      })
+      .catch(() => {
+        if (current) setFollowUps(null);
       });
     return () => {
       current = false;
@@ -346,7 +355,12 @@ export function LeadDashboardScreen() {
               tone="sky"
             />
             {VIEW_CARDS.map(({ view, ...card }) => (
-              <CountCard key={view} href={listHref({ view })} label={LEAD_VIEWS[view]} value={data.views[view]} {...card} />
+              <Fragment key={view}>
+                <CountCard href={listHref({ view })} label={LEAD_VIEWS[view]} value={data.views[view]} {...card} />
+                {view === "REMINDER_TODAY" && (
+                  <CountCard href="/follow-ups" label="Follow Ups" value={followUps ?? "—"} hint="All follow-ups" icon={<CalendarClock className={iconClass} />} tone="rose" />
+                )}
+              </Fragment>
             ))}
           </div>
 

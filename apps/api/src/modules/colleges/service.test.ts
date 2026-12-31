@@ -67,6 +67,8 @@ test("college create and update reject tenant and lifecycle fields from clients"
   assert.equal(collegeCreateSchema.safeParse({ ...valid, countryId: "" }).success, false);
   assert.equal(collegeCreateSchema.safeParse({ ...valid, countryId: null }).success, false);
   assert.equal(collegeCreateSchema.safeParse({ ...valid, organizationId: "org-b" }).success, false);
+  assert.equal(collegeCreateSchema.safeParse({ ...valid, state: "Samara Oblast", collegeType: "OTHER" }).success, true);
+  assert.equal(collegeCreateSchema.safeParse({ ...valid, collegeType: "MEDIATOR" }).success, false);
   assert.equal(collegeUpdateSchema.safeParse({ name: "Renamed" }).success, true);
   assert.equal(collegeUpdateSchema.safeParse({ countryId: "country-a" }).success, true);
   assert.equal(collegeUpdateSchema.safeParse({ isActive: true }).success, false);

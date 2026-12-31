@@ -1,6 +1,6 @@
 # Project Memory
 
-**Updated:** 2026-12-28
+**Updated:** 2026-12-31
 
 ## Stack and layout
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
@@ -22,6 +22,9 @@
 - Action buttons are shown with `can("<permission>")`, or `isOrgAdmin(session)` from `nav-access.ts` for actions the API keeps for admins. Match the API route exactly: `can()` is always true for an Organization Admin and ignores scope, but college changes need `colleges:manage` with scope `ALL`, and registering a student or setting a student password in INTERNAL needs the assigned counsellor.
 - `staff-routes.ts` requires `students:read` for counsellor reads and `students:write` for changes, on top of the assigned-lead filter. Student registration and password setting intentionally check only role and assignment. `list-counsellor-access.ts` is a read-only report of counsellors who lack either permission.
 - `useToast()` returns the same object on every render, so `load()` functions may depend on it. A message never reloads a page: each save must refresh its own list or drawer. Data screens load through `useLiveData` (`apps/web/src/lib/useLiveData.ts`), which also refreshes them every 15 seconds while the tab is visible; see `docs/features/live-refresh.md`. Never call Razorpay from a route those screens poll. `RouteGuard` sits above the pages so a restricted page never calls the API.
+
+## YouTuber logins
+- `YOUTUBER` is a built-in role for outsiders, not an employee role: it is not in `ASSIGNABLE_ROLES`, has no grants, and is left out of employee lists. `requireAuth` limits it to `/api/youtuber/*` and its own sign-in routes through `youtuber-role-boundary.ts`, whatever permissions it holds. Lead credit uses the existing `Lead.youTuberId`. See `docs/features/youtubers.md`.
 
 ## Student portal
 - The student-only portal routes live under `apps/web/src/app/student-portal`: Dashboard, Updates, Form Update, File Upload, Downloads, and Help Desk use a route-local shell. Student email is read-only; mobile updates through `PUT /api/student/me/profile`. The API response supplies existing student data plus active batch assignment and document size metadata; no database migration is needed.
@@ -85,6 +88,11 @@
 - `/api/auth/set-password` requires a valid authenticated session. In INTERNAL workspaces only the assigned COUNSELLOR may set/deliver the student password; email delivery can be requested in that same call and is successful only when SMTP accepts the student email. First login forces a new password, and temporary passwords expire after 72 hours. An encrypted copy in `StudentTemporaryPassword` lets the assigned counsellor or Organization Admin resend the same password through the route's `share` field (audited). Any new code that lets a student choose their own password must delete that row and clear `mustChangePassword`. `POST /api/auth/change-password` uses the authenticated student's own account; portal APIs remain blocked until the change succeeds. Staff login behavior is unchanged. New student `registrationId` values are short unique `REG-XXXXXXXX` values; existing values remain untouched.
 - Internal counsellor lead creation and import auto-assign to the creator with assignment history; INTERNAL round-robin targets counsellors only. SaaS assignment behavior is unchanged.
 
+## Document Translation
+- Organization Admin only, INTERNAL only. A student without a `DocumentTranslation` row is pending; the row belongs to the 1st active college application. Translators are `LookupValue` rows of the category `translator`. See `docs/features/document-translation.md`.
+- `useServerList` and `TableToolbar` in `apps/web/src/features/batches` are the generic list hook and toolbar; reuse them for new server-side lists.
+- `College.collegeType` is `SELF` (direct) or `OTHER` (mediator); null means not set.
+
 ## Clash Leads
 - INTERNAL only. `recordLeadClash` in `apps/api/src/modules/leads/clash-service.ts` is the only code that counts a blocked duplicate; manual add, CSV import and `ingestExternalLead` call it. New ways to add a lead must call it too.
 - `leads:clash-view` belongs to the `study_abroad` module in `permission-modules.ts`, which is what keeps it out of SAAS workspaces.
@@ -142,7 +150,7 @@
 - Legacy local student files remain on disk and continue to work. Production persistent-storage status is unverified; legacy local files require persistent storage and backups. The repository ignores `**/uploads/` and `.env`/`.env.*` (except `.env.example`).
 
 ## Student registration cancellation
-- Staff Students access is INTERNAL-only: organization admins view the full tenant; counsellors are scoped to students whose lead is assigned to them. Cancellation uses the same scope; restoration is admin-only.
+- Staff Students access is INTERNAL-only: organization admins view the full tenant; counsellors are scoped to students whose lead is assigned to them; Lead Managers reach the students of leads they can see, with `students:read` to view and `students:write` to cancel, review documents and upload admission letters. Cancellation uses the same scope; restoration is admin-only.
 - Staff Students list supports backend name/phone/registration ID search and pagination, returns registration `Student.createdAt`, linked Lead course, and status; the UI formats registration date/time in IST. Detail and document preview recheck the current assignment, so reassignment transfers access. Student portal routing remains separate.
 - `Student.cancelledAt`, `cancelledById`, and `cancelReason` use a composite same-organization User FK and all-or-none database check. Migration `20261217180000_student_registration_cancellation` was applied to local `crm_dev` on 2026-12-17; no database reset was used.
 - A verified REGISTRATION payment blocks cancellation. Cancellation does not delete student, document, payment, or membership rows. Only an ACTIVE same-organization STUDENT account is disabled; restore consults the cancellation audit metadata before re-enabling it. Auth/session blocking and UI/re-registration guards remain staged for later approved steps.

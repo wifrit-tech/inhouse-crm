@@ -78,6 +78,8 @@ test("Admission role boundary rejects non-admission modules and assignment/admin
     ["GET", "/api/organization/lookups"],
     ["PUT", "/api/organization/students/student-a/batch"],
     ["GET", "/api/organization/batches/permission-history"],
+    ["GET", "/api/organization/translations"],
+    ["POST", "/api/organization/translations/apply"],
     ["GET", "/api/organization/batches/batch-a"],
     ["GET", "/api/organization/batches/students/student-a"],
     ["GET", "/api/organization/batches/students/student-a/files/letter"],

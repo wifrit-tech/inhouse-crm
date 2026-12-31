@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { AnimatedOverlay } from "./AnimatedOverlay";
 
 interface ModalProps {
   open: boolean;
@@ -46,7 +47,8 @@ export function Modal({
   if (!open) return null;
 
   return (
-    <div
+    <AnimatedOverlay
+      hiddenPanel={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
@@ -83,6 +85,6 @@ export function Modal({
           </div>
         )}
       </div>
-    </div>
+    </AnimatedOverlay>
   );
 }

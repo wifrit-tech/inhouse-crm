@@ -30,6 +30,11 @@ const users = {
   paymentsOnly: user(orgA, "COUNSELLOR", ["payments:verify"]),
   mfaOnly: user(orgA, "COUNSELLOR", ["security:mfa"]),
   accounts: user(orgA, "ACCOUNTS", ["students:read", "students:write"]),
+  leadManager: user(orgA, "SALES_REPRESENTATIVE", ["students:read", "students:write"]),
+  leadManagerReader: user(orgA, "SALES_REPRESENTATIVE", ["students:read"]),
+  leadManagerWithoutGrant: user(orgA, "SALES_REPRESENTATIVE"),
+  otherRole: user(orgA, "SALES_REPRESENTATIVE", ["students:read", "students:write"]),
+  foreignLeadManager: user(orgB, "SALES_REPRESENTATIVE", ["students:read", "students:write"]),
   foreignAdmin: user(orgB, "CRM_ORGANIZATION_ADMIN"),
   foreignCounsellor: user(orgB, "COUNSELLOR", ["students:read", "students:write"]),
 };
@@ -94,7 +99,7 @@ after(async () => {
   for (const organizationId of [orgA, orgB])
     await inOrg(organizationId, async (tx) => {
       const where = { organizationId };
-      for (const model of ["auditLog", "student", "lead", "branch", "userPermission", "refreshToken", "user"])
+      for (const model of ["auditLog", "student", "lead", "branch", "userPermission", "refreshToken", "user", "customRole"])
         await tx[model].deleteMany({ where: model === "refreshToken" ? { user: where } : where });
       await tx.organization.deleteMany({ where: { id: organizationId } });
     });
@@ -108,9 +113,10 @@ test("counsellor student access follows permissions and lead assignment", async 
     await inOrg(organizationId, async (tx) => {
       await tx.organization.create({ data: { id: organizationId, name: organizationId, slug: `staff-access-${organizationId}`, workspaceType: "SAAS" } });
       const members = Object.entries(users).filter(([, member]) => member.organizationId === organizationId);
+      const leadManagerRole = await tx.customRole.create({ data: { organizationId, name: "Lead Manager", code: "lead_manager" } });
       for (const [name, member] of members) {
         const familyId = randomUUID();
-        await tx.user.create({ data: { id: member.id, organizationId, email: `${member.id}@test.invalid`, name, role: member.role, status: "ACTIVE", mustChangePassword: false } });
+        await tx.user.create({ data: { id: member.id, organizationId, email: `${member.id}@test.invalid`, name, role: member.role, status: "ACTIVE", mustChangePassword: false, ...(/leadManager/i.test(name) ? { customRoleId: leadManagerRole.id } : {}) } });
         await tx.refreshToken.create({ data: { id: randomUUID(), userId: member.id, familyId, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) } });
         tokens.set(name as Who, accessToken({ userId: member.id, organizationId, role: member.role as never, sessionId: familyId }));
       }
@@ -187,8 +193,34 @@ test("counsellor student access follows permissions and lead assignment", async 
     assert.equal((await studentsApi("accounts")).status, 403);
   });
 
+  await t.test("a Lead Manager views every student with students:read and changes them only with students:write", async () => {
+    const path = `/${students.none}`;
+    const review = { decision: "VERIFIED" };
+    for (const who of ["leadManager", "leadManagerReader"] as const) {
+      assert.deepEqual(await listedIds(who), Object.values(students).sort());
+      assert.equal((await studentsApi(who, path)).status, 200);
+      assert.equal((await studentsApi(who, `${path}/documents/any/file`)).status, 404, "passes the access check");
+      // These stay with the admin and the assigned counsellor, whatever the grant.
+      assert.equal((await studentsApi(who, `${path}/restore-registration`, "POST")).status, 403);
+      assert.equal((await studentsApi(who, `${path}/payment-links`, "POST", { amount: 100 })).status, 403);
+      assert.equal((await studentsApi(who, "/countries")).status, 403);
+    }
+    assert.equal((await studentsApi("leadManagerReader", `${path}/cancel-registration`, "POST", { reason: "Test" })).status, 403);
+    assert.equal((await studentsApi("leadManagerReader", `${path}/documents/any/review`, "PATCH", review)).status, 403);
+    assert.equal((await studentsApi("leadManagerReader", `${path}/admission-letter`, "POST")).status, 403);
+
+    assert.deepEqual(await errorOf(await studentsApi("leadManager", `${path}/documents/any/review`, "PATCH", review)), { status: 404, message: "Document not found." });
+    assert.notEqual((await studentsApi("leadManager", `${path}/admission-letter`, "POST")).status, 403, "reaches the upload check");
+    assert.equal((await studentsApi("leadManager", `${path}/cancel-registration`, "POST", { reason: "Test" })).status, 200);
+
+    for (const who of ["leadManagerWithoutGrant", "otherRole"] as const)
+      for (const target of ["", path]) assert.equal((await studentsApi(who, target)).status, 403, `${who} ${target}`);
+    assert.equal((await studentsApi("otherRole", `${path}/cancel-registration`, "POST", { reason: "Test" })).status, 403);
+    assert.equal((await studentsApi("foreignLeadManager", `${path}/cancel-registration`, "POST", { reason: "Test" })).status, 404);
+  });
+
   await t.test("another organization sees none of these students", async () => {
-    for (const who of ["foreignAdmin", "foreignCounsellor"] as const) {
+    for (const who of ["foreignAdmin", "foreignCounsellor", "foreignLeadManager"] as const) {
       assert.deepEqual(await listedIds(who), []);
       assert.equal((await studentsApi(who, `/${students.reader}`)).status, 404);
     }

@@ -3,10 +3,10 @@ import { ASSIGNABLE_ROLES } from "@crm/shared";
 import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 
-export const employeeDirectoryRoleSchema = z.enum([
-  "CRM_ORGANIZATION_ADMIN",
-  ...ASSIGNABLE_ROLES,
-]);
+/** Everyone who counts as an employee. Student and YouTuber logins do not. */
+export const EMPLOYEE_ROLES = ["CRM_ORGANIZATION_ADMIN", ...ASSIGNABLE_ROLES] as const;
+
+export const employeeDirectoryRoleSchema = z.enum(EMPLOYEE_ROLES);
 
 export const employeeDirectoryStatusSchema = z.enum([
   "INVITED",
@@ -65,8 +65,7 @@ export const buildEmployeeDirectoryWhere = (
   filters: EmployeeDirectoryQuery,
 ) => ({
   organizationId,
-  // Student login accounts are not employees.
-  role: { not: "STUDENT" as const },
+  role: { in: [...EMPLOYEE_ROLES] },
   studentProfile: { is: null },
   ...(filters.role ? { role: filters.role } : {}),
   ...(filters.status ? { status: filters.status } : {}),

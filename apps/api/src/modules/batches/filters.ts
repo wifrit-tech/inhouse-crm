@@ -2,13 +2,13 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 
 /** Several IDs arrive as one comma-separated value. */
-const idList = z
+export const idList = z
   .string()
   .trim()
   .transform((value) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))])
   .pipe(z.array(z.string().max(128)).max(200))
   .optional();
-const day = z.string().date().optional();
+export const day = z.string().date().optional();
 const filterFields = {
   search: z.string().trim().max(100).optional(),
   batchIds: idList,
@@ -51,15 +51,15 @@ export type BatchFilters = Omit<BatchListQuery, "page" | "pageSize">;
 /** Timestamps are stored in UTC. Staff work in India, so whole days are counted in IST. */
 export const istDay = (column: Prisma.Sql) => Prisma.sql`(${column} + interval '330 minutes')::date`;
 
-const contains = (column: Prisma.Sql, search: string) =>
+export const contains = (column: Prisma.Sql, search: string) =>
   Prisma.sql`strpos(lower(coalesce(${column}, '')), ${search.toLowerCase()}) > 0`;
-const oneOf = (column: Prisma.Sql, values: readonly string[] | undefined) =>
+export const oneOf = (column: Prisma.Sql, values: readonly string[] | undefined) =>
   values?.length ? [Prisma.sql`${column} IN (${Prisma.join([...values])})`] : [];
-const between = (column: Prisma.Sql, from: string | undefined, to: string | undefined) => [
+export const between = (column: Prisma.Sql, from: string | undefined, to: string | undefined) => [
   ...(from ? [Prisma.sql`${column} >= ${from}::date`] : []),
   ...(to ? [Prisma.sql`${column} <= ${to}::date`] : []),
 ];
-const isTrue = (condition: Prisma.Sql, wanted: boolean) =>
+export const isTrue = (condition: Prisma.Sql, wanted: boolean) =>
   wanted ? condition : Prisma.sql`(${condition}) IS NOT TRUE`;
 
 /** The three steps that decide which list a student is on. Aliases match the FROM clause in student-list.ts. */
@@ -117,7 +117,7 @@ export const batchConditions = (f: BatchFilters): Prisma.Sql[] => [
 ];
 
 /** Sorting accepts only the listed columns. Anything else falls back to the default order. */
-export const orderBy = (columns: Readonly<Record<string, Prisma.Sql[]>>, f: BatchFilters, fallback: Prisma.Sql) => {
+export const orderBy = (columns: Readonly<Record<string, Prisma.Sql[]>>, f: Pick<BatchFilters, "sort" | "order">, fallback: Prisma.Sql) => {
   const chosen = f.sort && Object.hasOwn(columns, f.sort) ? columns[f.sort]! : undefined;
   if (!chosen) return fallback;
   const direction = f.order === "desc" ? Prisma.sql`DESC NULLS LAST` : Prisma.sql`ASC NULLS LAST`;
