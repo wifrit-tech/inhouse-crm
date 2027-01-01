@@ -5,6 +5,7 @@ import { withTenant } from "../../middleware/with-tenant.js";
 import { sendResponse } from "../../lib/response.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { sendStoredFile } from "../student/stored-file.js";
+import { layoutMeta } from "../layouts/view.js";
 import { getOnlinePaymentDetails } from "./online-details.js";
 import { parseSingleFile } from "../student/upload.js";
 import { attemptQuerySchema, listPaymentAttempts } from "./attempt-list.js";
@@ -52,6 +53,7 @@ paymentsRouter.get(
         typeof req.query.status === "string" ? req.query.status : undefined,
         )).map(({ proofFileKey, ...payment }) => ({ ...payment, hasProof: Boolean(proofFileKey) })),
         canDecide: await canDecidePayments(actor(req)),
+        ...(await layoutMeta(req, "payments")),
       },
     ),
   ),

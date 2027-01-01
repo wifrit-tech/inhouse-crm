@@ -39,6 +39,7 @@ export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknow
   const toast = useToast();
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
+  const [layout, setLayout] = useState<unknown>();
   const [loading, setLoading] = useState(true);
   const [filters, setFilterValues] = useState<FilterValues>(start?.filters ?? EMPTY_FILTERS);
   const [search, setSearch] = useState(start?.filters.search ?? "");
@@ -67,6 +68,7 @@ export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknow
       const count = Number(list.meta?.total ?? list.items.length);
       setRows(list.items);
       setTotal(count);
+      setLayout(list.meta?.layout);
       // The last row of the last page may have been removed.
       setPage((current) => Math.min(current, Math.max(1, Math.ceil(count / pageSize))));
     } catch (error) {
@@ -92,7 +94,7 @@ export function useBatchList<T>(fetchPage: (query: BatchQuery) => Promise<unknow
     setPage(1);
   }, []);
 
-  return { rows, total, loading, filters, setFilters, sort, toggleSort, page, setPage, pageSize, setPageSize, conditions, reload };
+  return { rows, total, layout, loading, filters, setFilters, sort, toggleSort, page, setPage, pageSize, setPageSize, conditions, reload };
 }
 
 /** Ticked rows, kept while the user moves between pages. */

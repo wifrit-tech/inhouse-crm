@@ -49,6 +49,8 @@ The status, source, purpose, follow-up type, call result and lead response lists
 ### Custom fields (2027-01-01, INTERNAL workspaces only)
 The lead form and the lead details also show the fields of Settings > Custom Fields. Values are sent as `customFields`. A required one stops only the Save of the form, never calls, follow-ups, bulk changes, assignment, import or website leads. They are not in the CSV import, the exports or the reports. See [Custom fields](custom-fields.md).
 
+The columns of the lead list can be chosen on Settings > Layouts, also custom fields. The reply then has `meta.layout` and `customValues`. The CSV export does not change. See [Layouts](layouts.md).
+
 The same page can rename the form's own fields and hide State, Course / Program, Campaign, Area / City and Pincode. Only the lead form and the lead details change, and the details still show a hidden field that has a value. Editing a lead keeps the values of hidden fields, and the CSV import and website leads still save them.
 
 ### CSV import format (2026-12-12)
@@ -219,6 +221,7 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2027-01-01: Columns of the lead list from Settings > Layouts (INTERNAL). Migration `20270101180000_page_layouts`.
 - 2027-01-01: Custom fields in the lead form and details (INTERNAL). Migration `20270101100000_custom_fields`.
 - 2027-01-01: The form's own fields can be renamed, and five of them hidden (INTERNAL). Migration `20270101140000_built_in_field_settings`.
 - 2026-12-31: Lead dropdowns use the options of Settings > Dropdowns (INTERNAL). No migration.

@@ -379,6 +379,7 @@ model Organization {
   customFields                          CustomField[]
   customFieldValues                     CustomFieldValue[]
   builtInFieldSettings                  BuiltInFieldSetting[]
+  pageLayouts                           PageLayout[]
 
   @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
 }
@@ -589,6 +590,7 @@ model User {
   consultancyRemarks                        ConsultancyRemark[]                   @relation("ConsultancyRemarkCreator")
   refundDecisions                           StudentRefund[]                       @relation("StudentRefundDecidedBy")
   recordedRefunds                           StudentRefund[]                       @relation("StudentRefundRecordedBy")
+  publishedPageLayouts                      PageLayout[]                          @relation("PageLayoutPublisher")
 
   @@unique([id, organizationId])
   @@unique([organizationId, employeeNumber])
@@ -2532,6 +2534,27 @@ model BuiltInFieldSetting {
 
   @@unique([organizationId, form, fieldKey])
   @@unique([organizationId, form, nameKey])
+}
+
+/// Which columns a list page shows, and in which order. INTERNAL workspaces only. A reset empties the row instead of deleting it.
+model PageLayout {
+  id             String       @id @default(cuid())
+  organizationId String
+  /// The key in PAGE_LAYOUTS (packages/shared/src/layouts.ts).
+  page           String       @db.VarChar(40)
+  /// Lists of {key, shown}.
+  draft          Json?
+  published      Json?
+  /// Grows with every change, so a page that was opened earlier cannot overwrite a newer one.
+  version        Int          @default(0)
+  publishedAt    DateTime?
+  publishedById  String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  publishedBy    User?        @relation("PageLayoutPublisher", fields: [publishedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, page])
 }
 
 /// A field an administrator added to a form. INTERNAL workspaces only.

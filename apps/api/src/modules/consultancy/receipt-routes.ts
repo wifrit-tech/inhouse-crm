@@ -4,6 +4,7 @@ import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { asyncRoute } from "../admissions/route-support.js";
 import { pageMeta, parseQuery } from "../batches/student-routes.js";
+import { layoutMeta } from "../layouts/view.js";
 import { RECEIPT_PERMISSIONS } from "../payments/service.js";
 import { sendStoredFile } from "../student/stored-file.js";
 import { consultancyUser } from "./access.js";
@@ -17,7 +18,7 @@ export const addReceiptRoutes = (router: Router) => {
   router.get("/receipts", page, asyncRoute(async (req, res) => {
     const user = await consultancyUser(req), query = parseQuery(receiptListSchema, req);
     const { rows, total } = await listReceipts(user, query);
-    sendResponse(res, 200, "Receipts retrieved.", rows, pageMeta(total, query));
+    sendResponse(res, 200, "Receipts retrieved.", rows, { ...pageMeta(total, query), ...(await layoutMeta(req, "student-receipts")) });
   }));
 
   router.get("/receipts/summary", page, asyncRoute(async (req, res) => {

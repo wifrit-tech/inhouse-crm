@@ -21,7 +21,7 @@ INTERNAL workspaces only, with the permission for the whole organization. A perm
 | `dropdowns:edit` | Renaming, reordering, switching on and off |
 | `dropdowns:delete` | Deleting an added option that nothing uses |
 
-The Organization Admin has all of them. Nobody else has any until the Organization Admin gives them. Accounts with the ADMISSION role are refused by `admission-role-boundary.ts` even with the permission. `custom-fields:*` opens [Custom fields](custom-fields.md). `layouts:*` and `permissions:*` exist already but open nothing before their phase.
+The Organization Admin has all of them. Nobody else has any until the Organization Admin gives them. Accounts with the ADMISSION role are refused by `admission-role-boundary.ts` even with the permission. `custom-fields:*` opens [Custom fields](custom-fields.md) and `layouts:*` opens [Layouts](layouts.md). `permissions:*` exist already but open nothing before their phase.
 
 ## 3. Endpoints
 All under `/api/organization/dropdowns`. `:key` is a key of `DROPDOWNS`, such as `lead-source`. Every change returns the whole dropdown.

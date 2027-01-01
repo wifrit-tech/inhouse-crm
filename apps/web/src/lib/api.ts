@@ -3,6 +3,7 @@
 import { apiRequest } from "./api-client";
 import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
 import type { BuiltInFieldInput, FieldInput, FieldValues } from "@/features/custom-fields/types";
+import type { LayoutPageKey, SavedColumn } from "@/features/layouts/types";
 
 export type LeadReportQuery = Record<string, string | number | undefined>;
 
@@ -690,6 +691,20 @@ export const customFieldsApi = {
     apiRequest(`${CUSTOM_FIELDS}/${form}/built-in/${key}`, { method: "DELETE" }),
   restoreBuiltIn: (form: string, key: string) =>
     apiRequest(`${CUSTOM_FIELDS}/${form}/built-in/${key}/restore`, { method: "POST" }),
+};
+
+const LAYOUTS = "/api/organization/layouts";
+/** Each change answers with the changed page. `version` is the one the layout was read with. */
+export const layoutsApi = {
+  list: () => apiRequest(LAYOUTS),
+  saveDraft: (page: LayoutPageKey, columns: SavedColumn[], version: number) =>
+    apiRequest(`${LAYOUTS}/${page}/draft`, { method: "PUT", body: { columns, version } }),
+  discardDraft: (page: LayoutPageKey, version: number) =>
+    apiRequest(`${LAYOUTS}/${page}/draft/discard`, { method: "POST", body: { version } }),
+  publish: (page: LayoutPageKey, version: number) =>
+    apiRequest(`${LAYOUTS}/${page}/publish`, { method: "POST", body: { version } }),
+  reset: (page: LayoutPageKey, version: number) =>
+    apiRequest(`${LAYOUTS}/${page}/reset`, { method: "POST", body: { version } }),
 };
 
 export const notificationsApi = {

@@ -11,6 +11,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/components/ui/ToastProvider";
 import { calendarDay, errorText, momentDay } from "@/features/batches/types";
 import { money } from "@/features/payments/registration/registration-payment";
+import { useLayout } from "@/features/layouts/useLayout";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
@@ -41,6 +42,8 @@ export function StudentReceiptsList() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [rows, setRows] = useState<StudentReceipt[]>([]);
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, bar: previewBar } = useLayout("student-receipts", listLayout);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState<ReceiptSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,6 +63,7 @@ export function StudentReceiptsList() {
       if (!run.isCurrent()) return;
       const { items, meta } = unwrapList<StudentReceipt>(list), count = Number(meta?.total ?? items.length);
       setRows(items);
+      setListLayout(meta?.layout);
       setTotal(count);
       setSummary(unwrapData<ReceiptSummary>(totals));
       // The last row of the last page may have been decided.
@@ -81,6 +85,7 @@ export function StudentReceiptsList() {
 
   return (
     <>
+      {previewBar}
       <PageHeader title="Student Receipts" subtitle="Receipts that students sent for money paid without the payment gateway. A receipt counts as paid only after it is verified." />
       <StatusCards
         className="sm:grid-cols-2 lg:grid-cols-4"
@@ -95,7 +100,7 @@ export function StudentReceiptsList() {
       />
       <div className="mb-4 max-w-md"><Input label="Search" aria-label="Search" placeholder="Student name, student ID, mobile or UTR" maxLength={100} value={typed} onChange={(event) => setTyped(event.target.value)} /></div>
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={rows}
         rowKey={({ id }) => id}
         loading={loading}

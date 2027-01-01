@@ -16,6 +16,7 @@ import { ApplicationDrawer } from "@/features/admissions/ApplicationDrawer";
 import { collegeIdForSlug, collegeSlugs } from "@/features/admissions/college-slugs";
 import { OfficerNames } from "@/features/admissions/OfficerNames";
 import { filterChoices, optionOf } from "@/features/dropdowns/options";
+import { useLayout } from "@/features/layouts/useLayout";
 import type { AdmissionApplication, CollegeRecord, FormOption } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
@@ -30,6 +31,8 @@ function ApplicationsContent() {
   const params = useSearchParams();
   const [rows, setRows] = useState<AdmissionApplication[]>([]);
   const [names, setNames] = useState<{ statuses?: FormOption[]; examStatuses?: FormOption[] }>({});
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, query: layoutQuery, bar: previewBar } = useLayout("applications", listLayout);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -89,18 +92,20 @@ function ApplicationsContent() {
         status: statusFilter || undefined,
         page: 1,
         pageSize: 30,
+        ...layoutQuery,
       });
       if (!run.isCurrent()) return;
       const list = unwrapList<AdmissionApplication>(res);
       setRows(list.items);
       setNames(list.meta ?? {});
+      setListLayout(list.meta?.layout);
     } catch (err) {
       if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load applications", err instanceof Error ? err.message : "Error");
     } finally {
       if (run.isCurrent()) setLoading(false);
     }
-  }, [collegeId, search, statusFilter, toast]);
+  }, [collegeId, layoutQuery, search, statusFilter, toast]);
 
   const reload = useLiveData(load, !collegeSlug || Boolean(colleges));
 
@@ -136,6 +141,7 @@ function ApplicationsContent() {
 
   return (
     <AppShell>
+      {previewBar}
       <PageHeader
         title="Admission Applications"
         subtitle="Choose View Details to open an application."
@@ -163,7 +169,7 @@ function ApplicationsContent() {
       </div>
 
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}

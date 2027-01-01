@@ -240,11 +240,15 @@ export const exportList = async <Row>(
     read: (slice: Slice) => Promise<{ rows: Row[]; total: number }>;
   },
   format: ExportFormat,
+  /** What the user's own column menu shows. */
   wanted?: readonly string[],
+  /** What the published layout hides for everybody. */
+  hidden: readonly string[] = [],
 ) => {
-  const shown = wanted?.length
-    ? columns.filter(({ key }) => wanted.includes(key))
-    : columns;
+  const shown = columns.filter(
+    ({ key }) =>
+      !hidden.includes(key) && (!wanted?.length || wanted.includes(key)),
+  );
   if (!shown.length)
     throw new ApiError(
       400,
@@ -277,6 +281,7 @@ export const exportConsultancyStudents = (
   filters: StudentFilters,
   format: ExportFormat,
   wanted?: readonly string[],
+  hidden?: readonly string[],
 ) =>
   exportList(
     {
@@ -287,6 +292,7 @@ export const exportConsultancyStudents = (
     },
     format,
     wanted,
+    hidden,
   );
 
 export const exportReceivables = (
@@ -294,6 +300,7 @@ export const exportReceivables = (
   filters: StudentFilters,
   format: ExportFormat,
   wanted?: readonly string[],
+  hidden?: readonly string[],
 ) =>
   exportList(
     {
@@ -304,6 +311,7 @@ export const exportReceivables = (
     },
     format,
     wanted,
+    hidden,
   );
 
 export const exportCancelledStudents = (
@@ -311,6 +319,7 @@ export const exportCancelledStudents = (
   filters: StudentFilters,
   format: ExportFormat,
   wanted?: readonly string[],
+  hidden?: readonly string[],
 ) =>
   exportList(
     {
@@ -321,4 +330,5 @@ export const exportCancelledStudents = (
     },
     format,
     wanted,
+    hidden,
   );

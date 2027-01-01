@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { useLayout } from "@/features/layouts/useLayout";
 import { Badge, OptionBadge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Input";
@@ -60,6 +61,8 @@ function LeadsContent() {
   const canAssign = can("leads:assign");
 
   const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, query: layoutQuery, bar: previewBar } = useLayout("leads", listLayout);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(params.get("search") || "");
@@ -131,12 +134,14 @@ function LeadsContent() {
           page,
           limit: pageSize,
           ...listQuery,
+          ...layoutQuery,
         }),
         leadsApi.stats().catch(() => null),
       ]);
       if (!run.isCurrent()) return;
       const parsed = unwrapList<LeadRecord>(listRes);
       setLeads(parsed.items);
+      setListLayout(parsed.meta?.layout);
       const count = Number(parsed.meta?.total ?? 0);
       setTotal(count);
       // Bulk changes can shrink the list, so never stay on an empty last page.
@@ -152,7 +157,7 @@ function LeadsContent() {
     } finally {
       if (run.isCurrent()) setLoading(false);
     }
-  }, [page, pageSize, listQuery, toast]);
+  }, [page, pageSize, listQuery, layoutQuery, toast]);
 
   // The checkboxes only cover the rows on screen, so a new page starts with none selected.
   const goToPage = (next: number) => {
@@ -272,6 +277,7 @@ function LeadsContent() {
 
   return (
     <AppShell>
+      {previewBar}
       <PageHeader
         title="Leads & Follow-ups"
         subtitle="Track student inquiries, assign counsellors, import CSV lists, and convert leads."
@@ -398,7 +404,7 @@ function LeadsContent() {
       </div>
 
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={leads}
         rowKey={(r) => r.id}
         loading={loading}

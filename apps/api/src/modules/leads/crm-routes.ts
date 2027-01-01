@@ -20,6 +20,7 @@ import {
 } from "@crm/shared";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { withListLayout } from "../layouts/view.js";
 import {
   assertMarkLostPermission,
   hasLeadPermission,
@@ -291,9 +292,14 @@ crmLeadRouter.get(
   "/",
   withLeadPermission("leads:read"),
   asyncRoute(async (req, res) => {
-    const query = parse(listLeadsQuerySchema, req.query);
-    const result = await service.listLeads(actor(req), query);
-    res.status(200).json(leadListResponse(result));
+    const user = actor(req);
+    // Only INTERNAL workspaces can preview a layout. Elsewhere the strict lead filters refuse the word.
+    const { layout: _layout, ...filters } = req.query;
+    const query = parse(listLeadsQuerySchema, user.workspaceType === "INTERNAL" ? filters : req.query);
+    const result = await service.listLeads(user, query);
+    const { rows, meta } = await withListLayout(req, "leads", result.items);
+    const response = leadListResponse({ ...result, items: rows });
+    res.status(200).json({ ...response, meta: { ...response.meta, ...meta } });
   }),
 );
 

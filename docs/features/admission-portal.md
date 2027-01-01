@@ -136,3 +136,4 @@ History foreign keys use `ON DELETE RESTRICT`, so deleting an application/employ
 - 2026-12-28: Shared unassigned applications between eligible officers, showed contact details and officer names, and moved to readable addresses. Tests: `shared-applications.integration.test.ts`.
 - 2027-01-01: Added the tab Additional Details for custom fields, and its route for Admission staff.
 - 2027-01-01: The form's own fields can be renamed, and three of them hidden. Migration `20270101140000_built_in_field_settings`.
+- 2027-01-01: The columns of `/admissions/applications` and `/admissions/exam-interview` can be chosen on Settings > Layouts. `GET .../applications` takes `view` and `layout`, and the rows stay the same. The portal's own lists do not change. See [Layouts](layouts.md).

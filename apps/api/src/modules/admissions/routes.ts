@@ -29,6 +29,7 @@ import { registerAdmissionApplicationMutationRoutes } from "./application-mutati
 import { admissionEmployee, asyncRoute, organizationAdmin } from "./route-support.js";
 import { readBuiltInFields } from "../custom-fields/built-in.js";
 import { listFormOptions } from "../dropdowns/options.js";
+import { withListLayout } from "../layouts/view.js";
 import { canViewHivReports, exceptRestricted } from "../documents/access.js";
 import { reviewMoved } from "../documents/history.js";
 
@@ -55,6 +56,8 @@ const listQuery = z
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
   })
   .strict();
+/** `view` names the page that asks, and `layout` is its preview. Neither changes which applications are listed. */
+const applicationListQuery = listQuery.extend({ view: z.literal("exam-interview").optional(), layout: z.literal("draft").optional() });
 admissionRouter.get(
   "/me",
   withTenant("applications:read"),
@@ -245,28 +248,31 @@ admissionRouter.get(
   withTenant("applications:read"),
   asyncRoute(async (req, res) => {
     const a = await admissionEmployee(req);
-    const parsed = listQuery.safeParse(req.query);
+    const parsed = applicationListQuery.safeParse(req.query);
     if (!parsed.success)
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
         "Provide valid admission filters.",
       );
+    const { view, layout: _layout, ...filters } = parsed.data;
     const data = await listAdmissionApplications({
-      ...parsed.data,
-      statusCode: parsed.data.status,
-      examStatusCode: parsed.data.examStatus,
+      ...filters,
+      statusCode: filters.status,
+      examStatusCode: filters.examStatus,
       organizationId: a.organizationId,
       userId: a.userId,
       isAdmin: a.isAdmin,
       canAssign: a.canAssign,
     });
-    sendResponse(res, 200, "Admission applications retrieved.", data.rows, {
+    const { rows, meta } = await withListLayout(req, view ?? "applications", data.rows);
+    sendResponse(res, 200, "Admission applications retrieved.", rows, {
       ...(await listStatuses(a.organizationId)),
-      page: parsed.data.page,
-      pageSize: parsed.data.pageSize,
+      page: filters.page,
+      pageSize: filters.pageSize,
       total: data.total,
-      totalPages: Math.ceil(data.total / parsed.data.pageSize),
+      totalPages: Math.ceil(data.total / filters.pageSize),
+      ...meta,
     });
   }),
 );

@@ -203,9 +203,15 @@
 - The enum columns (`Lead.lifecycleStatus`, `purpose`, `source`, `ConsultancyEntry.mode`) stay the value all logic reads. An added option "works like" a built-in one: save the built-in code in the enum and the option ID in `statusOptionId`, `purposeOptionId`, `sourceId` or `modeOptionId`. Empty means the built-in option. Leads do this through `chooseLeadOption` in `modules/leads/lead-options.ts`. Code that changes `lifecycleStatus` must also clear `statusOptionId`.
 - "Works like" is `worksLike`, not `LookupValue.behavior` or `systemKey`, which document types and statuses use.
 - `lead.status`, `lead.purpose`, `payment.mode`, `lead.follow_up_type`, `lead.call_outcome` and `lead.response` are hidden from `/api/organization/lookups`.
-- The 12 permissions in `CONFIGURATION_PERMISSIONS` belong to the Organization Admin by default. Only `dropdowns:*` and `custom-fields:*` open something so far.
+- The 12 permissions in `CONFIGURATION_PERMISSIONS` belong to the Organization Admin by default. Only `permissions:*` opens nothing so far.
 - `20261231230000_dropdown_options` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-31, not to the live database. Apply it there before deploying the code. `rollback.sql` in its folder undoes it. `20261231220000_exam_interview_options` is still pending on `crm_permissions_test`.
 - `20261231235000_admission_option_names` (normal names for the exam, invitation, visa and ticket statuses) was applied to the same two local databases on 2026-12-31, not to the live database.
+
+## Layouts (phase 5 of 6, since 2027-01-01)
+- INTERNAL only. `PageLayout` has one row for each organization and list page, with a draft, a published layout and a growing version. Without a published layout nothing changes. See `docs/features/layouts.md`.
+- A new column on one of the ten list pages must also be added to `PAGE_LAYOUTS` in `packages/shared/src/layouts.ts`.
+- Hiding a column is not a permission: the API still sends the data. A layout that is missing, damaged or unreadable means the original columns, never an error.
+- Lists add their layout with `layoutMeta` or `withListLayout` from `modules/layouts/view.ts`, after their own permission checks. Custom fields are in no export.
 
 ## Custom fields (phase 4 of 6, since 2027-01-01)
 - INTERNAL only. Rules, API and database access: `docs/features/custom-fields.md`. Other modules read and save values only through `modules/custom-fields/values.ts`.

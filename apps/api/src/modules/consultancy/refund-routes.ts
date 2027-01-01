@@ -5,6 +5,7 @@ import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { asyncRoute } from "../admissions/route-support.js";
 import { pageMeta, parseQuery } from "../batches/student-routes.js";
+import { layoutMeta } from "../layouts/view.js";
 import { sendStoredFile } from "../student/stored-file.js";
 import { MAX_PAYMENT_PROOF_BYTES, parseSingleFile } from "../student/upload.js";
 import { consultancyUser } from "./access.js";
@@ -30,7 +31,7 @@ export const addRefundRoutes = (router: Router) => {
   router.get("/refunds", page, asyncRoute(async (req, res) => {
     const user = await consultancyUser(req), query = parseQuery(refundListSchema, req);
     const { rows, total } = await listRefunds(user, query);
-    sendResponse(res, 200, "Refunds retrieved.", rows, pageMeta(total, query));
+    sendResponse(res, 200, "Refunds retrieved.", rows, { ...pageMeta(total, query), ...(await layoutMeta(req, "refunds")) });
   }));
 
   router.get("/refunds/summary", page, asyncRoute(async (req, res) => {

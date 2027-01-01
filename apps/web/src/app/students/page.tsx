@@ -13,6 +13,7 @@ import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/components/AuthProvider";
 import { DocumentBadge } from "@/features/documents/VerificationBadge";
+import { useLayout } from "@/features/layouts/useLayout";
 import { PaymentLinkPanel } from "@/features/payments/PaymentLinkPanel";
 import { studentsApi } from "@/lib/api";
 import { ApiError, openBlob, unwrapData, unwrapList } from "@/lib/api-client";
@@ -35,6 +36,8 @@ export default function StudentsStaffPage() {
   const isCounsellor = session?.user?.role === "COUNSELLOR" && can("students:write");
   const canWrite = isAdmin || isCounsellor;
   const [rows, setRows] = useState<StudentDetail[]>([]);
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, bar: previewBar } = useLayout("students", listLayout);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [active, setActive] = useState<StudentDetail | null>(null);
@@ -58,7 +61,10 @@ export default function StudentsStaffPage() {
     if (run.kind === "load") setLoading(true);
     try {
       const res = await studentsApi.listStaff({ search: search.trim() || undefined, page: 1, pageSize: 40 });
-      if (run.isCurrent()) setRows(unwrapList<StudentDetail>(res).items);
+      if (!run.isCurrent()) return;
+      const list = unwrapList<StudentDetail>(res);
+      setRows(list.items);
+      setListLayout(list.meta?.layout);
     } catch (err) {
       if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Failed to load students", err instanceof Error ? err.message : "Error");
@@ -200,6 +206,7 @@ export default function StudentsStaffPage() {
 
   return (
     <AppShell>
+      {previewBar}
       <PageHeader
         title="Student Records"
         subtitle="Review registered student files, documents, admission letters, and registration status."
@@ -231,7 +238,7 @@ export default function StudentsStaffPage() {
       </div>
 
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}

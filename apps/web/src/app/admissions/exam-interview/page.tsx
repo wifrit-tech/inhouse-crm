@@ -13,6 +13,7 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { ExamInterviewForm } from "@/features/admissions/ExamInterviewForm";
 import { OfficerNames } from "@/features/admissions/OfficerNames";
 import { optionOf } from "@/features/dropdowns/options";
+import { useLayout } from "@/features/layouts/useLayout";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
@@ -25,6 +26,8 @@ export default function ExamInterviewPage() {
   const toast = useToast();
   const [rows, setRows] = useState<AdmissionApplication[]>([]);
   const [names, setNames] = useState<{ statuses?: FormOption[]; examStatuses?: FormOption[] }>({});
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, query: layoutQuery, bar: previewBar } = useLayout("exam-interview", listLayout);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [typed, setTyped] = useState("");
@@ -45,11 +48,12 @@ export default function ExamInterviewPage() {
   const load = useCallback(async (run: LiveRun) => {
     if (run.kind === "load") setLoading(true);
     try {
-      const list = unwrapList<AdmissionApplication>(await admissionsApi.applications({ status: "APPLIED", search: search || undefined, page, pageSize }));
+      const list = unwrapList<AdmissionApplication>(await admissionsApi.applications({ view: "exam-interview", status: "APPLIED", search: search || undefined, page, pageSize, ...layoutQuery }));
       if (!run.isCurrent()) return;
       const count = Number(list.meta?.total ?? list.items.length);
       setRows(list.items);
       setNames(list.meta ?? {});
+      setListLayout(list.meta?.layout);
       setTotal(count);
       // The last row of the last page may have left the list.
       setPage((current) => Math.min(current, Math.max(1, Math.ceil(count / pageSize))));
@@ -59,7 +63,7 @@ export default function ExamInterviewPage() {
     } finally {
       if (run.isCurrent()) setLoading(false);
     }
-  }, [page, pageSize, search, toast]);
+  }, [layoutQuery, page, pageSize, search, toast]);
   const reload = useLiveData(load);
 
   const close = useCallback(() => {
@@ -104,6 +108,7 @@ export default function ExamInterviewPage() {
 
   return (
     <AppShell>
+      {previewBar}
       <PageHeader title="Exam / Interview" subtitle="Applications with the status Applied. Choose Edit to enter the exam or interview." />
 
       <div className="mb-4 flex flex-wrap items-center gap-2.5 rounded-card border border-borderline bg-white p-3 shadow-card">
@@ -122,7 +127,7 @@ export default function ExamInterviewPage() {
       </div>
 
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={rows}
         rowKey={(r) => r.id}
         loading={loading}

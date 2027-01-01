@@ -11,6 +11,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
 import { BatchTableToolbar, type BatchColumn } from "@/features/batches/BatchTableToolbar";
 import { numberColumn } from "@/features/batches/columns";
+import { useLayout } from "@/features/layouts/useLayout";
 import { calendarDay } from "@/features/batches/types";
 import { canUseConsultancy } from "@/lib/nav-access";
 import { personColumns, text } from "./columns";
@@ -31,13 +32,15 @@ export function FeesReceivableList() {
   const canSeeStatement = canUseConsultancy(auth, "consultancy:statement");
   const { draft, setDraft, applied, apply, reference, summary, list, exportConditions } =
     useConsultancyList<Receivable, ReceivableSummary>(consultancyApi.receivables, consultancyApi.receivableSummary);
-  const [hidden, setHidden] = useState<string[]>([]);
+  const { arrange, bar: previewBar } = useLayout("fees-receivable", list.layout);
+  /** What this user switched off. A column the layout hides is not in `columns` at all. */
+  const [switchedOff, setHidden] = useState<string[]>([]);
   const [shown, setShown] = useState<Receivable | null>(null);
   const close = useCallback(() => setShown(null), []);
   const [managing, setManaging] = useState(false);
   const closeLedgers = useCallback(() => setManaging(false), []);
 
-  const columns: BatchColumn<Receivable>[] = [
+  const columns = arrange<BatchColumn<Receivable>>([
     numberColumn(list.page, list.pageSize),
     personColumns.branch,
     personColumns.counsellor,
@@ -95,10 +98,12 @@ export function FeesReceivableList() {
           ),
         }]
       : []),
-  ];
+  ]);
+  const hidden = switchedOff.filter((key) => columns.some((column) => column.key === key));
 
   return (
     <>
+      {previewBar}
       <PageHeader
         title="Consultancy Fees Receivable"
         subtitle="Active students whose total consultancy fee was added. Paid includes the registration fee."

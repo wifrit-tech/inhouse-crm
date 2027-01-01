@@ -23,6 +23,7 @@ import {
 import { readRegistrationFee, toPublicFee } from "../payments/registration-fee.js";
 import { batchAdmin } from "../batches/routes.js";
 import { canViewHivReports, exceptRestricted } from "../documents/access.js";
+import { layoutMeta } from "../layouts/view.js";
 import { reviewMoved } from "../documents/history.js";
 import { setStudentBatch, studentBatchSchema } from "../batches/service.js";
 import {
@@ -164,6 +165,7 @@ studentStaffRouter.get(
       ...student,
       status: cancelledAt ? "Cancelled" : "Active",
     }));
+    const layout = await layoutMeta(req, "students");
     res
       .status(200)
       .json({
@@ -176,6 +178,7 @@ studentStaffRouter.get(
           pageSize,
           total,
           totalPages: Math.ceil(total / pageSize),
+          ...layout,
         },
       });
   }),

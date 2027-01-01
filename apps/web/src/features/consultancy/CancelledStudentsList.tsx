@@ -10,6 +10,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
 import { BatchTableToolbar, type BatchColumn } from "@/features/batches/BatchTableToolbar";
 import { numberColumn } from "@/features/batches/columns";
+import { useLayout } from "@/features/layouts/useLayout";
 import { momentDay } from "@/features/batches/types";
 import { cn } from "@/lib/cn";
 import { canUseConsultancy } from "@/lib/nav-access";
@@ -39,9 +40,11 @@ export function CancelledStudentsList() {
   const auth = useAuth(), router = useRouter();
   const { draft, setDraft, applied, apply, reference, summary, list, exportConditions } =
     useConsultancyList<CancelledStudent, CancelledSummary>(consultancyApi.cancelled, consultancyApi.cancelledSummary);
-  const [hidden, setHidden] = useState<string[]>([]);
+  const { arrange, bar: previewBar } = useLayout("cancelled-students", list.layout);
+  /** What this user switched off. A column the layout hides is not in `columns` at all. */
+  const [switchedOff, setHidden] = useState<string[]>([]);
 
-  const columns: BatchColumn<CancelledStudent>[] = [
+  const columns = arrange<BatchColumn<CancelledStudent>>([
     numberColumn(list.page, list.pageSize),
     ...COLUMNS,
     ...(canUseConsultancy(auth, "consultancy:statement")
@@ -53,10 +56,12 @@ export function CancelledStudentsList() {
         }]
       : []),
     ...MORE_COLUMNS,
-  ];
+  ]);
+  const hidden = switchedOff.filter((key) => columns.some((column) => column.key === key));
 
   return (
     <>
+      {previewBar}
       <PageHeader title="Cancelled Students" subtitle="Students cancelled after registration, with the amounts at that time. Payments stay on record, and no more fees can be collected." />
       <StudentFilters values={draft} onChange={setDraft} onApply={apply} reference={reference} status={STATUS} />
       <StatusCards

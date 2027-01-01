@@ -4,6 +4,7 @@ import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { asyncRoute } from "../admissions/route-support.js";
 import { pageMeta, parseQuery } from "../batches/student-routes.js";
+import { hiddenExportColumns, layoutMeta } from "../layouts/view.js";
 import { consultancyUser } from "./access.js";
 import { cancelledSummary, listCancelledStudents } from "./cancelled-list.js";
 import { exportCancelledStudents, exportConsultancyStudents, exportReceivables } from "./export.js";
@@ -30,7 +31,7 @@ consultancyRouter.get(
     const user = await consultancyUser(req);
     const query = parseQuery(studentQueries.list, req);
     const { rows, total } = await listConsultancyStudents(user, query, { limit: query.pageSize, offset: (query.page - 1) * query.pageSize });
-    sendResponse(res, 200, "Students retrieved.", rows, pageMeta(total, query));
+    sendResponse(res, 200, "Students retrieved.", rows, { ...pageMeta(total, query), ...(await layoutMeta(req, "student-consultancy")) });
   }),
 );
 
@@ -58,7 +59,7 @@ consultancyRouter.get(
   asyncRoute(async (req, res) => {
     const user = await consultancyUser(req, "consultancy:export");
     const { format, columns, ...filters } = parseQuery(studentQueries.export, req);
-    sendFile(res, await exportConsultancyStudents(user, filters, format, columns));
+    sendFile(res, await exportConsultancyStudents(user, filters, format, columns, await hiddenExportColumns(req, "student-consultancy")));
   }),
 );
 
@@ -69,7 +70,7 @@ consultancyRouter.get(
     const user = await consultancyUser(req);
     const query = parseQuery(receivableQueries.list, req);
     const { rows, total } = await listReceivables(user, query, { limit: query.pageSize, offset: (query.page - 1) * query.pageSize });
-    sendResponse(res, 200, "Fees receivable retrieved.", rows, pageMeta(total, query));
+    sendResponse(res, 200, "Fees receivable retrieved.", rows, { ...pageMeta(total, query), ...(await layoutMeta(req, "fees-receivable")) });
   }),
 );
 
@@ -88,7 +89,7 @@ consultancyRouter.get(
   asyncRoute(async (req, res) => {
     const user = await consultancyUser(req, "consultancy:export");
     const { format, columns, ...filters } = parseQuery(receivableQueries.export, req);
-    sendFile(res, await exportReceivables(user, filters, format, columns));
+    sendFile(res, await exportReceivables(user, filters, format, columns, await hiddenExportColumns(req, "fees-receivable")));
   }),
 );
 
@@ -99,7 +100,7 @@ consultancyRouter.get(
     const user = await consultancyUser(req);
     const query = parseQuery(cancelledQueries.list, req);
     const { rows, total } = await listCancelledStudents(user, query, { limit: query.pageSize, offset: (query.page - 1) * query.pageSize });
-    sendResponse(res, 200, "Cancelled students retrieved.", rows, pageMeta(total, query));
+    sendResponse(res, 200, "Cancelled students retrieved.", rows, { ...pageMeta(total, query), ...(await layoutMeta(req, "cancelled-students")) });
   }),
 );
 
@@ -118,7 +119,7 @@ consultancyRouter.get(
   asyncRoute(async (req, res) => {
     const user = await consultancyUser(req, "consultancy:export");
     const { format, columns, ...filters } = parseQuery(cancelledQueries.export, req);
-    sendFile(res, await exportCancelledStudents(user, filters, format, columns));
+    sendFile(res, await exportCancelledStudents(user, filters, format, columns, await hiddenExportColumns(req, "cancelled-students")));
   }),
 );
 

@@ -10,6 +10,7 @@ import { DataTable } from "@/components/ui/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
 import { BatchTableToolbar, type BatchColumn } from "@/features/batches/BatchTableToolbar";
 import { numberColumn } from "@/features/batches/columns";
+import { useLayout } from "@/features/layouts/useLayout";
 import { canUseConsultancy } from "@/lib/nav-access";
 import { personColumns, text } from "./columns";
 import { FeeModal } from "./FeeModal";
@@ -34,12 +35,14 @@ export function StudentConsultancyList() {
   const canRemark = canUseConsultancy(auth, "consultancy:remarks");
   const { draft, setDraft, applied, apply, reference, summary, reloadSummary, list, exportConditions } =
     useConsultancyList<ConsultancyStudent, StudentSummary>(consultancyApi.students, consultancyApi.studentSummary);
-  const [hidden, setHidden] = useState<string[]>([]);
+  const { arrange, bar: previewBar } = useLayout("student-consultancy", list.layout);
+  /** What this user switched off. A column the layout hides is not in `columns` at all. */
+  const [switchedOff, setHidden] = useState<string[]>([]);
   const [popup, setPopup] = useState<{ kind: "fee" | "remarks"; student: ConsultancyStudent } | null>(null);
 
   const close = useCallback(() => setPopup(null), []);
 
-  const columns: BatchColumn<ConsultancyStudent>[] = [
+  const columns = arrange<BatchColumn<ConsultancyStudent>>([
     numberColumn(list.page, list.pageSize),
     ...COLUMNS,
     ...(canEditFee || canRemark
@@ -63,10 +66,12 @@ export function StudentConsultancyList() {
           ),
         }]
       : []),
-  ];
+  ]);
+  const hidden = switchedOff.filter((key) => columns.some((column) => column.key === key));
 
   return (
     <>
+      {previewBar}
       <PageHeader title="All Student Consultancy List" subtitle="Every registered student. Add or change the total consultancy fee here." />
       <StudentFilters values={draft} onChange={setDraft} onApply={apply} reference={reference} status={STATUS} />
       <StatusCards

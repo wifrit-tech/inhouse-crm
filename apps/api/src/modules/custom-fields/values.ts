@@ -46,6 +46,21 @@ export const readAnswers = async (tx: Tx, organizationId: string, record: FieldR
   return fields.map((field) => ({ ...field, value: values.get(field.id) ?? null }));
 };
 
+/** The saved values of some fields for the rows of a list: record ID, then field ID. One query for the whole page. */
+export const readListValues = async (tx: Tx, organizationId: string, form: "LEAD" | "APPLICATION", recordIds: string[], fieldIds: string[]) => {
+  const values = new Map<string, Record<string, string>>();
+  if (!recordIds.length || !fieldIds.length) return values;
+  const rows = await tx.customFieldValue.findMany({
+    where: { organizationId, fieldId: { in: fieldIds }, ...(form === "LEAD" ? { leadId: { in: recordIds } } : { applicationId: { in: recordIds } }) },
+    select: { leadId: true, applicationId: true, fieldId: true, value: true },
+  });
+  for (const { leadId, applicationId, fieldId, value } of rows) {
+    const recordId = (form === "LEAD" ? leadId : applicationId)!;
+    values.set(recordId, { ...values.get(recordId), [fieldId]: value });
+  }
+  return values;
+};
+
 /** What was entered with each payment, also in fields that are hidden now, because a payment never changes. */
 export const readPaymentAnswers = async (tx: Tx, organizationId: string, studentId: string): Promise<Map<string, FieldAnswer[]>> => {
   const rows = await tx.customFieldValue.findMany({

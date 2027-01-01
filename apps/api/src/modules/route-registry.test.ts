@@ -93,6 +93,7 @@ const { documentRouter } = await import("./documents/routes.js");
 const { admissionCellRouter } = await import("./admission-cell/routes.js");
 const { dropdownRouter } = await import("./dropdowns/routes.js");
 const { customFieldRouter } = await import("./custom-fields/routes.js");
+const { layoutRouter } = await import("./layouts/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -117,6 +118,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     admissionCellRouter,
     dropdownRouter,
     customFieldRouter,
+    layoutRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -529,6 +531,19 @@ test("the custom fields expose only their approved routes", () => {
       "POST /api/organization/custom-fields/:form/fields",
       "POST /api/organization/custom-fields/:form/fields/:fieldId/restore",
       "PUT /api/organization/custom-fields/:form/order",
+    ],
+  );
+});
+
+test("the layout routes stay together", () => {
+  assert.deepEqual(
+    routeRegistry(layoutRouter as unknown as RouterLike, "/api/organization/layouts"),
+    [
+      "GET /api/organization/layouts",
+      "POST /api/organization/layouts/:page/draft/discard",
+      "POST /api/organization/layouts/:page/publish",
+      "POST /api/organization/layouts/:page/reset",
+      "PUT /api/organization/layouts/:page/draft",
     ],
   );
 });

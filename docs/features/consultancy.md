@@ -204,6 +204,9 @@ Refunds:
 - A double click saves once. If somebody else acted first, the popup reloads (`DECISION_CHANGED`, `EXTRA_CHANGED`, `ALREADY_RECORDED`).
 - The student sees the status, and the date, UTR and proof of a refund. Remarks, notes and names are only for staff.
 
+### Columns of the lists
+Settings > Layouts sets which columns Student Consultancy List, Fees Receivable, Student Receipts, Refunds and Cancelled Students show for everybody, and in which order. The Columns menu of a page still works on top of it, for one person. The three exports leave out the columns that were hidden there. Custom fields are in no list and no export here. See [Layouts](layouts.md).
+
 ### Custom fields
 The payment form also shows the fields of Settings > Custom Fields. They are saved with the payment and shown on the Statement, also after the field was deleted, and never on the printed receipt. Reversing a payment and changing a cheque status never depend on them. See [Custom fields](custom-fields.md).
 
@@ -316,6 +319,7 @@ By hand, as an Organization Admin:
 33. Try a refund above the extra amount, and the UTR of the original payment: both are refused.
 
 ## 9. Change history
+- 2027-01-01: Columns of the five lists from Settings > Layouts. Migration `20270101180000_page_layouts`.
 - 2027-01-01: Added custom fields to the payment form and the Statement. Migration `20270101100000_custom_fields`.
 - 2027-01-01: The payment form's own fields can be renamed, and two of them hidden. Migration `20270101140000_built_in_field_settings`.
 - 2026-12-31: Added payment modes from Settings > Dropdowns, and lists show the current name of a lead source. No migration.

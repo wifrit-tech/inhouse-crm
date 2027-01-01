@@ -11,6 +11,7 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useLayout } from "@/features/layouts/useLayout";
 import { OnlinePaymentDetails, canViewOnlineDetails } from "@/features/payments/OnlinePaymentDetails";
 import { VerifyPaymentModal } from "@/features/payments/VerifyPaymentModal";
 import { paymentsApi } from "@/lib/api";
@@ -27,6 +28,8 @@ export default function PaymentsPage() {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [canDecide, setCanDecide] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [listLayout, setListLayout] = useState<unknown>();
+  const { arrange, bar: previewBar } = useLayout("payments", listLayout);
   const [loading, setLoading] = useState(true);
 
   const [active, setActive] = useState<PaymentRecord | null>(null);
@@ -40,9 +43,10 @@ export default function PaymentsPage() {
         paymentsApi.counts().catch(() => null),
       ]);
       if (!run.isCurrent()) return;
-      const data = unwrapData<{ payments?: PaymentRecord[]; canDecide?: boolean } | PaymentRecord[]>(listRes);
+      const data = unwrapData<{ payments?: PaymentRecord[]; canDecide?: boolean; layout?: unknown } | PaymentRecord[]>(listRes);
       const list = Array.isArray(data) ? data : data?.payments || [];
       setPayments(list);
+      setListLayout(Array.isArray(data) ? undefined : data?.layout);
       setCanDecide(Array.isArray(data) ? false : Boolean(data?.canDecide));
       if (countRes) setCounts(unwrapData<Record<string, number>>(countRes) || {});
     } catch (err) {
@@ -93,6 +97,7 @@ export default function PaymentsPage() {
 
   return (
     <AppShell>
+      {previewBar}
       <PageHeader
         title="Payments & Verification Queue"
         subtitle="Inspect submitted bank transfer receipts and approve or reject with remarks."
@@ -117,7 +122,7 @@ export default function PaymentsPage() {
       />
 
       <DataTable
-        columns={columns}
+        columns={arrange(columns)}
         rows={payments}
         rowKey={(r) => r.id}
         loading={loading}

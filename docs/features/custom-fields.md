@@ -64,6 +64,7 @@ Replies contain `customFields` only when the form has fields.
 - **College choice:** a student cannot leave a college while its application has a filled field, also a hidden one. A field that was filled and then emptied locks nothing.
 - Replacing a college keeps the values on the old application. The new one starts empty.
 - The Statement keeps showing payment values of deleted fields.
+- **As columns:** lead and application fields can be turned on as columns on Settings > Layouts. Before that they are in no list. See [Layouts](layouts.md).
 - A card number is refused in the fields of a card payment.
 - Changes of a form's fields wait for saves of that form, and the other way round.
 
@@ -121,3 +122,4 @@ Each change writes an `AuditLog` entry in the same transaction: `custom_field.ad
 ## 11. Change history
 - 2027-01-01: Added.
 - 2027-01-01: Added renaming and hiding of the CRM's own fields (phase 4B). Migration `20270101140000_built_in_field_settings`.
+- 2027-01-01: Lead and application fields can be columns of the lists (phase 5).

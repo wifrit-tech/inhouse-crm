@@ -136,6 +136,11 @@ const STAFF_PAGES: Record<string, PageRule> = {
     internalOnly: true,
     wholeOrganization: true,
   },
+  "/settings/layouts": {
+    permissions: ["layouts:edit", "layouts:publish"],
+    internalOnly: true,
+    wholeOrganization: true,
+  },
   "/settings/security": { permissions: ["security:mfa", "security:sessions"] },
   "/platform": { roles: [ORG_ADMIN] },
 };
@@ -297,6 +302,8 @@ export function permissionLabel(permission: string): string {
   if (dropdownLabel) return `Dropdowns: ${dropdownLabel}`;
   const customFieldLabel = CUSTOM_FIELD_PERMISSION_LABELS[permission];
   if (customFieldLabel) return `Custom Fields: ${customFieldLabel}`;
+  if (permission === "layouts:edit") return "Layouts: Edit";
+  if (permission === "layouts:publish") return "Layouts: Publish";
   const consultancyLabel = CONSULTANCY_PERMISSION_LABELS[permission];
   if (consultancyLabel) return `Consultancy: ${consultancyLabel}`;
   const batchLabel = BATCH_PERMISSION_LABELS[permission];
@@ -332,5 +339,8 @@ export function canOpenPath(access: Access, path: string): boolean {
       : allPermissions.every(access.can))
   )
     return false;
-  return !permissions || hasAnyPermission(access, permissions);
+  if (!permissions) return true;
+  return wholeOrganization
+    ? permissions.some((permission) => canUseForAll(access, permission))
+    : hasAnyPermission(access, permissions);
 }
