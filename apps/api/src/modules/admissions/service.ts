@@ -5,6 +5,7 @@ import { findChosenOption, optionSelect, ruleCode, viewOption, withOption, withS
 import { assignApplicationSlugs } from "./application-slug.js";
 import { calendarDay, visaCountdown } from "./visa-validity.js";
 import { istDay, type CustomFieldAnswers } from "@crm/shared";
+import { hiddenBuiltInFields } from "../custom-fields/built-in.js";
 import { readAnswers, saveAnswers, type ValueActor } from "../custom-fields/values.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
@@ -651,11 +652,14 @@ export const updateApplicationExam = async (input: {
   const examType = input.examTypeId ? await findChosenOption(tx, input.organizationId, "exam-type", { id: input.examTypeId }, application.examTypeId) : null;
   const examMode = input.examModeId ? await findChosenOption(tx, input.organizationId, "exam-mode", { id: input.examModeId }, application.examModeId) : null;
   if ((input.examTypeId && !examType) || (input.examModeId && !examMode)) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid exam type and mode.");
-  const data = { examTypeId: input.examTypeId ?? null, examAt: input.examAt ?? null, examModeId: input.examModeId ?? null, examStatusId: status.id, examResult: input.examResult ?? null, remarks: input.remarks ?? application.remarks };
+  // A form without the field cannot know its value, so a hidden result stays.
+  const keepsResult = !input.examResult && (await hiddenBuiltInFields(tx, input.organizationId, "APPLICATION")).has("examResult");
+  const examResult = keepsResult ? application.examResult : input.examResult ?? null;
+  const data = { examTypeId: input.examTypeId ?? null, examAt: input.examAt ?? null, examModeId: input.examModeId ?? null, examStatusId: status.id, examResult, remarks: input.remarks ?? application.remarks };
   await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data });
   const date = input.examAt ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(input.examAt) : "Not set";
   const time = input.examAt ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", timeStyle: "short" }).format(input.examAt) : "Not set";
-  const studentMessage = `Application to ${application.college.name}: ${examType?.label ?? "Exam/interview type not set"}, ${date} at ${time} IST, ${examMode?.label ?? "mode not set"}, result ${input.examResult?.trim() || "Not set"} (${status.label}).`;
+  const studentMessage = `Application to ${application.college.name}: ${examType?.label ?? "Exam/interview type not set"}, ${date} at ${time} IST, ${examMode?.label ?? "mode not set"}, result ${examResult?.trim() || "Not set"} (${status.label}).`;
   await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: "EXAM_UPDATED", previousValue: application.examStatus?.code ?? null, newValue: status.code, studentMessage, internalRemarks: input.remarks ?? null } });
   await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.exam_updated", recordType: "CollegeApplication", recordId: application.id, metadata: { examStatus: status.code } } });
   const recipients = await tx.collegeApplication.findFirst({ where: { id: application.id, organizationId: input.organizationId }, select: { student: { select: { userId: true, lead: { select: { assignedToId: true } } } } } });
@@ -710,14 +714,16 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
     const status = await findChosenOption(tx, input.organizationId, `${input.kind}-status`, { code: input.statusCode }, application[`${input.kind}StatusId`]);
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
     const visaDates = input.kind === "visa" ? visaEntryDate(application, ruleCode(status)!, input.receivedOn) : {};
+    // While the field is hidden, an empty date comes from a form that does not show it. The saved one stays.
+    const entryDate = input.entryDate === null && (await hiddenBuiltInFields(tx, input.organizationId, "APPLICATION")).has("invitationEntryDate") ? undefined : input.entryDate;
     await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: {
       ...applicationTravelStatusData(input.kind, status.id),
       // Undefined leaves the stored value as it is.
       ...(input.kind === "invitation"
-        ? { invitationEntryDate: input.entryDate ? new Date(input.entryDate) : input.entryDate }
+        ? { invitationEntryDate: entryDate ? new Date(entryDate) : entryDate }
         : visaDates),
     } });
-    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code, ...(input.entryDate === undefined ? {} : { entryDate: input.entryDate }), ...(visaDates.visaReceivedOn ? { receivedOn: calendarDay(visaDates.visaReceivedOn) } : {}) } } });
+    await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: `admission.${input.kind}_status_updated`, recordType: "CollegeApplication", recordId: application.id, metadata: { status: status.code, ...(entryDate === undefined ? {} : { entryDate }), ...(visaDates.visaReceivedOn ? { receivedOn: calendarDay(visaDates.visaReceivedOn) } : {}) } } });
     const message = `${input.kind === "visa" ? "Visa" : "Invitation"} status for ${application.college.name}: ${status.label}.`;
     await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: `${input.kind.toUpperCase()}_UPDATED`, newValue: status.code, studentMessage: message } });
     const recipients = [application.student.userId, application.student.lead?.assignedToId].filter((id): id is string => Boolean(id));

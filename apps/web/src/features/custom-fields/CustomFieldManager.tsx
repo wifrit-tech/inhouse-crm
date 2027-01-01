@@ -14,8 +14,10 @@ import { cn } from "@/lib/cn";
 import { canUseForAll } from "@/lib/nav-access";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 import { forgetLeadOptions } from "@/features/leads/leadOptions";
+import { BuiltInFieldList } from "./BuiltInFieldList";
+import { BuiltInFieldModal } from "./BuiltInFieldModal";
 import { FieldModal } from "./FieldModal";
-import { FIELD_TYPES, requiredWarning, type CustomFieldFormData, type ManagedField } from "./types";
+import { FIELD_TYPES, requiredWarning, type CustomFieldFormData, type ManagedBuiltInField, type ManagedField } from "./types";
 
 const WHERE: Record<string, string> = {
   lead: "These fields show in the lead form and in the lead's details.",
@@ -36,6 +38,7 @@ export function CustomFieldManager() {
   const [key, setKey] = useState("lead");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<ManagedField | "new" | null>(null);
+  const [editingBuiltIn, setEditingBuiltIn] = useState<ManagedBuiltInField | null>(null);
   const canAdd = canUseForAll(auth, "custom-fields:add"), canEdit = canUseForAll(auth, "custom-fields:edit"), canDelete = canUseForAll(auth, "custom-fields:delete");
 
   const load = useCallback(async (run: LiveRun) => {
@@ -136,6 +139,25 @@ export function CustomFieldManager() {
             ))}
           </ul>
         </Card>
+      )}
+
+      <BuiltInFieldList
+        fields={form.builtInFields}
+        busy={busy}
+        canEdit={canEdit}
+        canHide={canDelete}
+        onEdit={setEditingBuiltIn}
+        onHide={(field) => void change(() => customFieldsApi.hideBuiltIn(key, field.key), "Field hidden. Its saved values are kept.")}
+        onRestore={(field) => void change(() => customFieldsApi.restoreBuiltIn(key, field.key), "Field restored")}
+      />
+
+      {editingBuiltIn && (
+        <BuiltInFieldModal
+          key={editingBuiltIn.key}
+          field={editingBuiltIn}
+          onClose={() => setEditingBuiltIn(null)}
+          onSave={(input) => save(() => customFieldsApi.changeBuiltIn(key, editingBuiltIn.key, input), "Field saved")}
+        />
       )}
 
       {editing && (

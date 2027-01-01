@@ -8,6 +8,7 @@ import { MultiSelect } from "@/components/ui/MultiSelect";
 import { useToast } from "@/components/ui/ToastProvider";
 import { errorText } from "@/features/batches/types";
 import { formChoices, ruleCodeOf } from "@/features/dropdowns/options";
+import { builtInFields } from "@/features/custom-fields/builtInFields";
 import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
 import { missingFields, type FieldValues } from "@/features/custom-fields/types";
 import { ApiError, unwrapData } from "@/lib/api-client";
@@ -40,23 +41,23 @@ const modeOf = (values: Values, data: PaymentFormData) => ruleCodeOf(data.modes,
 
 /** Refuses what the server would refuse too, so the user sees it beside the field. */
 const findProblems = (values: Values, files: File[], data: PaymentFormData, open: string): Partial<Record<Key | "files", string>> => {
-  const amount = values.amount.trim(), mode = modeOf(values, data);
-  const missing = (key: Key, message: string) => (values[key].trim() ? undefined : message);
+  const amount = values.amount.trim(), mode = modeOf(values, data), own = builtInFields(data.builtInFields);
+  const missing = (key: Key, message: string) => (values[key].trim() ? undefined : own.missing(key, message));
   const all: Partial<Record<Key | "files", string>> = {
-    paidAt: !values.paidAt ? "Choose the payment date and time." : values.paidAt > data.now && values.paidAt > nowInIndia() ? "The payment date and time cannot be in the future." : undefined,
-    amount: !/^\d{1,8}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 ? "Enter an amount above zero, with at most 2 decimals."
-      : paise(amount) > paise(open) ? `This is more than the ${rupees(open)} that can be collected now.` : undefined,
+    paidAt: !values.paidAt ? own.missing("paidAt", "Choose the payment date and time.") : values.paidAt > data.now && values.paidAt > nowInIndia() ? own.problem("paidAt", "The payment date and time cannot be in the future.") : undefined,
+    amount: !/^\d{1,8}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 ? own.problem("amount", "Enter an amount above zero, with at most 2 decimals.")
+      : paise(amount) > paise(open) ? own.problem("amount", `This is more than the ${rupees(open)} that can be collected now.`) : undefined,
     ledgerId: data.ledgers.some(({ id }) => id === values.ledgerId) ? undefined
-      : data.ledgers.length ? "Choose the account that received the money." : "There is no active ledger. Add one in Manage Ledgers on the Fees Receivable page.",
-    mode: mode ? undefined : "Choose the payment mode.",
+      : data.ledgers.length ? own.missing("ledgerId", "Choose the account that received the money.") : "There is no active ledger. Add one in Manage Ledgers on the Fees Receivable page.",
+    mode: mode ? undefined : own.missing("mode", "Choose the payment mode."),
     receivedBy: missing("receivedBy", "Enter who took the payment."),
     narration: missing("narration", "Enter the narration."),
     utr: missing("utr", "Enter the UTR number."),
     senderName: missing("senderName", "Enter the sender's name."),
     cardType: missing("cardType", "Choose the card type."),
-    cardLast4: /^\d{4}$/.test(values.cardLast4.trim()) ? undefined : "Enter only the last 4 digits.",
-    approvalNumber: /^[A-Za-z0-9]{1,12}$/.test(values.approvalNumber.trim()) ? undefined : "Enter the approval number from the slip.",
-    chequeNumber: /^\d{4,12}$/.test(values.chequeNumber.trim()) ? undefined : "Enter the cheque number, 4 to 12 digits.",
+    cardLast4: /^\d{4}$/.test(values.cardLast4.trim()) ? undefined : own.problem("cardLast4", "Enter only the last 4 digits."),
+    approvalNumber: /^[A-Za-z0-9]{1,12}$/.test(values.approvalNumber.trim()) ? undefined : own.problem("approvalNumber", "Enter the approval number from the slip."),
+    chequeNumber: /^\d{4,12}$/.test(values.chequeNumber.trim()) ? undefined : own.problem("chequeNumber", "Enter the cheque number, 4 to 12 digits."),
     chequeDate: missing("chequeDate", "Choose the date on the cheque."),
     chequeBank: missing("chequeBank", "Enter the bank of the cheque."),
     files: mode && mode !== "CASH" && !files.length ? `Add the ${FILE_NAMES[mode].toLowerCase()}.` : undefined,
@@ -98,7 +99,8 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
   const shown = submitted ? problems : {};
   const extraFields = data.customFields ?? [], missing = missingFields(extraFields, extra);
   // The bank may still refuse a cheque, so a concession waits until it is cleared.
-  const concessionAllowed = canGiveConcession && mode !== "CHEQUE";
+  const own = builtInFields(data.builtInFields);
+  const concessionAllowed = canGiveConcession && mode !== "CHEQUE" && !own.isHidden("concession");
   const rest = problems.amount ? null : String((paise(open) - paise(values.amount)) / 100);
 
   const addFiles = (chosen: File[]) => {
@@ -133,29 +135,33 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
     }
   };
 
-  const field = (key: Key, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> & { hint?: string } = {}) => (
-    <Input label={label} aria-label={label} required value={values[key]} error={shown[key]} onChange={(event) => set(key)(event.target.value)} {...extra} />
-  );
+  const field = (key: Key, original: string, { hint, ...extra }: React.InputHTMLAttributes<HTMLInputElement> & { hint?: string } = {}) => {
+    const label = key === "amount" ? `${own.name(key, original)} (₹)` : own.name(key, original);
+    return <Input label={label} aria-label={label} required value={values[key]} error={shown[key]} onChange={(event) => set(key)(event.target.value)} hint={own.hint(key, hint)} {...extra} />;
+  };
+  const feeName = own.name("feeName", "Fee Name"), modeName = own.name("mode", "Select Mode"), cardType = own.name("cardType", "Card Type"), narration = own.name("narration", "Narration");
 
   return (
     <form noValidate onSubmit={save} className="space-y-5 p-4 sm:p-5">
       <section className="rounded-lg border border-borderline">
         <h3 className="rounded-t-lg border-b border-borderline bg-brand-soft/60 px-4 py-2 text-sm font-semibold text-brand">Consultancy Fee Pay</h3>
         <div className="grid gap-4 p-4 sm:grid-cols-2">
-          <Select label="Fee Name" aria-label="Fee Name" value={data.feeName} options={[{ value: data.feeName, label: data.feeName }]} onChange={() => undefined} />
+          {!own.isHidden("feeName") && <Select label={feeName} aria-label={feeName} hint={own.hint("feeName")} value={data.feeName} options={[{ value: data.feeName, label: data.feeName }]} onChange={() => undefined} />}
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-ink">Current Due Amount</span>
+            <span className="text-xs font-medium text-ink">{own.name("dues", "Current Due Amount")}</span>
             <span className="flex h-9 items-center rounded-lg bg-subtle px-3 text-sm font-semibold tabular-nums text-ink">{rupees(dues)}</span>
+            {own.hint("dues") && <p className="text-xs text-ink-muted">{own.hint("dues")}</p>}
             {Number(waiting) > 0 && <p className="text-xs text-amber-700">Cheques of {rupees(waiting)} are waiting, so {rupees(open)} can be collected now.</p>}
           </div>
           <div>
-            {field("amount", "Pay Amount (₹)", { inputMode: "decimal", maxLength: 11 })}
+            {field("amount", "Pay Amount", { inputMode: "decimal", maxLength: 11 })}
             {concessionAllowed && (
               <label className="mt-2 flex items-start gap-2 text-sm text-ink">
                 <input type="checkbox" checked={restAsConcession} onChange={(event) => setRestAsConcession(event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-borderline accent-indigo-600" />
-                Rest Amount Concession
+                {own.name("concession", "Rest Amount Concession")}
               </label>
             )}
+            {concessionAllowed && own.hint("concession") && <p className="mt-1 text-xs text-ink-muted">{own.hint("concession")}</p>}
             {mode === "CHEQUE"
               ? <p className="mt-1.5 text-xs text-amber-700">The dues go down only after the cheque is cleared.</p>
               : rest !== null && (
@@ -165,9 +171,10 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
               )}
           </div>
           {field("paidAt", "Payment Date and Time", { type: "datetime-local", max: nowInIndia(), hint: "Time in India." })}
-          <Select label="Select Mode" aria-label="Select Mode" required placeholder="Select mode" value={values.mode} error={shown.mode} options={data.modes.length ? formChoices(data.modes, null) : Object.entries(PAYMENT_MODES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("mode")(event.target.value)} />
+          <Select label={modeName} aria-label={modeName} hint={own.hint("mode")} required placeholder="Select mode" value={values.mode} error={shown.mode} options={data.modes.length ? formChoices(data.modes, null) : Object.entries(PAYMENT_MODES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("mode")(event.target.value)} />
           <MultiSelect
-            label="Ledger Name (account that received the money)"
+            label={own.name("ledgerId", "Ledger Name (account that received the money)")}
+            hint={own.hint("ledgerId")}
             single
             required
             placeholder="Search and select…"
@@ -180,8 +187,11 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
           {(mode === "UPI" || mode === "BANK_TRANSFER") && field("utr", "Reference / UTR No.", { maxLength: 100, hint: "Each number can be used once." })}
           {mode === "CARD" && (
             <>
-              <Select label="Card Type" aria-label="Card Type" required placeholder="Select card type" value={values.cardType} error={shown.cardType} options={Object.entries(CARD_TYPES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("cardType")(event.target.value)} />
-              {field("cardLast4", "Last 4 Digits of the Card", { inputMode: "numeric", maxLength: 4, autoComplete: "off", hint: "Never write the full card number or CVV." })}
+              <Select label={cardType} aria-label={cardType} hint={own.hint("cardType")} required placeholder="Select card type" value={values.cardType} error={shown.cardType} options={Object.entries(CARD_TYPES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("cardType")(event.target.value)} />
+              <div>
+                <Input label={own.name("cardLast4", "Last 4 Digits of the Card")} aria-label={own.name("cardLast4", "Last 4 Digits of the Card")} required inputMode="numeric" maxLength={4} autoComplete="off" value={values.cardLast4} error={shown.cardLast4} onChange={(event) => set("cardLast4")(event.target.value)} hint="Never write the full card number or CVV." />
+                {own.hint("cardLast4") && <p className="mt-1 text-xs text-ink-muted">{own.hint("cardLast4")}</p>}
+              </div>
               {field("approvalNumber", "Approval No.", { maxLength: 12, autoComplete: "off", hint: "Printed on the card slip." })}
             </>
           )}
@@ -205,7 +215,7 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
               </span>
             ))}
           </Field>
-          <Textarea label="Narration" aria-label="Narration" required maxLength={500} value={values.narration} error={shown.narration} onChange={(event) => set("narration")(event.target.value)} />
+          <Textarea label={narration} aria-label={narration} hint={own.hint("narration")} required maxLength={500} value={values.narration} error={shown.narration} onChange={(event) => set("narration")(event.target.value)} />
           {extraFields.length > 0 && (
             <>
               <h4 className="border-t border-borderline pt-4 text-sm font-semibold text-ink sm:col-span-2">Additional Details</h4>

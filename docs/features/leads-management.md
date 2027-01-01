@@ -49,6 +49,8 @@ The status, source, purpose, follow-up type, call result and lead response lists
 ### Custom fields (2027-01-01, INTERNAL workspaces only)
 The lead form and the lead details also show the fields of Settings > Custom Fields. Values are sent as `customFields`. A required one stops only the Save of the form, never calls, follow-ups, bulk changes, assignment, import or website leads. They are not in the CSV import, the exports or the reports. See [Custom fields](custom-fields.md).
 
+The same page can rename the form's own fields and hide State, Course / Program, Campaign, Area / City and Pincode. Only the lead form and the lead details change, and the details still show a hidden field that has a value. Editing a lead keeps the values of hidden fields, and the CSV import and website leads still save them.
+
 ### CSV import format (2026-12-12)
 CSV accepts current template and legacy field headers in any order, normalizes names case-insensitively, and rejects unknown or duplicate field mappings. Phone, Lead Source, and Branch headers and values are required; State is optional and resolves through the existing State relation when supplied, or from an unambiguous Branch. Source, state, and branch cells accept current tenant IDs or names. Active reference rules, branch/state consistency, tenant scoping, and caller branch access continue to apply. Invalid supplied values fail only their row with a field-level error. Error CSV preserves row values and neutralizes formula cells. The 5 MB / 5000-row limits, duplicate modes, and partial success remain unchanged. The lead's separate category field remains the existing `LeadSourceKind` enum and is set to `OTHER` when importing a dynamic source record.
 
@@ -218,6 +220,7 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 
 ## 11. Change history
 - 2027-01-01: Custom fields in the lead form and details (INTERNAL). Migration `20270101100000_custom_fields`.
+- 2027-01-01: The form's own fields can be renamed, and five of them hidden (INTERNAL). Migration `20270101140000_built_in_field_settings`.
 - 2026-12-31: Lead dropdowns use the options of Settings > Dropdowns (INTERNAL). No migration.
 - 2026-12-31: The Organization Admin can register any lead and set the student's password from the lead drawer, like the assigned counsellor. Registering writes a `student.registered` audit entry. INTERNAL only, no migration. Tests: `student-registration.test.ts`, `auth/student-login.integration.test.ts`.
 - 2026-12-29: The Add Lead form saves an area that matches no branch area, in both workspace types. No migration.

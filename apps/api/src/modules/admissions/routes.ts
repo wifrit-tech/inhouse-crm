@@ -27,6 +27,7 @@ import {
 import { paymentsRouter } from "../payments/routes.js";
 import { registerAdmissionApplicationMutationRoutes } from "./application-mutation-routes.js";
 import { admissionEmployee, asyncRoute, organizationAdmin } from "./route-support.js";
+import { readBuiltInFields } from "../custom-fields/built-in.js";
 import { listFormOptions } from "../dropdowns/options.js";
 import { canViewHivReports, exceptRestricted } from "../documents/access.js";
 import { reviewMoved } from "../documents/history.js";
@@ -356,6 +357,7 @@ admissionRouter.get(
           application.collegeId,
         )),
       dropdowns: await formOptions(a.organizationId),
+      ...(await tenantTransaction(a.organizationId, (tx) => readBuiltInFields(tx, a.organizationId, "APPLICATION"))),
       examTypes: examOptions
         .filter(({ category }) => category === "college_application.exam_type")
         .map(({ id, code, label }) => ({ id, code, label })),

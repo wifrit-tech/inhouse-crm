@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, RadioGroup, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
+import { builtInFields } from "@/features/custom-fields/builtInFields";
 import { chosenCodeOf, formChoices, ruleCodeOf, switchedOff } from "@/features/dropdowns/options";
 import { admissionsApi } from "@/lib/api";
 import type { AdmissionApplication, LookupItem } from "@/lib/types";
@@ -43,14 +44,15 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
   const modes = choices(application.examModes, application.examMode);
   const statuses = application.dropdowns?.["exam-status"], ruleCode = ruleCodeOf(statuses, status);
   const noun = [...(application.examTypes ?? []), application.examType].find((type) => type?.id === typeId)?.label || "Exam";
+  const own = builtInFields(application.builtInFields);
   const planned = PLANNED.includes(ruleCode);
   // Without options nobody could choose one, so saving stays possible.
   const typeRequired = ruleCode !== "NOT_REQUIRED" && types.length > 0;
   const modeRequired = planned && modes.length > 0;
   const errors = {
-    type: typeRequired && !typeId ? "Choose a type." : undefined,
-    mode: modeRequired && !modeId ? `Choose a mode for the ${noun.toLowerCase()}.` : undefined,
-    examAt: planned && !examAt ? `Enter the ${noun.toLowerCase()} date and time.` : undefined,
+    type: typeRequired && !typeId ? own.missing("examType", "Choose a type.") : undefined,
+    mode: modeRequired && !modeId ? own.missing("examMode", `Choose a mode for the ${noun.toLowerCase()}.`) : undefined,
+    examAt: planned && !examAt ? own.missing("examAt", `Enter the ${noun.toLowerCase()} date and time.`) : undefined,
   };
   const shown: Partial<typeof errors> = checked ? errors : {};
 
@@ -64,6 +66,7 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
         examTypeId: typeId || null,
         examModeId: modeId || null,
         examAt: examAt ? new Date(examAt).toISOString() : null,
+        // Sent also while the fields are hidden, so saving never removes what they hold.
         result: result.trim() || null,
         ...(remarks.trim() ? { remarks: remarks.trim() } : {}),
       });
@@ -80,39 +83,41 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <RadioGroup
-          label="Exam Type"
+          label={own.name("examType", "Exam Type")}
           required={typeRequired}
           options={types}
           value={typeId}
           onChange={setTypeId}
           error={shown.type}
-          hint={types.length ? undefined : NO_OPTIONS}
+          hint={types.length ? own.hint("examType") : NO_OPTIONS}
         />
         <RadioGroup
-          label={`${noun} Mode`}
+          label={own.name("examMode", `${noun} Mode`)}
           required={modeRequired}
           options={modes}
           value={modeId}
           onChange={setModeId}
           error={shown.mode}
-          hint={modes.length ? undefined : NO_OPTIONS}
+          hint={modes.length ? own.hint("examMode") : NO_OPTIONS}
         />
         <Select
-          label={`${noun} Status`}
+          label={own.name("examStatus", `${noun} Status`)}
+          hint={own.hint("examStatus")}
           value={status}
           onChange={(e) => setStatus(e.target.value)}
           options={formChoices(statuses, application.examStatus)}
         />
         <Input
-          label={`${noun} Date & Time`}
+          label={own.name("examAt", `${noun} Date & Time`)}
+          hint={own.hint("examAt")}
           type="datetime-local"
           required={planned}
           value={examAt}
           onChange={(e) => setExamAt(e.target.value)}
           error={shown.examAt}
         />
-        <Input label={`${noun} Result`} value={result} onChange={(e) => setResult(e.target.value)} />
-        <Input label="Remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+        {!own.isHidden("examResult") && <Input label={own.name("examResult", `${noun} Result`)} hint={own.hint("examResult")} value={result} onChange={(e) => setResult(e.target.value)} />}
+        {!own.isHidden("examRemarks") && <Input label={own.name("examRemarks", "Remarks")} hint={own.hint("examRemarks")} value={remarks} onChange={(e) => setRemarks(e.target.value)} />}
       </div>
       <Button loading={busy} onClick={save}>Save {noun} Details</Button>
     </div>

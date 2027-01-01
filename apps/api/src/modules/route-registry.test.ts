@@ -520,9 +520,12 @@ test("the custom fields expose only their approved routes", () => {
   assert.deepEqual(
     routeRegistry(customFieldRouter as unknown as RouterLike, "/api/organization/custom-fields"),
     [
+      "DELETE /api/organization/custom-fields/:form/built-in/:fieldKey",
       "DELETE /api/organization/custom-fields/:form/fields/:fieldId",
       "GET /api/organization/custom-fields",
+      "PATCH /api/organization/custom-fields/:form/built-in/:fieldKey",
       "PATCH /api/organization/custom-fields/:form/fields/:fieldId",
+      "POST /api/organization/custom-fields/:form/built-in/:fieldKey/restore",
       "POST /api/organization/custom-fields/:form/fields",
       "POST /api/organization/custom-fields/:form/fields/:fieldId/restore",
       "PUT /api/organization/custom-fields/:form/order",

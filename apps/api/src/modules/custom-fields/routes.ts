@@ -6,7 +6,7 @@ import type { AuthRequest } from "../../middleware/require-auth.js";
 import { withTenant } from "../../middleware/with-tenant.js";
 import { asyncRoute } from "../admissions/route-support.js";
 import {
-  addField, addFieldSchema, changeField, changeFieldSchema, deleteField, fieldOrderSchema, formKeySchema, listCustomFieldForms, reorderFields, restoreField,
+  addField, addFieldSchema, changeBuiltInField, changeBuiltInFieldSchema, changeField, changeFieldSchema, deleteField, fieldOrderSchema, formKeySchema, listCustomFieldForms, reorderFields, restoreField, setBuiltInFieldHidden,
   type FieldActor,
 } from "./service.js";
 
@@ -58,4 +58,17 @@ customFieldRouter.delete("/:form/fields/:fieldId", withTenant("custom-fields:del
 /** Undoes a deletion, so it needs the same permission. */
 customFieldRouter.post("/:form/fields/:fieldId/restore", withTenant("custom-fields:delete"), asyncRoute(async (req, res) => {
   sendResponse(res, 200, "Field restored.", await restoreField(actorOf(req), formOf(req), String(req.params.fieldId)));
+}));
+
+// The CRM's own fields of the same forms.
+customFieldRouter.patch("/:form/built-in/:fieldKey", withTenant("custom-fields:edit"), asyncRoute(async (req, res) => {
+  sendResponse(res, 200, "Field saved.", await changeBuiltInField(actorOf(req), formOf(req), String(req.params.fieldKey), bodyOf(changeBuiltInFieldSchema, req)));
+}));
+
+customFieldRouter.delete("/:form/built-in/:fieldKey", withTenant("custom-fields:delete"), asyncRoute(async (req, res) => {
+  sendResponse(res, 200, "Field hidden. Its saved values are kept, and you can restore it.", await setBuiltInFieldHidden(actorOf(req), formOf(req), String(req.params.fieldKey), true));
+}));
+
+customFieldRouter.post("/:form/built-in/:fieldKey/restore", withTenant("custom-fields:delete"), asyncRoute(async (req, res) => {
+  sendResponse(res, 200, "Field restored.", await setBuiltInFieldHidden(actorOf(req), formOf(req), String(req.params.fieldKey), false));
 }));

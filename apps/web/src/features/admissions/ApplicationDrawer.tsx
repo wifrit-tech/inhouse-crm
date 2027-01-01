@@ -20,6 +20,7 @@ import { formatDateTime, statusCodeOf } from "@/lib/cn";
 import { BatchPanel } from "./BatchPanel";
 import { OfficerNames } from "./OfficerNames";
 import { ExamInterviewForm, toLocalInput } from "./ExamInterviewForm";
+import { builtInFields } from "@/features/custom-fields/builtInFields";
 import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
 import { CustomFieldValues } from "@/features/custom-fields/CustomFieldValues";
 import { missingFields, savedValues } from "@/features/custom-fields/types";
@@ -188,7 +189,8 @@ export function ApplicationDrawer({
       if (!window.confirm(`Apply to ${app.college?.name || "this college"}?`)) return;
     }
     if (ruleCode === "REJECTED" && !statusRemarks.trim()) {
-      toast.error("Remarks are required when rejecting an application");
+      const { isRenamed, name } = builtInFields(app.builtInFields);
+      toast.error(`${name("statusRemarks", "Remarks")} ${isRenamed("statusRemarks") ? "is" : "are"} required when rejecting an application`);
       return;
     }
     setBusy(true);
@@ -311,16 +313,20 @@ export function ApplicationDrawer({
     }
   };
 
+  // Names and hiding of the CRM's own fields, set by an administrator.
+  const own = builtInFields(app?.builtInFields);
+
   const invitationPanel = app && (
     <div className="space-y-3 rounded-xl border border-borderline p-4">
       <h3 className="text-sm font-semibold text-ink">Invitation Letter</h3>
       <Select
-        label="Status"
+        label={own.name("invitationStatus", "Status")}
+        hint={own.hint("invitationStatus")}
         value={invStatus}
         onChange={(e) => setInvStatus(e.target.value)}
         options={formChoices(app.dropdowns?.["invitation-status"], app.invitationStatus)}
       />
-      <DateInput label="May Enter From" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
+      {!own.isHidden("invitationEntryDate") && <DateInput label={own.name("invitationEntryDate", "May Enter From")} hint={own.hint("invitationEntryDate", "The day the student may enter the country.")} value={entryDate} onChange={setEntryDate} />}
       <Button
         size="sm"
         onClick={async () => {
@@ -374,18 +380,22 @@ export function ApplicationDrawer({
     <div className="space-y-3 rounded-xl border border-borderline p-4">
       <h3 className="text-sm font-semibold text-ink">Visa Processing</h3>
       <Select
-        label="Status"
+        label={own.name("visaStatus", "Status")}
+        hint={own.hint("visaStatus")}
         value={visaStatus}
         onChange={(e) => setVisaStatus(e.target.value)}
         options={formChoices(app.dropdowns?.["visa-status"], app.visaStatus)}
       />
       {ruleCodeOf(app.dropdowns?.["visa-status"], visaStatus) === "RECEIVED" && (
-        <DateInput
-          label="Entry Date"
-          hint="The day the visa was received. Leave it empty for today. The visa is valid for 90 days, and the student must fly before day 45."
-          value={visaReceivedOn}
-          onChange={setVisaReceivedOn}
-        />
+        <div>
+          <DateInput
+            label={own.name("visaEntryDate", "Entry Date")}
+            hint="The day the visa was received. Leave it empty for today. The visa is valid for 90 days, and the student must fly before day 45."
+            value={visaReceivedOn}
+            onChange={setVisaReceivedOn}
+          />
+          {own.hint("visaEntryDate") && <p className="mt-1 text-xs text-ink-muted">{own.hint("visaEntryDate")}</p>}
+        </div>
       )}
       {app.visa && (
         <p className="text-xs text-ink-secondary">
@@ -472,7 +482,8 @@ export function ApplicationDrawer({
             <div className="flex flex-col gap-3 rounded-xl border border-borderline bg-slate-50/70 p-4 sm:flex-row sm:items-end">
               <div className="flex-1">
                 <Select
-                  label="Application Status"
+                  label={own.name("status", "Application Status")}
+                  hint={own.hint("status")}
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}
                   options={formChoices(app.dropdowns?.["application-status"], app.status)}
@@ -480,7 +491,8 @@ export function ApplicationDrawer({
               </div>
               <div className="flex-1">
                 <Input
-                  label="Remarks (required if Rejected)"
+                  label={`${own.name("statusRemarks", "Remarks")} (required if Rejected)`}
+                  hint={own.hint("statusRemarks")}
                   placeholder="Optional status remark…"
                   value={statusRemarks}
                   onChange={(e) => setStatusRemarks(e.target.value)}
@@ -695,14 +707,15 @@ export function ApplicationDrawer({
             {tab === "flight" && (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Input label="Airline" value={airline} onChange={(e) => setAirline(e.target.value)} />
-                  <Input label="Flight Number" value={flightNumber} onChange={(e) => setFlightNumber(e.target.value)} />
-                  <Input label="From Airport" value={fromAirport} onChange={(e) => setFromAirport(e.target.value)} />
-                  <Input label="To Airport" value={toAirport} onChange={(e) => setToAirport(e.target.value)} />
-                  <Input label="Departure Date & Time" type="datetime-local" value={departureAt} onChange={(e) => setDepartureAt(e.target.value)} />
-                  <Input label="Ticket Reference / PNR" value={ticketRef} onChange={(e) => setTicketRef(e.target.value)} />
+                  <Input label={own.name("airline", "Airline")} hint={own.hint("airline")} value={airline} onChange={(e) => setAirline(e.target.value)} />
+                  <Input label={own.name("flightNumber", "Flight Number")} hint={own.hint("flightNumber")} value={flightNumber} onChange={(e) => setFlightNumber(e.target.value)} />
+                  <Input label={own.name("fromAirport", "From Airport")} hint={own.hint("fromAirport")} value={fromAirport} onChange={(e) => setFromAirport(e.target.value)} />
+                  <Input label={own.name("toAirport", "To Airport")} hint={own.hint("toAirport")} value={toAirport} onChange={(e) => setToAirport(e.target.value)} />
+                  <Input label={own.name("departureAt", "Departure Date & Time")} hint={own.hint("departureAt")} type="datetime-local" value={departureAt} onChange={(e) => setDepartureAt(e.target.value)} />
+                  <Input label={own.name("ticketRef", "Ticket Reference / PNR")} hint={own.hint("ticketRef")} value={ticketRef} onChange={(e) => setTicketRef(e.target.value)} />
                   <Select
-                    label="Ticket Status"
+                    label={own.name("ticketStatus", "Ticket Status")}
+                    hint={own.hint("ticketStatus")}
                     value={ticketStatus}
                     onChange={(e) => setTicketStatus(e.target.value)}
                     options={formChoices(app.dropdowns?.["flight-ticket-status"], app.student?.ticketStatus)}

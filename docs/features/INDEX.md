@@ -12,7 +12,7 @@
 | Admission Agents and Agent Students | In progress | `/api/organization/admissions/agents*`, `/api/organization/admissions/agent-students*` | [Admission Agents](admission-agents.md) |
 | Lookup values                     | In progress | `/api/organization/lookups/*`                  | [Lookup values](lookups.md)                                                                              |
 | Dropdown options | Phases 1 to 3 of 6 built (admission, lead and payment dropdowns), not live yet | `/api/organization/dropdowns/*` | [Dropdown options](dropdowns.md) |
-| Custom fields (lead, application and Cons Fee payment forms) | Built (phase 4 of 6), not live yet | `/api/organization/custom-fields/*`, `/api/organization/admissions/applications/:id/custom-fields` | [Custom fields](custom-fields.md) |
+| Custom fields (lead, application and Cons Fee payment forms), and renaming and hiding the CRM's own fields | Built (phases 4 and 4B), not live yet | `/api/organization/custom-fields/*`, `/api/organization/admissions/applications/:id/custom-fields` | [Custom fields](custom-fields.md) |
 | Student document uploads and previews | In progress | `/api/student/me/documents` (memory upload), `/api/organization/students/:studentId/documents/:documentId/file`, `/api/crm/leads/students/document` | [Student documents](student-documents.md) |
 | Student portal | In progress | `/api/student/me/*` (including `/updates` and `/payments`) | [Student portal](student-portal.md) |
 | Batches (with visa countdown and luggage) | In progress | `/api/organization/batches/*`, `/api/organization/students/:studentId/batch` | [Batches](batches.md) |

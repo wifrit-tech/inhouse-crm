@@ -378,6 +378,7 @@ model Organization {
   consultancyReceiptCounter             ConsultancyReceiptCounter?
   customFields                          CustomField[]
   customFieldValues                     CustomFieldValue[]
+  builtInFieldSettings                  BuiltInFieldSetting[]
 
   @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
 }
@@ -2510,6 +2511,27 @@ enum CustomFieldType {
   DATE
   DROPDOWN
   CHECKBOX
+}
+
+/// A new name, a help text or the hiding of one of the CRM's own fields on a form. INTERNAL workspaces only.
+model BuiltInFieldSetting {
+  id             String          @id @default(cuid())
+  organizationId String
+  form           CustomFieldForm
+  /// The key in BUILT_IN_FIELDS (packages/shared/src/custom-fields.ts).
+  fieldKey       String          @db.VarChar(40)
+  /// Empty means the original name.
+  label          String?         @db.VarChar(100)
+  nameKey        String?         @db.VarChar(100)
+  hint           String?         @db.VarChar(200)
+  /// Set while the field is hidden. Its saved values stay in their own columns.
+  hiddenAt       DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, form, fieldKey])
+  @@unique([organizationId, form, nameKey])
 }
 
 /// A field an administrator added to a form. INTERNAL workspaces only.

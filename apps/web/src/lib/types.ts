@@ -1,4 +1,5 @@
 import type { DocumentVerification, VerificationLevel } from "@crm/shared/document-steps";
+import type { BuiltInSettings } from "@/features/custom-fields/builtInFields";
 import type { CustomFieldAnswer, CustomFieldDefinition } from "@/features/custom-fields/types";
 
 export type WorkspaceType = "SAAS" | "INTERNAL";
@@ -54,6 +55,8 @@ export interface LeadOption extends FormOption {
 export type LeadOptions = Record<"statuses" | "sources" | "purposes" | "followUpTypes" | "callResults" | "responses", LeadOption[]> & {
   /** The extra fields of the lead form, if there are any. */
   customFields?: CustomFieldDefinition[];
+  /** New names and hiding of the form's own fields, if there are any. */
+  builtInFields?: BuiltInSettings;
 };
 
 export interface NotificationItem {
@@ -268,6 +271,8 @@ export interface AdmissionApplication {
   /** Extra fields an administrator added, if there are any. */
   customFields?: CustomFieldAnswer[];
   canEditCustomFields?: boolean;
+  /** New names and hiding of the CRM's own fields, if there are any. */
+  builtInFields?: BuiltInSettings;
   college?: { id: string; name: string; city?: string; country?: string };
   assignedTo?: { id: string; name: string; email?: string } | null;
   assignee?: { id: string; name: string; email?: string } | null;

@@ -18,6 +18,7 @@ import { canViewClashes, isOrgAdmin } from "@/lib/nav-access";
 import { ReminderModal, reminderTime } from "./ReminderModal";
 import { StudentLoginDialog } from "./StudentLoginDialog";
 import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "./callResult";
+import { builtInFields } from "@/features/custom-fields/builtInFields";
 import { leadOptionName, leadStatusRef, optionChoices, optionName, useLeadOptions } from "./leadOptions";
 import type { ActivityRecord, FollowUpRecord, LeadClashAttempt, LeadClashChannel, LeadCreator, LeadRecord } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
@@ -223,17 +224,24 @@ export function LeadDetailDrawer({
     ? current.notes.map((n) => n.content || "").filter(Boolean).join("\n")
     : current?.notes || "";
 
+  const own = builtInFields(lists?.builtInFields);
+  const ownRow = (key: string, label: string, value: React.ReactNode): Array<[string, React.ReactNode]> =>
+    own.isHidden(key) && !value ? [] : [[own.name(key, label), value]];
+  const area = current?.areaName, pincode = current?.pincode;
   const detailSections: Array<{ title: string; fields: Array<[string, React.ReactNode]> }> = current ? [
     {
       title: "Contact",
       fields: [
-        ["Phone", current.phone],
+        ...ownRow("phone", "Phone", current.phone),
         ["Alternate Phone", current.alternatePhone],
-        ["Email", current.email],
+        ...ownRow("email", "Email", current.email),
         ["Address", current.address],
         ["City", current.city],
-        ["State", current.state],
-        ["Area / Pincode", [current.areaName, current.pincode].filter(Boolean).join(" • ")],
+        ...ownRow("state", "State", current.state),
+        ...(own.isHidden("area") && own.isHidden("pincode") && !area && !pincode ? [] : [[
+          `${own.name("area", "Area")} / ${own.name("pincode", "Pincode")}`,
+          [area, pincode].filter(Boolean).join(" • "),
+        ] as [string, React.ReactNode]]),
       ],
     },
     {
@@ -250,18 +258,18 @@ export function LeadDetailDrawer({
     {
       title: "Lead",
       fields: [
-        ["Source", current.source && leadOptionName(current, "source", lists?.sources)],
-        ["Campaign", current.campaign],
+        ...ownRow("source", "Source", current.source && leadOptionName(current, "source", lists?.sources)),
+        ...ownRow("campaign", "Campaign", current.campaign),
         ...(current.youTuberName ? [["YouTuber", current.youTuberName] as [string, React.ReactNode]] : []),
-        ["Course", current.course],
-        ["Purpose", current.purpose && [leadOptionName(current, "purpose", lists?.purposes), current.purposeNote].filter(Boolean).join(" — ")],
+        ...ownRow("course", "Course", current.course),
+        ...ownRow("purpose", "Purpose", current.purpose && [leadOptionName(current, "purpose", lists?.purposes), current.purposeNote].filter(Boolean).join(" — ")),
         ["Priority", current.priority && humanizeEnum(current.priority)],
         ["Branch", current.branchName],
         ["Assigned To", current.assignedTo?.name],
         ["Enquiry Date", current.enquiryDate && formatDate(current.enquiryDate)],
         ["Next Follow-up", current.nextFollowUpAt && formatDateTime(current.nextFollowUpAt)],
         ["Created", formatDateTime(current.createdAt)],
-        ...(current.lostReason ? [["Lost Reason", current.lostReason] as [string, React.ReactNode]] : []),
+        ...(current.lostReason ? ownRow("lostReason", "Lost Reason", current.lostReason) : []),
       ],
     },
     ...(current.customFields?.length ? [{

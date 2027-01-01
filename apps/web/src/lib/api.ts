@@ -2,7 +2,7 @@
 
 import { apiRequest } from "./api-client";
 import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
-import type { FieldInput, FieldValues } from "@/features/custom-fields/types";
+import type { BuiltInFieldInput, FieldInput, FieldValues } from "@/features/custom-fields/types";
 
 export type LeadReportQuery = Record<string, string | number | undefined>;
 
@@ -684,6 +684,12 @@ export const customFieldsApi = {
     apiRequest(`${CUSTOM_FIELDS}/${form}/fields/${id}`, { method: "DELETE" }),
   restore: (form: string, id: string) =>
     apiRequest(`${CUSTOM_FIELDS}/${form}/fields/${id}/restore`, { method: "POST" }),
+  changeBuiltIn: (form: string, key: string, body: BuiltInFieldInput) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/built-in/${key}`, { method: "PATCH", body }),
+  hideBuiltIn: (form: string, key: string) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/built-in/${key}`, { method: "DELETE" }),
+  restoreBuiltIn: (form: string, key: string) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/built-in/${key}/restore`, { method: "POST" }),
 };
 
 export const notificationsApi = {

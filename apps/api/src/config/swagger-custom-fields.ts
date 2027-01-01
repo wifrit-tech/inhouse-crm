@@ -15,13 +15,14 @@ const operation = (permission: string, summary: string, extra: Json = {}, succes
     ...(extra.parameters
       ? {
           "404": { description: "The form or the field does not exist." },
-          "409": { description: "The name is taken or built in, an option is used, the form has 30 fields, or the list has changed meanwhile." },
+          "409": { description: "The name is taken or built in, an option is used, the form has 30 fields, the CRM needs the field, or the list has changed meanwhile." },
         }
       : {}),
   },
 });
 const form = { name: "form", in: "path", required: true, schema: { type: "string", enum: ["lead", "application", "consultancy-payment"] } };
 const fieldId = { name: "fieldId", in: "path", required: true, schema: { type: "string" } };
+const fieldKey = { name: "fieldKey", in: "path", required: true, schema: { type: "string" }, description: "The key of one of the CRM's own fields, from builtInFields." };
 const body = (properties: Json, required: string[] = []) => ({
   requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, ...(required.length ? { required } : {}), properties } } } },
 });
@@ -44,7 +45,7 @@ const answers = {
 const base = "/api/organization/custom-fields";
 
 export const customFieldPaths: Record<string, Record<string, unknown>> = {
-  [base]: { get: operation("custom-fields:view", "The three forms with their extra fields, also the deleted ones that still have values") },
+  [base]: { get: operation("custom-fields:view", "The three forms with their extra fields, also the deleted ones that still have values, and the CRM's own fields") },
   [`${base}/{form}/fields`]: {
     post: operation("custom-fields:add", "Add a field", {
       parameters: [form],
@@ -66,6 +67,19 @@ export const customFieldPaths: Record<string, Record<string, unknown>> = {
   },
   [`${base}/{form}/fields/{fieldId}/restore`]: {
     post: operation("custom-fields:delete", "Show a hidden field again", { parameters: [form, fieldId] }),
+  },
+  [`${base}/{form}/built-in/{fieldKey}`]: {
+    patch: operation("custom-fields:edit", "Change the name or help text of one of the CRM's own fields. Only the form changes", {
+      parameters: [form, fieldKey],
+      ...body({
+        label: { type: "string", nullable: true, minLength: 1, maxLength: 100, description: "Null puts the original name back." },
+        hint: { type: "string", nullable: true, maxLength: 200, description: "Null puts the original help text back." },
+      }),
+    }),
+    delete: operation("custom-fields:delete", "Hide one of the CRM's own fields from the form. Saved values are kept", { parameters: [form, fieldKey] }),
+  },
+  [`${base}/{form}/built-in/{fieldKey}/restore`]: {
+    post: operation("custom-fields:delete", "Show a hidden field of the CRM again", { parameters: [form, fieldKey] }),
   },
   "/api/organization/admissions/applications/{applicationId}/custom-fields": {
     patch: {

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { builtInNameOwner, comparable, findBuiltInField, listBuiltInSettings, presentBuiltInFields, type BuiltInSetting } from "./built-in.js";
 import { lockFieldsForChange, optionsOf } from "./values.js";
 
 type Tx = Prisma.TransactionClient;
@@ -39,12 +40,15 @@ export const changeFieldSchema = z
   })
   .strict()
   .refine(({ version: _version, ...change }) => Object.values(change).some((value) => value !== undefined), "Change at least one detail.");
+/** For the CRM's own fields. Null puts the original name or help text back. */
+export const changeBuiltInFieldSchema = z
+  .object({ label: name.nullable().optional(), hint: hint.optional() })
+  .strict()
+  .refine((change) => Object.values(change).some((value) => value !== undefined), "Change at least one detail.");
 export const fieldOrderSchema = z
   .object({ fieldIds: z.array(id).min(1).max(MAX_CUSTOM_FIELDS).refine((ids) => new Set(ids).size === ids.length, "Each field can be in the list only once.") })
   .strict();
 
-/** "Father's Name" and "fathers name" are the same name. */
-const comparable = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const order = [{ sortOrder: "asc" }, { id: "asc" }] satisfies Prisma.CustomFieldOrderByWithRelationInput[];
 const listFields = (tx: Tx, organizationId: string, key: CustomFieldFormKey) =>
   tx.customField.findMany({ where: { organizationId, form: CUSTOM_FIELD_FORMS[key].form }, orderBy: order });
@@ -78,6 +82,7 @@ const presentForm = async (tx: Tx, organizationId: string, key: CustomFieldFormK
     maxFields: MAX_CUSTOM_FIELDS,
     /** Saved records on which a new field starts empty. Null for payments. */
     recordCount: open?.total ?? null,
+    builtInFields: presentBuiltInFields(key, await listBuiltInSettings(tx, organizationId, form)),
     fields: fields.map((field) => ({
       id: field.id,
       label: field.label,
@@ -104,7 +109,8 @@ type Change = {
   tx: Tx;
   fields: Field[];
   active: Field[];
-  audit: (action: string, recordId: string, label: string | null, oldValue: unknown, newValue: unknown) => Promise<unknown>;
+  builtIn: BuiltInSetting[];
+  audit: (action: string, recordId: string, label: string | null, oldValue: unknown, newValue: unknown, recordType?: "CustomField" | "BuiltInField") => Promise<unknown>;
 };
 /** Changes of one form wait for each other and for running saves of that form. */
 const changeForm = (actor: FieldActor, key: CustomFieldFormKey, run: (change: Change) => Promise<unknown>) =>
@@ -116,13 +122,14 @@ const changeForm = (actor: FieldActor, key: CustomFieldFormKey, run: (change: Ch
       tx,
       fields,
       active: fields.filter(({ hiddenAt }) => !hiddenAt),
-      audit: (action, recordId, label, oldValue, newValue) =>
+      builtIn: await listBuiltInSettings(tx, organizationId, form),
+      audit: (action, recordId, label, oldValue, newValue, recordType = "CustomField") =>
         tx.auditLog.create({
           data: {
             organizationId,
             actorUserId: actor.userId,
             action: `custom_field.${action}`,
-            recordType: "CustomField",
+            recordType,
             recordId,
             metadata: { form, ...(label ? { label } : {}), oldValue, newValue } as Prisma.InputJsonObject,
             ipAddress: actor.ipAddress,
@@ -144,9 +151,11 @@ const findShownField = (fields: Field[], fieldId: string) => {
   return field;
 };
 
-const assertFreeName = (key: CustomFieldFormKey, fields: Field[], label: string, exceptId?: string) => {
-  const builtIn = CUSTOM_FIELD_FORMS[key].builtInNames.find((text) => comparable(text) === comparable(label));
-  if (builtIn) throw new ApiError(409, "DUPLICATE_NAME", `"${builtIn}" is already a field of the CRM. Choose another name.`);
+/** `except` is the field that gets the name: the ID of an extra field, or one of the CRM's own. */
+const assertFreeName = (key: CustomFieldFormKey, { fields, builtIn }: Pick<Change, "fields" | "builtIn">, label: string, except?: string | ReturnType<typeof findBuiltInField>) => {
+  const owner = builtInNameOwner(key, builtIn, label, typeof except === "object" ? except : undefined);
+  if (owner) throw new ApiError(409, "DUPLICATE_NAME", `"${owner}" is already a field of the CRM. Choose another name.`);
+  const exceptId = typeof except === "string" ? except : undefined;
   const taken = fields.find((field) => field.id !== exceptId && field.nameKey === comparable(label));
   if (taken)
     throw new ApiError(409, "DUPLICATE_NAME", taken.hiddenAt
@@ -176,9 +185,9 @@ const noOptions = () => new ApiError(400, "VALIDATION_ERROR", "Only a dropdown h
 const nextPlace = (fields: Field[]) => Math.max(0, ...fields.map(({ sortOrder }) => sortOrder)) + 1;
 
 export const addField = (actor: FieldActor, key: CustomFieldFormKey, input: z.output<typeof addFieldSchema>) =>
-  changeForm(actor, key, async ({ tx, fields, active, audit }) => {
+  changeForm(actor, key, async ({ tx, fields, active, builtIn, audit }) => {
     assertRoom(active);
-    assertFreeName(key, fields, input.label);
+    assertFreeName(key, { fields, builtIn }, input.label);
     if (input.type !== "DROPDOWN" && input.options) throw noOptions();
     const list = input.type === "DROPDOWN" ? buildOptions(input.options ?? []) : null;
     const details = { label: input.label, type: input.type, hint: input.hint ?? null, isRequired: input.isRequired };
@@ -197,9 +206,9 @@ export const addField = (actor: FieldActor, key: CustomFieldFormKey, input: z.ou
   });
 
 export const changeField = (actor: FieldActor, key: CustomFieldFormKey, fieldId: string, input: z.output<typeof changeFieldSchema>) =>
-  changeForm(actor, key, async ({ tx, fields, audit }) => {
+  changeForm(actor, key, async ({ tx, fields, builtIn, audit }) => {
     const field = findShownField(fields, fieldId), current = optionsOf(field.options);
-    if (input.label !== undefined) assertFreeName(key, fields, input.label, fieldId);
+    if (input.label !== undefined) assertFreeName(key, { fields, builtIn }, input.label, fieldId);
     let list: CustomFieldOption[] | undefined;
     if (input.options) {
       if (field.type !== "DROPDOWN") throw noOptions();
@@ -263,4 +272,46 @@ export const restoreField = (actor: FieldActor, key: CustomFieldFormKey, fieldId
     assertRoom(active);
     await tx.customField.update({ where: { id: fieldId, organizationId: actor.organizationId }, data: { hiddenAt: null, sortOrder: nextPlace(fields) }, select: { id: true } });
     await audit("restored", fieldId, field.label, { isHidden: true }, { isHidden: false });
+  });
+
+type BuiltInState = Pick<BuiltInSetting, "label" | "hint" | "hiddenAt">;
+/** A field that is as the CRM made it has no row. */
+const saveBuiltInSetting = async (tx: Tx, organizationId: string, key: CustomFieldFormKey, fieldKey: string, { label, hint: help, hiddenAt }: BuiltInState) => {
+  const where = { organizationId, form: CUSTOM_FIELD_FORMS[key].form, fieldKey };
+  if (!label && !help && !hiddenAt) return tx.builtInFieldSetting.deleteMany({ where });
+  const data = { label, nameKey: label && comparable(label), hint: help, hiddenAt };
+  if (!(await tx.builtInFieldSetting.updateMany({ where, data })).count) await tx.builtInFieldSetting.create({ data: { ...where, ...data }, select: { id: true } });
+};
+const stateOf = (builtIn: BuiltInSetting[], fieldKey: string): BuiltInState => {
+  const { label = null, hint: help = null, hiddenAt = null } = builtIn.find((item) => item.fieldKey === fieldKey) ?? {};
+  return { label, hint: help, hiddenAt };
+};
+
+/** Changes the name or help text of one of the CRM's own fields. Columns, imports, exports and reports keep the original name. */
+export const changeBuiltInField = (actor: FieldActor, key: CustomFieldFormKey, fieldKey: string, input: z.output<typeof changeBuiltInFieldSchema>) =>
+  changeForm(actor, key, async ({ tx, fields, builtIn, audit }) => {
+    const field = findBuiltInField(key, fieldKey), before = stateOf(builtIn, fieldKey);
+    if (!field.canRename) throw new ApiError(409, "FIELD_FIXED", `"${field.label}" cannot be changed. ${field.neededFor}`);
+    if (before.hiddenAt) throw new ApiError(409, "FIELD_HIDDEN", `"${before.label ?? field.label}" is hidden. Restore it first.`);
+    if (input.label) assertFreeName(key, { fields, builtIn }, input.label, field);
+    const after: BuiltInState = {
+      ...before,
+      // The original name is not a change.
+      ...(input.label !== undefined ? { label: input.label === field.label ? null : input.label } : {}),
+      ...(input.hint !== undefined ? { hint: input.hint } : {}),
+    };
+    if (after.label === before.label && after.hint === before.hint) return;
+    await saveBuiltInSetting(tx, actor.organizationId, key, fieldKey, after);
+    const view = ({ label, hint: help }: BuiltInState) => ({ label: label ?? field.label, hint: help });
+    await audit("built_in_changed", fieldKey, field.label, view(before), view(after), "BuiltInField");
+  });
+
+/** Takes one of the CRM's own fields out of the form, or puts it back. What was saved in it is never touched. */
+export const setBuiltInFieldHidden = (actor: FieldActor, key: CustomFieldFormKey, fieldKey: string, isHidden: boolean) =>
+  changeForm(actor, key, async ({ tx, builtIn, audit }) => {
+    const field = findBuiltInField(key, fieldKey), before = stateOf(builtIn, fieldKey);
+    if (!field.hideEffect) throw new ApiError(409, "FIELD_NEEDED", `"${before.label ?? field.label}" cannot be hidden. ${field.neededFor}`);
+    if (Boolean(before.hiddenAt) === isHidden) return;
+    await saveBuiltInSetting(tx, actor.organizationId, key, fieldKey, { ...before, hiddenAt: isHidden ? new Date() : null });
+    await audit(isHidden ? "built_in_hidden" : "built_in_restored", fieldKey, field.label, { isHidden: !isHidden }, { isHidden }, "BuiltInField");
   });

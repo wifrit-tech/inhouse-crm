@@ -213,6 +213,9 @@
 - Required fields are checked only by the form's own Save. New code that changes a lead, an application or a payment must not check them.
 - Never add `customFields` to a student API reply; `custom-field-privacy.integration.test.ts` checks every route a student can read.
 - `20270101100000_custom_fields` was applied to `crm_permissions_test` and local `crm_dev` on 2027-01-01, not to the live database. Apply it there before deploying the code. It gives `crm_app` its access itself.
+- The CRM's own fields of the three forms can be renamed and partly hidden (phase 4B). `BUILT_IN_FIELDS` in `packages/shared/src/custom-fields.ts` is the only list; a new field on one of these forms belongs there too. Other modules read the settings only through `modules/custom-fields/built-in.ts`.
+- A hidden built-in field must keep its saved value. Code that saves one of these forms must not turn a missing or empty hidden field into an empty column; `built-in.integration.test.ts` checks it for all three forms.
+- `20270101140000_built_in_field_settings` was applied to `crm_permissions_test` and local `crm_dev` on 2027-01-01, not to the live database. Apply it there before deploying the code.
 - Every new table needs a grant for the role `test` in `crm_permissions_test`, because migrations run as `crm_migrator` and do not know that role. Give it the same access as `crm_app`, and ask before doing so.
 - Known older error: a student who swaps the 1st and 2nd college gets a server error, because `reconcileStudentCollegeApplications` saves a negative preference for a moment and `CollegeApplication_preference_check` allows only 1 and 2.
 

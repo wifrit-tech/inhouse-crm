@@ -1,5 +1,6 @@
 import { apiRequest } from "@/lib/api-client";
 import type { BatchQuery } from "@/lib/api";
+import type { BuiltInSettings } from "@/features/custom-fields/builtInFields";
 import type { CustomFieldAnswer, CustomFieldDefinition } from "@/features/custom-fields/types";
 import type { FormOption } from "@/lib/types";
 
@@ -106,6 +107,8 @@ export interface PaymentFormData {
   receivedBy: string;
   /** Extra fields an administrator added to this form, if there are any. */
   customFields?: CustomFieldDefinition[];
+  /** New names and hiding of the form's own fields, if there are any. */
+  builtInFields?: BuiltInSettings;
 }
 export interface SavedPayment { entryId: string; receiptNo: string; amount: string; concession: string | null; fileCount: number; chequeStatus: ChequeStatus | null; dues: string | null }
 export interface StatementLine {

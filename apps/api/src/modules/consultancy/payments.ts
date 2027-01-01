@@ -8,6 +8,7 @@ import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
 import { isChequeUsed } from "./cheques.js";
 import { indiaToday, readFeeTotals, rupees } from "./fees.js";
+import { hiddenBuiltInFields, readBuiltInFields } from "../custom-fields/built-in.js";
 import { checkAnswers, listActiveFields, storeAnswers } from "../custom-fields/values.js";
 import { findChosenOption, listFormOptions } from "../dropdowns/options.js";
 import { activeLedgers } from "./ledgers.js";
@@ -67,6 +68,7 @@ export const paymentForm = (user: ConsultancyUser, studentId: string) =>
       /** Most payments are entered by the person who took them. */
       receivedBy: (await tx.user.findFirst({ where: { id: user.userId, organizationId }, select: { name: true } }))?.name ?? "",
       ...(customFields.length ? { customFields } : {}),
+      ...(await readBuiltInFields(tx, organizationId, "CONSULTANCY_PAYMENT")),
     };
   });
 
@@ -130,6 +132,9 @@ const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, in
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR belongs to a refund that was paid to a student, not to a payment. Check the number.");
   }
   const customFields = await checkAnswers(tx, organizationId, "CONSULTANCY_PAYMENT", input.customFields ?? {});
+  // A form that was open before the field was hidden still offers it. checkAnswers holds the lock that changes of the form wait for.
+  if (input.restAsConcession && (await hiddenBuiltInFields(tx, organizationId, "CONSULTANCY_PAYMENT")).has("concession"))
+    throw new ApiError(409, "CONCESSION_HIDDEN", "Concessions are switched off in Settings, under Custom Fields. Check the payment and save it again without one.");
   return { concession: input.restAsConcession ? open.minus(paid) : new Prisma.Decimal(0), modeOptionId: modeOption?.id ?? null, customFields };
 };
 

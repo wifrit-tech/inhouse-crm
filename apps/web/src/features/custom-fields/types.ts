@@ -39,7 +39,26 @@ export interface CustomFieldFormData {
   /** Saved records on which a new field starts empty. Null for payments, which never change. */
   recordCount: number | null;
   fields: ManagedField[];
+  builtInFields: ManagedBuiltInField[];
 }
+/** One of the CRM's own fields in Settings > Custom Fields. */
+export interface ManagedBuiltInField {
+  key: string;
+  /** The part of the form, when the form has several. */
+  section: string | null;
+  originalLabel: string;
+  label: string;
+  hint: string | null;
+  /** The CRM's own help text is a safety note and always stays. */
+  keepsHint: boolean;
+  isHidden: boolean;
+  canRename: boolean;
+  /** Why it cannot be hidden, or what hiding it changes. One of them is set. */
+  neededFor: string | null;
+  hideEffect: string | null;
+}
+/** Null puts the original back. */
+export interface BuiltInFieldInput { label: string | null; hint: string | null }
 export interface ManagedField extends Omit<CustomFieldDefinition, "options"> {
   isHidden: boolean;
   options: Array<{ id: string; label: string; isActive: boolean; isUsed: boolean }>;

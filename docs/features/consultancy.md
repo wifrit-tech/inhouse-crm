@@ -207,6 +207,8 @@ Refunds:
 ### Custom fields
 The payment form also shows the fields of Settings > Custom Fields. They are saved with the payment and shown on the Statement, also after the field was deleted, and never on the printed receipt. Reversing a payment and changing a cheque status never depend on them. See [Custom fields](custom-fields.md).
 
+The same page can rename the form's own fields and hide Fee Name and Rest Amount Concession. The Statement and the receipt keep the original names. While the concession is hidden nobody can give one (`409 CONCESSION_HIDDEN`), and earlier concessions stay.
+
 ## 5. Database
 Migration `20261229210000_consultancy` adds `ConsultancyAccount`, `ConsultancyLedger`, `ConsultancyEntry`, `ConsultancyRemark` and `ConsultancyReceiptCounter`, an index on `Student` (organization and registration date), and the Organization Admin's permissions in INTERNAL workspaces. All five tables have forced RLS. No existing row changes.
 
@@ -315,6 +317,7 @@ By hand, as an Organization Admin:
 
 ## 9. Change history
 - 2027-01-01: Added custom fields to the payment form and the Statement. Migration `20270101100000_custom_fields`.
+- 2027-01-01: The payment form's own fields can be renamed, and two of them hidden. Migration `20270101140000_built_in_field_settings`.
 - 2026-12-31: Added payment modes from Settings > Dropdowns, and lists show the current name of a lead source. No migration.
 - 2026-12-31: Added Refunds.
 - 2026-12-31: Added Student Receipts and its permission.

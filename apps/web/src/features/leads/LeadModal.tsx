@@ -9,6 +9,7 @@ import { leadsApi, orgApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { isValidIndiaPhone } from "@/lib/cn";
 import type { LeadRecord } from "@/lib/types";
+import { builtInFields } from "@/features/custom-fields/builtInFields";
 import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
 import { missingFields, savedValues, type CustomFieldAnswer, type FieldValues } from "@/features/custom-fields/types";
 import { builtInValue, chosenOption, optionBody, optionChoices, useLeadOptions } from "./leadOptions";
@@ -55,6 +56,8 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
   const toast = useToast();
   const isEdit = Boolean(lead);
   const lists = useLeadOptions(open);
+  // Names and hiding set by an administrator. Other workspaces have no lists, so their form never changes.
+  const own = builtInFields(lists?.builtInFields);
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -149,21 +152,22 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
     e.preventDefault();
     if (saving) return;
     if (!name.trim()) {
-      toast.error("Name is required");
+      toast.error(`${own.name("name", "Name")} is required`);
       return;
     }
     if (!phone.trim() && !email.trim()) {
-      setPhoneError("Provide a phone number or email.");
-      toast.error("Phone or email is required");
+      const names = `${own.name("phone", "Phone")} or ${own.name("email", "email")}`;
+      setPhoneError(own.isRenamed("phone") || own.isRenamed("email") ? `Fill in ${names}.` : "Provide a phone number or email.");
+      toast.error(`${names} is required`);
       return;
     }
     if (phone.trim() && !isValidIndiaPhone(phone)) {
       setPhoneError("Enter a valid Indian phone (10 digits, 0XXXXXXXXXX, or +91XXXXXXXXXX).");
-      toast.error("Invalid Indian phone number");
+      toast.error(own.problem("phone", "Invalid Indian phone number"));
       return;
     }
     if (needsNote && !purposeNote.trim()) {
-      toast.error("Purpose note is required when purpose is Other");
+      toast.error(`${own.name("purposeNote", "Purpose note")} is required when ${own.name("purpose", "purpose")} is Other`);
       return;
     }
     // The status is sent only when it or the lost reason changed. Marking as lost needs its own permission, and
@@ -171,7 +175,7 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
     const reasonChanged = isLost && lostReason.trim() !== (lead?.lostReason || "").trim();
     const statusChanged = isEdit && (status !== (chosenOption(lead, "status") || "NEW") || reasonChanged);
     if (statusChanged && isLost && !lostReason.trim()) {
-      toast.error("Lost reason is required");
+      toast.error(`${own.name("lostReason", "Lost reason")} is required`);
       return;
     }
     if (hasExtraFields && !isExtraLoaded) {
@@ -185,7 +189,7 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
     }
     // Sent only when changed, so an emptied field is cleared and one that has not loaded yet is left alone.
     const changedText = (field: "areaName" | "pincode", value: string) =>
-      value.trim() === (lead?.[field] || "").trim() ? {} : { [field]: value.trim() || null };
+      own.isHidden(field === "areaName" ? "area" : field) || value.trim() === (lead?.[field] || "").trim() ? {} : { [field]: value.trim() || null };
     setPhoneError("");
     setSaving(true);
     try {
@@ -198,9 +202,10 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         ...(needsNote ? { purposeNote: purposeNote.trim() } : {}),
         ...(!isEdit ? { status: "NEW" } : statusChanged ? optionBody("status", status, lists?.statuses, lead) : {}),
         ...(statusChanged && isLost ? { lostReason: lostReason.trim() } : {}),
-        ...(course.trim() ? { course: course.trim() } : {}),
-        ...(stateId ? { stateId } : {}),
-        ...(campaign.trim() ? { campaign: campaign.trim() } : {}),
+        // A hidden field is never sent, so the lead keeps what it has.
+        ...(course.trim() && !own.isHidden("course") ? { course: course.trim() } : {}),
+        ...(stateId && !own.isHidden("state") ? { stateId } : {}),
+        ...(campaign.trim() && !own.isHidden("campaign") ? { campaign: campaign.trim() } : {}),
         ...changedText("areaName", areaName),
         ...changedText("pincode", pincode),
         // Sent also without a change, because the server then checks the required ones.
@@ -246,16 +251,17 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
     >
       <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
         <Input
-          label="Full Name"
+          label={own.name("name", "Full Name")}
+          hint={own.hint("name")}
           required
           placeholder="e.g., Aarav Sharma"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <Input
-          label="Phone Number"
+          label={own.name("phone", "Phone Number")}
           placeholder="+91 98765 43210"
-          hint="India 10-digit, 0-prefix, or +91 format"
+          hint={own.hint("phone", "India 10-digit, 0-prefix, or +91 format")}
           error={phoneError}
           value={phone}
           onChange={(e) => {
@@ -264,20 +270,23 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
           }}
         />
         <Input
-          label="Email Address"
+          label={own.name("email", "Email Address")}
+          hint={own.hint("email")}
           type="email"
           placeholder="aarav@example.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
         <Select
-          label="Lead Source"
+          label={own.name("source", "Lead Source")}
+          hint={own.hint("source")}
           options={optionChoices(lists?.sources, LEAD_SOURCES, lead?.sourceOption ?? lead?.source)}
           value={source}
           onChange={(e) => setSource(e.target.value)}
         />
         <Select
-          label="Purpose"
+          label={own.name("purpose", "Purpose")}
+          hint={own.hint("purpose")}
           required
           options={optionChoices(lists?.purposes, LEAD_PURPOSES, lead?.purposeOption ?? lead?.purpose)}
           value={purpose}
@@ -285,47 +294,43 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         />
         {isEdit && (
           <Select
-            label="Status"
+            label={own.name("status", "Status")}
+            hint={own.hint("status")}
             options={optionChoices(lists?.statuses, LEAD_STATUSES, lead?.statusOption ?? lead?.status)}
             value={status}
             onChange={(e) => setStatus(e.target.value)}
           />
         )}
-        <Select
-          label="State"
-          placeholder="Select state"
-          value={stateId}
-          onChange={(e) => setStateId(e.target.value)}
-          options={states.map((s) => ({ value: s.id, label: s.name }))}
-        />
-        <Input
-          label="Course / Program"
-          placeholder="e.g., MBBS, MBA"
-          value={course}
-          onChange={(e) => setCourse(e.target.value)}
-        />
-        <Input
-          label="Campaign"
-          placeholder="e.g., Winter Intake 2026"
-          value={campaign}
-          onChange={(e) => setCampaign(e.target.value)}
-        />
-        <Input
-          label="Area / City"
-          placeholder="e.g., Andheri West"
-          value={areaName}
-          onChange={(e) => setAreaName(e.target.value)}
-        />
-        <Input
-          label="Pincode"
-          placeholder="e.g., 400053"
-          value={pincode}
-          onChange={(e) => setPincode(e.target.value)}
-        />
+        {!own.isHidden("state") && (
+          <Select
+            label={own.name("state", "State")}
+            hint={own.hint("state")}
+            placeholder={own.example("state", "Select state") ?? "Select"}
+            value={stateId}
+            onChange={(e) => setStateId(e.target.value)}
+            options={states.map((s) => ({ value: s.id, label: s.name }))}
+          />
+        )}
+        {([
+          ["course", "Course / Program", "e.g., MBBS, MBA", course, setCourse],
+          ["campaign", "Campaign", "e.g., Winter Intake 2026", campaign, setCampaign],
+          ["area", "Area / City", "e.g., Andheri West", areaName, setAreaName],
+          ["pincode", "Pincode", "e.g., 400053", pincode, setPincode],
+        ] as const).filter(([key]) => !own.isHidden(key)).map(([key, label, example, value, setValue]) => (
+          <Input
+            key={key}
+            label={own.name(key, label)}
+            hint={own.hint(key)}
+            placeholder={own.example(key, example)}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        ))}
         {needsNote && (
           <div className="sm:col-span-2">
             <Textarea
-              label="Purpose Note"
+              label={own.name("purposeNote", "Purpose Note")}
+              hint={own.hint("purposeNote")}
               required
               placeholder="Describe the enquiry purpose…"
               value={purposeNote}
@@ -336,7 +341,8 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         {isEdit && isLost && (
           <div className="sm:col-span-2">
             <Textarea
-              label="Lost Reason"
+              label={own.name("lostReason", "Lost Reason")}
+              hint={own.hint("lostReason")}
               required
               placeholder="Why was this lead lost?"
               value={lostReason}

@@ -82,3 +82,110 @@ export const readCustomFieldValue = (
       return text === "YES" || text === "NO" ? { value: text } : problem("Choose Yes or No.");
   }
 };
+
+export type BuiltInField = {
+  key: string;
+  /** The original name. Two fields of the application are called "Remarks", so the settings show the part of the form too. */
+  label: string;
+  section?: string;
+  /** Other names of this field. No other field can take them, but this one can. */
+  aliases?: readonly string[];
+  canRename: boolean;
+  /** Why the field cannot be hidden. Exactly one of this and `hideEffect` is set. */
+  neededFor?: string;
+  /** What hiding changes, for the question before it. The texts use the current names of the other fields. */
+  hideEffect?: (nameOf: (key: string) => string, isHidden: (key: string) => boolean) => string;
+  /** The help text of the CRM is a safety note, so an own one is shown below it and never replaces it. */
+  keepsHint?: true;
+};
+const FILE_NOTE = "It is an upload button, and its name shows the limits for the file.";
+const TICKET_NOTE = "A flight ticket cannot be saved without it.";
+
+/**
+ * The CRM's own fields on the three forms, in the order of the form. Renaming and hiding change only the form: columns, API
+ * names, imports, exports and reports stay, and a hidden field keeps every saved value.
+ */
+export const BUILT_IN_FIELDS: Record<CustomFieldFormKey, readonly BuiltInField[]> = {
+  lead: [
+    { key: "name", label: "Full Name", aliases: ["Name"], canRename: true, neededFor: "It is required, and every list and registration uses it." },
+    { key: "phone", label: "Phone Number", aliases: ["Phone"], canRename: true, neededFor: "Calls, WhatsApp and the check for duplicates need it." },
+    { key: "email", label: "Email Address", aliases: ["Email"], canRename: true, neededFor: "A student cannot be registered without it." },
+    { key: "source", label: "Lead Source", aliases: ["Source"], canRename: true, neededFor: "Without it every new lead would count as Manual." },
+    { key: "purpose", label: "Purpose", canRename: true, neededFor: "A lead cannot be saved without it." },
+    { key: "status", label: "Status", canRename: true, neededFor: "Follow-ups and reports depend on it." },
+    {
+      key: "state", label: "State", canRename: true,
+      hideEffect: () => "New leads from this form will have no state, and the Lead Report will show it empty. A student registered from such a lead gets the state of the branch.",
+    },
+    {
+      key: "course", label: "Course / Program", aliases: ["Course"], canRename: true,
+      hideEffect: () => "New leads from this form will have no course. Documents reports will show it empty, and their Course filter will not find them.",
+    },
+    { key: "campaign", label: "Campaign", canRename: true, hideEffect: () => "New leads from this form will have no campaign, and the lead export will show it empty." },
+    {
+      key: "area", label: "Area / City", aliases: ["Area", "City"], canRename: true,
+      hideEffect: (nameOf, isHidden) => isHidden("pincode")
+        ? "New leads from this form will no longer be matched to a branch."
+        : `New leads from this form will be matched to a branch and counsellor only by ${nameOf("pincode")}.`,
+    },
+    {
+      key: "pincode", label: "Pincode", canRename: true,
+      hideEffect: (nameOf, isHidden) => isHidden("area")
+        ? "New leads from this form will no longer be matched to a branch."
+        : `New leads from this form will be matched to a branch and counsellor only by ${nameOf("area")}.`,
+    },
+    { key: "purposeNote", label: "Purpose Note", canRename: true, neededFor: "It is required when the purpose is Other." },
+    { key: "lostReason", label: "Lost Reason", canRename: true, neededFor: "It is required when a lead is marked as lost." },
+  ],
+  application: [
+    { key: "status", section: "Status", label: "Application Status", canRename: true, neededFor: "The whole admission process follows it." },
+    { key: "statusRemarks", section: "Status", label: "Remarks", canRename: true, neededFor: "It is required when an application is rejected." },
+    { key: "examType", section: "Exam / Interview", label: "Exam Type", canRename: true, neededFor: "The exam rules depend on it." },
+    { key: "examMode", section: "Exam / Interview", label: "Exam Mode", canRename: true, neededFor: "It is required for a scheduled exam." },
+    { key: "examStatus", section: "Exam / Interview", label: "Exam Status", canRename: true, neededFor: "The exam rules depend on it." },
+    { key: "examAt", section: "Exam / Interview", label: "Exam Date & Time", aliases: ["Exam Date"], canRename: true, neededFor: "It is required for a scheduled exam." },
+    {
+      key: "examResult", section: "Exam / Interview", label: "Exam Result", aliases: ["Result"], canRename: true,
+      hideEffect: () => "No new result can be entered, so the message to the student will say that the result is not set.",
+    },
+    { key: "examRemarks", section: "Exam / Interview", label: "Remarks", canRename: true, hideEffect: () => "Nobody can add or change these remarks until you restore the field." },
+    { key: "invitationStatus", section: "Invitation Letter", label: "Invitation Status", canRename: true, neededFor: "The visa step opens with it." },
+    { key: "invitationEntryDate", section: "Invitation Letter", label: "May Enter From", canRename: true, hideEffect: () => "The batch export will show it empty for new applications." },
+    { key: "visaStatus", section: "Visa", label: "Visa Status", aliases: ["Visa"], canRename: true, neededFor: "The visa countdown, its alerts and the luggage depend on it." },
+    { key: "visaEntryDate", section: "Visa", label: "Visa Entry Date", aliases: ["Entry Date"], canRename: true, keepsHint: true, neededFor: "The visa countdown, its alerts and the luggage depend on it." },
+    { key: "airline", section: "Flight Ticket", label: "Airline", canRename: true, neededFor: TICKET_NOTE },
+    { key: "flightNumber", section: "Flight Ticket", label: "Flight Number", canRename: true, neededFor: TICKET_NOTE },
+    { key: "fromAirport", section: "Flight Ticket", label: "From Airport", canRename: true, neededFor: TICKET_NOTE },
+    { key: "toAirport", section: "Flight Ticket", label: "To Airport", canRename: true, neededFor: TICKET_NOTE },
+    { key: "departureAt", section: "Flight Ticket", label: "Departure Date & Time", canRename: true, neededFor: TICKET_NOTE },
+    { key: "ticketRef", section: "Flight Ticket", label: "Ticket Reference / PNR", canRename: true, neededFor: TICKET_NOTE },
+    { key: "ticketStatus", section: "Flight Ticket", label: "Ticket Status", canRename: true, neededFor: "Batches depend on it." },
+    { key: "letterFile", section: "Files", label: "Admission Letter File", canRename: false, neededFor: FILE_NOTE },
+    { key: "invitationFile", section: "Files", label: "Invitation File", canRename: false, neededFor: FILE_NOTE },
+    { key: "visaFile", section: "Files", label: "Visa File", canRename: false, neededFor: FILE_NOTE },
+    { key: "ticketFile", section: "Files", label: "Ticket File", canRename: false, neededFor: FILE_NOTE },
+    { key: "batch", section: "Actions", label: "Batch", canRename: false, neededFor: "It is an action, not a field to fill in." },
+    { key: "officer", section: "Actions", label: "Assign Officer", canRename: false, neededFor: "It is an action, not a field to fill in." },
+    { key: "targetCollege", section: "Actions", label: "New Target College", canRename: false, neededFor: "It is an action, not a field to fill in." },
+  ],
+  "consultancy-payment": [
+    { key: "feeName", label: "Fee Name", canRename: true, hideEffect: () => "It always shows the same name, so payments work as before." },
+    { key: "dues", label: "Current Due Amount", canRename: true, neededFor: "Whoever takes the money must see what is still due." },
+    { key: "amount", label: "Pay Amount", aliases: ["Amount"], canRename: true, neededFor: "The accounts are calculated from it." },
+    { key: "concession", label: "Rest Amount Concession", canRename: true, hideEffect: () => "Nobody can give a concession until you restore it. Earlier concessions stay as they are." },
+    { key: "paidAt", label: "Payment Date and Time", canRename: true, neededFor: "The accounts are calculated from it." },
+    { key: "mode", label: "Select Mode", aliases: ["Payment Mode", "Mode"], canRename: true, neededFor: "It decides which details are needed." },
+    { key: "ledgerId", label: "Ledger Name", aliases: ["Ledger"], canRename: true, neededFor: "The accounts are calculated from it." },
+    { key: "senderName", label: "Sender's Name", canRename: true, neededFor: "It is required for a bank transfer." },
+    { key: "utr", label: "Reference / UTR No.", aliases: ["UTR", "UTR No."], canRename: true, neededFor: "It stops the same payment from being saved twice." },
+    { key: "cardType", label: "Card Type", canRename: true, neededFor: "It is required for a card payment." },
+    { key: "cardLast4", label: "Last 4 Digits of the Card", canRename: true, keepsHint: true, neededFor: "It is required for a card payment." },
+    { key: "approvalNumber", label: "Approval No.", canRename: true, neededFor: "It is required for a card payment." },
+    { key: "chequeNumber", label: "Cheque No.", canRename: true, neededFor: "It is required for a cheque." },
+    { key: "chequeDate", label: "Date on the Cheque", canRename: true, neededFor: "It is required for a cheque." },
+    { key: "chequeBank", label: "Bank of the Cheque", canRename: true, neededFor: "It is required for a cheque." },
+    { key: "receivedBy", label: "Payment Taken By", canRename: true, neededFor: "It is required, and the receipt shows it." },
+    { key: "files", label: "File", aliases: ["Files"], canRename: false, neededFor: "Its name changes with the payment mode, and only cash can be saved without a file." },
+    { key: "narration", label: "Narration", canRename: true, neededFor: "It is required, and the statement shows it." },
+  ],
+};

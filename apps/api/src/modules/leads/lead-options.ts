@@ -3,6 +3,7 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import type { LeadSourceKind } from "../../generated/prisma/enums.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import type { FormOption } from "../dropdowns/options.js";
+import { readBuiltInFields } from "../custom-fields/built-in.js";
 import { listActiveFields } from "../custom-fields/values.js";
 import { LeadApiError } from "./http.js";
 
@@ -91,7 +92,7 @@ export const chooseLeadOption = async (
 export const builtInSourceNames = async (tx: Prisma.TransactionClient, organizationId: string): Promise<Map<string, string>> =>
   new Map((await tx.leadSource.findMany({ where: { organizationId, code: { in: [...LEAD_SOURCE_VALUES] } }, select: { code: true, name: true } })).map(({ code, name }) => [code, name]));
 
-/** The lead dropdowns in their order, also with the options that are switched off, so old leads keep their names, and the extra fields of the form. */
+/** The lead dropdowns in their order, also with the options that are switched off, so old leads keep their names, the extra fields of the form, and changes of its own fields. */
 export const getLeadFormOptions = (organizationId: string) =>
   tenantTransaction(organizationId, async (tx) => {
     const orderBy = [{ sortOrder: "asc" }, { id: "asc" }] as const;
@@ -113,5 +114,5 @@ export const getLeadFormOptions = (organizationId: string) =>
     const lists = Object.fromEntries(Object.entries(LISTS).map(([name, key]) => [name, view(key, key === "lead-source"
       ? sources.map((source) => ({ ...source, label: source.name, worksLike: isAddedSource(source.code) ? leadSourceKind(source.code, source.worksLike) : null }))
       : values.filter(({ category }) => category === dropdownDefinition(key).category))])) as Record<keyof typeof LISTS, Array<FormOption & { isAutomatic?: true }>>;
-    return { ...lists, ...(customFields.length ? { customFields } : {}) };
+    return { ...lists, ...(customFields.length ? { customFields } : {}), ...(await readBuiltInFields(tx, organizationId, "LEAD")) };
   });
