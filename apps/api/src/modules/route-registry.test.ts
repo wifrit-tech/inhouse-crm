@@ -91,6 +91,8 @@ const { batchRouter } = await import("./batches/routes.js");
 const { consultancyRouter } = await import("./consultancy/routes.js");
 const { documentRouter } = await import("./documents/routes.js");
 const { admissionCellRouter } = await import("./admission-cell/routes.js");
+const { dropdownRouter } = await import("./dropdowns/routes.js");
+const { customFieldRouter } = await import("./custom-fields/routes.js");
 const { studentStaffRouter } = await import("./student/staff-routes.js");
 const { studentRouter } = await import("./student/routes.js");
 
@@ -113,6 +115,8 @@ test("registered permission middleware is marked as using the shared resolver", 
     consultancyRouter,
     documentRouter,
     admissionCellRouter,
+    dropdownRouter,
+    customFieldRouter,
   ])
     assertPermissionHandlersUseSharedResolver(router as unknown as RouterLike);
 
@@ -160,6 +164,7 @@ test("leads routers expose the registered CRM handlers", () => {
       "POST /api/crm/leads",
       "GET /api/crm/leads",
       "GET /api/crm/leads/stats",
+      "GET /api/crm/leads/form-options",
       "GET /api/crm/leads/report",
       "GET /api/crm/leads/report/options",
       "GET /api/crm/leads/report/export",
@@ -303,6 +308,7 @@ test("auth, employee, roles, and platform routers expose their API handlers", ()
       "GET /api/organization/admissions/portal/overview",
       "GET /api/organization/admissions/portal/students/:studentId",
       "GET /api/organization/admissions/students/:studentId/flight-ticket/file",
+      "PATCH /api/organization/admissions/applications/:applicationId/custom-fields",
       "PATCH /api/organization/admissions/applications/:applicationId/documents/:documentId/review",
       "PATCH /api/organization/admissions/applications/:applicationId/exam",
       "PATCH /api/organization/admissions/applications/:applicationId/invitation",
@@ -493,6 +499,34 @@ test("the Admission Cell exposes only its approved routes", () => {
       "GET /api/organization/admission-cell/applications",
       "GET /api/organization/admission-cell/reference-data",
     ].sort(),
+  );
+});
+
+test("the dropdown options expose only their approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(dropdownRouter as unknown as RouterLike, "/api/organization/dropdowns"),
+    [
+      "DELETE /api/organization/dropdowns/:key/options/:optionId",
+      "GET /api/organization/dropdowns",
+      "PATCH /api/organization/dropdowns/:key/options/:optionId",
+      "POST /api/organization/dropdowns/:key/options",
+      "PUT /api/organization/dropdowns/:key/options/:optionId/status",
+      "PUT /api/organization/dropdowns/:key/order",
+    ],
+  );
+});
+
+test("the custom fields expose only their approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(customFieldRouter as unknown as RouterLike, "/api/organization/custom-fields"),
+    [
+      "DELETE /api/organization/custom-fields/:form/fields/:fieldId",
+      "GET /api/organization/custom-fields",
+      "PATCH /api/organization/custom-fields/:form/fields/:fieldId",
+      "POST /api/organization/custom-fields/:form/fields",
+      "POST /api/organization/custom-fields/:form/fields/:fieldId/restore",
+      "PUT /api/organization/custom-fields/:form/order",
+    ],
   );
 });
 

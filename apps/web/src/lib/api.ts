@@ -2,6 +2,7 @@
 
 import { apiRequest } from "./api-client";
 import type { SessionInfo, StudentLoginChannel, WorkspaceType } from "./types";
+import type { FieldInput, FieldValues } from "@/features/custom-fields/types";
 
 export type LeadReportQuery = Record<string, string | number | undefined>;
 
@@ -108,6 +109,8 @@ export const leadsApi = {
     apiRequest("/api/crm/leads/dashboard", { query }),
   list: (query?: Record<string, string | number | undefined>) =>
     apiRequest("/api/crm/leads", { query }),
+  /** INTERNAL workspaces only. */
+  formOptions: () => apiRequest("/api/crm/leads/form-options"),
   report: (query: LeadReportQuery) => apiRequest("/api/crm/leads/report", { query }),
   reportOptions: () => apiRequest("/api/crm/leads/report/options"),
   /** For saveBlob. Without `page` the file holds every matching lead. */
@@ -128,7 +131,7 @@ export const leadsApi = {
     apiRequest(`/api/crm/leads/${id}`, { method: "PATCH", body }),
   bulkAssign: (body: { leadIds: string[]; assignedToId: string }) =>
     apiRequest("/api/crm/leads/bulk/assign", { method: "PATCH", body }),
-  bulkStatus: (body: { leadIds: string[]; status: string }) =>
+  bulkStatus: (body: { leadIds: string[] } & Record<string, unknown>) =>
     apiRequest("/api/crm/leads/bulk/status", { method: "PATCH", body }),
   assignableCounsellors: () =>
     apiRequest("/api/crm/leads/assignable-counsellors"),
@@ -220,6 +223,11 @@ export const admissionsApi = {
     apiRequest(`/api/organization/admissions/applications/${id}/status`, {
       method: "PATCH",
       body,
+    }),
+  updateCustomFields: (id: string, customFields: FieldValues) =>
+    apiRequest(`/api/organization/admissions/applications/${id}/custom-fields`, {
+      method: "PATCH",
+      body: { customFields },
     }),
   updateExam: (id: string, body: Record<string, unknown>) =>
     apiRequest(`/api/organization/admissions/applications/${id}/exam`, {
@@ -644,6 +652,38 @@ export const orgApi = {
     apiRequest(`/api/organization/lookups/field-bindings/${fieldKey}`, {
       method: "DELETE",
     }),
+};
+
+const DROPDOWNS = "/api/organization/dropdowns";
+/** Each change answers with the changed dropdown. */
+export const dropdownsApi = {
+  list: () => apiRequest(DROPDOWNS),
+  add: (key: string, body: { label: string; worksLike?: string }) =>
+    apiRequest(`${DROPDOWNS}/${key}/options`, { method: "POST", body }),
+  rename: (key: string, id: string, label: string) =>
+    apiRequest(`${DROPDOWNS}/${key}/options/${id}`, { method: "PATCH", body: { label } }),
+  setActive: (key: string, id: string, isActive: boolean) =>
+    apiRequest(`${DROPDOWNS}/${key}/options/${id}/status`, { method: "PUT", body: { isActive } }),
+  reorder: (key: string, optionIds: string[]) =>
+    apiRequest(`${DROPDOWNS}/${key}/order`, { method: "PUT", body: { optionIds } }),
+  remove: (key: string, id: string) =>
+    apiRequest(`${DROPDOWNS}/${key}/options/${id}`, { method: "DELETE" }),
+};
+
+const CUSTOM_FIELDS = "/api/organization/custom-fields";
+/** Each change answers with the changed form. */
+export const customFieldsApi = {
+  list: () => apiRequest(CUSTOM_FIELDS),
+  add: (form: string, body: FieldInput) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/fields`, { method: "POST", body }),
+  change: (form: string, id: string, body: FieldInput) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/fields/${id}`, { method: "PATCH", body }),
+  reorder: (form: string, fieldIds: string[]) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/order`, { method: "PUT", body: { fieldIds } }),
+  remove: (form: string, id: string) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/fields/${id}`, { method: "DELETE" }),
+  restore: (form: string, id: string) =>
+    apiRequest(`${CUSTOM_FIELDS}/${form}/fields/${id}/restore`, { method: "POST" }),
 };
 
 export const notificationsApi = {

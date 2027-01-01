@@ -9,7 +9,7 @@ Groups students who travel together. The Batch heading in the sidebar has four p
 | Batch Dashboard | `/batches/dashboard` | Totals and all batches. Create, edit, delete, history, students, permissions |
 | Batch Apply | `/batches/apply` | Paid students with a college application. Select those without a batch and apply one |
 | Batch Assign List | `/batches/assigned` | Students in a batch whose documents are not all complete |
-| Batch Final List | `/batches/final` | Students with invitation `RECEIVED`, visa `RECEIVED` and flight ticket `BOOKED` |
+| Batch Final List | `/batches/final` | Students with invitation `RECEIVED`, visa `RECEIVED` and flight ticket `BOOKED`, or an added option that works like it |
 
 Admission staff use the same pages at `/admission-portal/batches/*`. The Batch tab in the application drawer still sets one student's batch, for the Organization Admin only.
 
@@ -116,6 +116,8 @@ Migration `20261231200000_visa_countdown_luggage`:
 `batches.test.ts` (fields, filters, exports) needs no new columns. `batches.integration.test.ts` and `shared-applications.integration.test.ts` need these migrations in `crm_permissions_test`. `visa-validity.test.ts` checks days 0, 30, 40, 44, 45 and 90, and `visa-alerts.integration.test.ts` checks luggage, the batch limit and the alerts.
 
 ## 11. Change history
+- 2026-12-31: Source Type shows the current name of a lead source, such as "WhatsApp" instead of "Whatsapp", also in exports.
+- 2026-12-31: Lists, luggage and visa alerts also count added options by the one they work like.
 - 2026-12-31: Added the visa countdown, the 45-day limit and Add Luggage.
 - 2026-12-29: Rows in the Assign List and Final List line up: the first line of every cell is at the same height, with details below it (`alignRows` in `DataTable`).
 - 2026-12-28: Added the Batch module, permissions, exports and history.

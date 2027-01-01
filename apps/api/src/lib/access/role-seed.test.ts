@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BATCH_ACTION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS, CRM_ROLES } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CONFIGURATION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS, CRM_ROLES } from "@crm/shared";
 import { grants, seedOrganizationRoles } from "./role-seed.js";
 import { isPermissionEnabledForWorkspace } from "./permission-modules.js";
 
@@ -54,11 +54,11 @@ test("Clash Leads is seeded for the INTERNAL organization admin only", async () 
   );
 });
 
-test("batch and consultancy permissions are seeded for the organization admin only, so nobody else gets the modules automatically", async () => {
+test("batch, consultancy and configuration permissions are seeded for the organization admin only, so nobody else gets the modules automatically", async () => {
   const rows: Array<{ role: string; permission: string; scope: string }> = [];
   const db = { roleGrant: { createMany: async ({ data }: { data: typeof rows }) => rows.push(...data) } } as never;
   await seedOrganizationRoles(db, "internal-org", "INTERNAL");
-  for (const permission of ["batches:read", ...BATCH_ACTION_PERMISSIONS, ...CONSULTANCY_PERMISSIONS])
+  for (const permission of ["batches:read", ...BATCH_ACTION_PERMISSIONS, ...CONSULTANCY_PERMISSIONS, ...CONFIGURATION_PERMISSIONS])
     assert.deepEqual(
       rows.filter((row) => row.permission === permission && row.scope !== "NONE").map(({ role, scope }) => [role, scope]),
       [["CRM_ORGANIZATION_ADMIN", "ALL"]],

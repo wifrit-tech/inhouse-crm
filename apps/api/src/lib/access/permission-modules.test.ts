@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BATCH_ACTION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CONFIGURATION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS } from "@crm/shared";
 import {
   assertPermissionsEnabledForWorkspace,
   filterPermissionsForWorkspace,
@@ -52,6 +52,15 @@ test("Admission Cell permission is available only to INTERNAL workspaces", () =>
   assert.equal(CRM_PERMISSIONS.includes("admission-cell:read"), true);
   assert.equal(isPermissionEnabledForWorkspace("INTERNAL", "admission-cell:read"), true);
   assert.equal(isPermissionEnabledForWorkspace("SAAS", "admission-cell:read"), false);
+});
+
+test("Configuration permissions are available only to INTERNAL workspaces", () => {
+  assert.equal(CONFIGURATION_PERMISSIONS.length, 12);
+  for (const permission of CONFIGURATION_PERMISSIONS) {
+    assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);
+  }
 });
 
 test("Batch actions are available only to INTERNAL workspaces", () => {

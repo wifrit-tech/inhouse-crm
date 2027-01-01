@@ -1,15 +1,23 @@
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { optionSelect, viewOption } from "../dropdowns/options.js";
 import { requireStudent } from "./service.js";
 
 type Tx = Prisma.TransactionClient;
 export type UpdateType = "PAYMENT" | "APPLICATION" | "DOCUMENT" | "EXAM" | "INVITATION" | "VISA" | "BATCH" | "FLIGHT" | "GENERAL";
-type StudentUpdate = { id: string; type: UpdateType; title: string; description: string; status: string | null; createdAt: Date; /** A page of the student portal. */ link?: string };
+type StudentUpdate = { id: string; type: UpdateType; title: string; description: string; status: string | null; /** The name of an admission status. */ statusLabel?: string; createdAt: Date; /** A page of the student portal. */ link?: string };
 
 const MAX_UPDATES = 100;
 const PAYMENTS_PAGE = "/student-portal/payments";
 const newestFirst = { orderBy: { createdAt: "desc" as const }, take: MAX_UPDATES };
+
+const STATUS_CATEGORIES: Partial<Record<UpdateType, string>> = {
+  APPLICATION: "college_application.status",
+  EXAM: "college_application.exam_status",
+  INVITATION: "college_application.invitation_status",
+  VISA: "college_application.visa_status",
+};
 
 /** Only `studentMessage`, written for students, is read. Internal remarks are never selected. */
 const applicationUpdates = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentUpdate[]> => {
@@ -26,9 +34,16 @@ const applicationUpdates = async (tx: Tx, organizationId: string, studentId: str
     ...newestFirst,
     select: { id: true, eventType: true, newValue: true, studentMessage: true, createdAt: true },
   });
+  // The history keeps the code of the chosen option, which can be an added one.
+  const options = await tx.lookupValue.findMany({ where: { organizationId, category: { in: Object.values(STATUS_CATEGORIES) } }, select: { category: true, ...optionSelect } });
   return rows.map((row) => {
     const [type, title] = events[row.eventType] ?? ["APPLICATION", "Application status updated"];
-    return { id: `application-${row.id}`, type, title, description: row.studentMessage!, status: row.newValue, createdAt: row.createdAt };
+    const option = options.find(({ category, code }) => category === STATUS_CATEGORIES[type] && code === row.newValue);
+    return {
+      id: `application-${row.id}`, type, title, description: row.studentMessage!, createdAt: row.createdAt,
+      status: option ? viewOption(option).code : row.newValue,
+      ...(option ? { statusLabel: option.label } : {}),
+    };
   });
 };
 

@@ -2,6 +2,7 @@ import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { studentRecipients } from "../admissions/service.js";
 import { FLY_LIMIT_DAYS, visaCountdown } from "../admissions/visa-validity.js";
+import { optionSelect, ruleCode } from "../dropdowns/options.js";
 import { batchLabel, lockStudents } from "./service.js";
 
 const refused = (code: string, message: string) =>
@@ -41,7 +42,7 @@ export const addLuggage = (
           select: {
             fullName: true,
             departureAt: true,
-            ticketStatus: { select: { code: true } },
+            ticketStatus: { select: optionSelect },
           },
         },
       },
@@ -67,14 +68,14 @@ export const addLuggage = (
           },
           select: {
             visaReceivedOn: true,
-            visaStatus: { select: { code: true } },
+            visaStatus: { select: optionSelect },
           },
         })
       : null;
     const visa = visaCountdown({
-      visaReceived: application?.visaStatus?.code === "RECEIVED",
+      visaReceived: ruleCode(application?.visaStatus) === "RECEIVED",
       visaReceivedOn: application?.visaReceivedOn ?? null,
-      ticketBooked: student.ticketStatus?.code === "BOOKED",
+      ticketBooked: ruleCode(student.ticketStatus) === "BOOKED",
       departureAt: student.departureAt,
       batchFlew: batch.flyStatus === "FLY",
       batchDate: batch.departureDate,

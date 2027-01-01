@@ -21,6 +21,7 @@ import {
 import type { ParsedUpload } from "./upload.js";
 import { documentLocked, findRejected, isDoubleUpload, recordUpload, startVerification } from "../documents/history.js";
 import { mayKnow } from "../documents/notify.js";
+import { codesLike, optionSelect, ruleCode, viewOption, withStatusNames } from "../dropdowns/options.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
 
@@ -68,6 +69,7 @@ const preferencesForStudent = (
   tx: Tx,
   organizationId: string,
   studentId: string,
+  submittedCodes: readonly string[],
 ) =>
   tx.collegeApplication.findMany({
     where: { organizationId, studentId, withdrawnAt: null },
@@ -85,18 +87,18 @@ const preferencesForStudent = (
           countryId: true,
         },
       },
-      status: { select: { code: true, label: true } },
-      _count: { select: { histories: { where: { eventType: { in: ["APPLICATION_STATUS", "ADMISSION_LETTER_RECEIVED"] }, newValue: { in: SUBMITTED_STATUSES } } } } },
+      status: { select: optionSelect },
+      _count: { select: { histories: { where: { eventType: { in: ["APPLICATION_STATUS", "ADMISSION_LETTER_RECEIVED"] }, newValue: { in: [...submittedCodes] } } } } },
       histories: { where: { eventType: "APPLICATION_STATUS" }, orderBy: { createdAt: "desc" }, take: 1, select: { studentMessage: true } },
-      examStatus: { select: { code: true, label: true } },
+      examStatus: { select: optionSelect },
       examType: { select: { label: true } },
       examMode: { select: { label: true } },
       examAt: true,
       examResult: true,
       letterFileKey: true,
       letterReceivedAt: true,
-      invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true,
-      visaStatus: { select: { code: true, label: true } }, visaFileKey: true,
+      invitationStatus: { select: optionSelect }, invitationFileKey: true,
+      visaStatus: { select: optionSelect }, visaFileKey: true,
     },
   });
 
@@ -262,7 +264,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
         registrationNo: true,
         registrationId: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true,
-        ticketStatus: { select: { code: true, label: true } }, ticketFileKey: true,
+        ticketStatus: { select: optionSelect }, ticketFileKey: true,
         batchLinks: {
           where: { cancelledAt: null },
           orderBy: { createdAt: "desc" },
@@ -289,8 +291,9 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
     if (!profile)
       throw new ApiError(404, "NOT_FOUND", "Student profile was not found.");
 
+    const submittedCodes = await codesLike(tx, organizationId, "application-status", SUBMITTED_STATUSES);
     const [preferences, documents, payments, paymentLink, updates] = await Promise.all([
-      preferencesForStudent(tx, organizationId, student.id),
+      preferencesForStudent(tx, organizationId, student.id, submittedCodes),
       documentsForStudent(tx, organizationId, student.id),
       paymentsForStudent(tx, organizationId, student.id),
       tx.paymentLink.findFirst({
@@ -319,8 +322,8 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
     };
     const studentPreferences = preferences.map(
       ({ letterFileKey, invitationFileKey, visaFileKey, _count, ...preference }) => ({
-        ...preference,
-        isSubmitted: _count.histories > 0 || SUBMITTED_STATUSES.includes(preference.status?.code ?? ""),
+        ...withStatusNames(preference),
+        isSubmitted: _count.histories > 0 || SUBMITTED_STATUSES.includes(ruleCode(preference.status) ?? ""),
         statusReason: preference.histories[0]?.studentMessage ?? null,
         letterFileUrl: letterFileKey ? `/api/student/me/admissions/${encodeURIComponent(preference.id)}/letter/file` : null,
         hasLetter: Boolean(letterFileKey),
@@ -333,7 +336,7 @@ export const getStudentPortal = (organizationId: string, userId: string) =>
       isStudent: true as const,
       profile: {
         ...basicProfile,
-        flightTicket: { airline: profile.airline, flightNumber: profile.flightNumber, fromAirport: profile.fromAirport, toAirport: profile.toAirport, departureAt: profile.departureAt, reference: profile.ticketRef, status: profile.ticketStatus, fileUrl: profile.ticketFileKey ? "/api/student/me/flight-ticket/file" : null },
+        flightTicket: { airline: profile.airline, flightNumber: profile.flightNumber, fromAirport: profile.fromAirport, toAirport: profile.toAirport, departureAt: profile.departureAt, reference: profile.ticketRef, status: profile.ticketStatus && viewOption(profile.ticketStatus), fileUrl: profile.ticketFileKey ? "/api/student/me/flight-ticket/file" : null },
         batch: profile.batchLinks[0] ? { name: profile.batchLinks[0].batch.name, status: profile.batchLinks[0].status ?? profile.batchLinks[0].batch.status } : null,
         ...(internal
           ? {
@@ -432,7 +435,7 @@ export const savePreferences = (
       );
 
     await saveCollegeChoice(tx, organizationId, student, collegeIds);
-    return preferencesForStudent(tx, organizationId, student.id);
+    return (await preferencesForStudent(tx, organizationId, student.id, SUBMITTED_STATUSES)).map(withStatusNames);
   });
 
 type ExistingPreference = {
@@ -452,6 +455,8 @@ type ExistingPreference = {
   visaStatusId: string | null;
   histories: Array<{ id: string }>;
   assignmentHistory: Array<{ id: string }>;
+  /** Filled extra fields. An emptied one has no row, and a hidden one still has its value. */
+  customFieldValues?: Array<{ id: string }>;
 };
 
 export const preferenceHasProcessing = (application: ExistingPreference) =>
@@ -468,7 +473,8 @@ export const preferenceHasProcessing = (application: ExistingPreference) =>
     application.invitationStatusId ||
     application.visaStatusId ||
     application.histories.length ||
-    application.assignmentHistory.length,
+    application.assignmentHistory.length ||
+    application.customFieldValues?.length,
   );
 
 export const reconcileStudentCollegeApplications = async (
@@ -497,6 +503,7 @@ export const reconcileStudentCollegeApplications = async (
       visaStatusId: true,
       histories: { take: 1, select: { id: true } },
       assignmentHistory: { take: 1, select: { id: true } },
+      customFieldValues: { take: 1, select: { id: true } },
     },
   })) as ExistingPreference[];
   const desired = collegeIds.map((collegeId, index) => ({
@@ -513,17 +520,18 @@ export const reconcileStudentCollegeApplications = async (
   )
     return false;
 
+  const locked = () =>
+    new ApiError(
+      409,
+      "PREFERENCE_LOCKED",
+      "An application already being processed cannot be changed. Please contact your Admission Department.",
+    );
   for (const application of existing) {
     if (!preferenceHasProcessing(application)) continue;
     const next = desired.find(
       (item) => item.collegeId === application.collegeId,
     );
-    if (!next || next.preference !== application.preference)
-      throw new ApiError(
-        409,
-        "PREFERENCE_LOCKED",
-        "An application already being processed cannot be changed. Please contact your Admission Department.",
-      );
+    if (!next || next.preference !== application.preference) throw locked();
   }
 
   const desiredByCollege = new Map(desired.map((item) => [item.collegeId, item]));
@@ -537,6 +545,9 @@ export const reconcileStudentCollegeApplications = async (
   if (removableIds.length)
     await tx.collegeApplication.deleteMany({
       where: { organizationId, studentId, id: { in: removableIds } },
+    }).catch((error: unknown) => {
+      // Admission staff filled in the application after we looked.
+      throw (error as { code?: string }).code === "P2003" ? locked() : error;
     });
   const reorder = preserved.filter((application) => {
     const next = desiredByCollege.get(application.collegeId);

@@ -104,7 +104,7 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
     }, { "404": { description: "The ledger was not found." }, ...LEDGER_EXISTS }, RECEIVABLES),
   },
   [`${base}/students/{studentId}/payment-form`]: {
-    get: operation("Student details, fee totals, active ledgers and the reason no payment can be added, if any", "consultancy:collect", { parameters: [studentId] }, NOT_FOUND, RECEIVABLES),
+    get: operation("Student details, fee totals, active ledgers, payment modes and the reason no payment can be added, if any", "consultancy:collect", { parameters: [studentId] }, NOT_FOUND, RECEIVABLES),
   },
   [`${base}/students/{studentId}/photo`]: {
     get: operation("The student's photo", "consultancy:collect or consultancy:statement", { parameters: [studentId] }, { "200": { description: "The image." }, "404": { description: "The student was not found or has no photo." } }, STATEMENT_PAGES),
@@ -122,6 +122,7 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
           restAsConcession: { type: "string", enum: ["true", "false"], default: "false" },
           ledgerId: { type: "string", description: "An active ledger." },
           mode: { type: "string", enum: ["CASH", "UPI", "BANK_TRANSFER", "CHEQUE", "CARD"] },
+          modeOption: { type: "string", description: "Code of a payment mode the workspace added. mode must be the built-in one it works like." },
           receivedBy: { type: "string", maxLength: 120, description: "Who took the payment. The signed-in user is saved as well." },
           narration: { type: "string", maxLength: 500 },
           utr: { type: "string", maxLength: 100, description: "UPI and BANK_TRANSFER only, required there. Can be used once." },
@@ -134,6 +135,7 @@ export const consultancyPaths: Record<string, Record<string, unknown>> = {
           chequeBank: { type: "string", maxLength: 120 },
           currentDues: { type: "string", description: "The dues the form showed." },
           requestId: { type: "string", format: "uuid", description: "One per opened form. Sending it again saves nothing new." },
+          customFields: { type: "string", description: "The extra fields of the form, as a JSON object of field ID and value. payment-form lists them. A required one must be filled in." },
           files: { type: "array", maxItems: 5, description: "PDF, JPG or PNG, up to 200 KB each. At least one unless the mode is CASH. Stored privately.", items: { type: "string", format: "binary" } },
         },
       } } } },

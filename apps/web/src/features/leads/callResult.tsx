@@ -3,6 +3,7 @@
 import React from "react";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { optionChoices, optionName, useLeadOptions } from "./leadOptions";
 
 export const CALL_OUTCOMES = [
   { value: "CALL_PICKUP", label: "Call Pickup" },
@@ -84,6 +85,7 @@ export function CallResultFields({
   value: CallResult;
   onChange: (next: CallResult) => void;
 }) {
+  const lists = useLeadOptions();
   const set = (patch: Partial<CallResult>) => onChange({ ...value, ...patch });
   return (
     <>
@@ -91,7 +93,7 @@ export function CallResultFields({
         label="Call Outcome"
         value={value.outcome}
         onChange={(e) => set({ outcome: e.target.value })}
-        options={CALL_OUTCOMES}
+        options={optionChoices(lists?.callResults, CALL_OUTCOMES)}
       />
       {value.outcome === "OTHER" && (
         <Input label="Outcome Reason" required value={value.outcomeReason} onChange={(e) => set({ outcomeReason: e.target.value })} />
@@ -103,7 +105,7 @@ export function CallResultFields({
           placeholder="Select response"
           value={value.response}
           onChange={(e) => set({ response: e.target.value })}
-          options={RESPONSES}
+          options={optionChoices(lists?.responses, RESPONSES)}
         />
       )}
       {isDeclined(value) && (
@@ -133,8 +135,9 @@ export function CallResultFields({
 
 /** The result of a finished call, for follow-up cards and lists. */
 export function CallResultBadge({ outcome, response }: { outcome?: string | null; response?: string | null }) {
+  const lists = useLeadOptions();
   const answer = RESPONSES.find((r) => r.value === response);
-  if (answer) return <Badge tone={RESPONSE_TONES[answer.value]}>{answer.label}</Badge>;
+  if (answer) return <Badge tone={RESPONSE_TONES[answer.value]}>{optionName(lists?.responses, answer.value, answer.label)}</Badge>;
   const result = CALL_OUTCOMES.find((o) => o.value === outcome);
-  return result ? <Badge>{result.label}</Badge> : null;
+  return result ? <Badge>{optionName(lists?.callResults, result.value, result.label)}</Badge> : null;
 }

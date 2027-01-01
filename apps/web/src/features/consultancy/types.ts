@@ -1,5 +1,7 @@
 import { apiRequest } from "@/lib/api-client";
 import type { BatchQuery } from "@/lib/api";
+import type { CustomFieldAnswer, CustomFieldDefinition } from "@/features/custom-fields/types";
+import type { FormOption } from "@/lib/types";
 
 export type FeeStatus = "ADDED" | "PENDING" | "CANCELLED";
 export const FEE_STATUS: Record<FeeStatus, { label: string; tone: "emerald" | "amber" | "rose" }> = {
@@ -75,6 +77,7 @@ export interface FeeTotals { totalFee: string | null; registration: string; paid
 }
 export interface Ledger { id: string; name: string; bankAccount: string | null; company: string | null }
 export interface ManagedLedger extends Ledger { isActive: boolean; paymentCount: number }
+/** The built-in modes. Their current names, and the added modes, come with the data. */
 export const PAYMENT_MODES = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", CHEQUE: "Cheque", CARD: "Card" };
 export type PaymentMode = keyof typeof PAYMENT_MODES;
 export const CARD_TYPES: Record<string, string> = { DEBIT: "Debit Card", CREDIT: "Credit Card", OTHER: "Other Card" };
@@ -93,12 +96,16 @@ export interface PaymentFormData {
   blocked: { code: string; message: string } | null;
   /** Active ones only. */
   ledgers: Ledger[];
+  /** Also those that are switched off. Empty in a workspace without its own list. */
+  modes: FormOption[];
   /** Today in India. */
   today: string;
   /** The date and time in India, as a datetime-local field writes it. */
   now: string;
   /** The signed-in user, who usually took the payment too. */
   receivedBy: string;
+  /** Extra fields an administrator added to this form, if there are any. */
+  customFields?: CustomFieldDefinition[];
 }
 export interface SavedPayment { entryId: string; receiptNo: string; amount: string; concession: string | null; fileCount: number; chequeStatus: ChequeStatus | null; dues: string | null }
 export interface StatementLine {
@@ -116,6 +123,8 @@ export interface StatementLine {
   balance: string;
   narration: string | null;
   mode: PaymentMode | null;
+  /** Its current name, also of a mode the workspace added. */
+  modeName?: string;
   paidOnline: boolean;
   ledger: Omit<Ledger, "id"> | null;
   utr: string | null;
@@ -132,6 +141,8 @@ export interface StatementLine {
   senderName: string | null;
   card: { type: string; last4: string; approvalNumber: string } | null;
   cheque: { number: string; date: string; bank: string; status: ChequeStatus; statusOn: string | null } | null;
+  /** What was entered in the extra fields of the payment form, also in fields deleted since. */
+  customFields?: CustomFieldAnswer[];
 }
 export interface Statement {
   student: PaymentFormData["student"] & { dateOfBirth: string | null; isCancelled: boolean };

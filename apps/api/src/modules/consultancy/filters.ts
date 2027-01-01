@@ -45,7 +45,9 @@ export const SOURCE_KEY = Prisma.sql`(CASE
   WHEN ag."id" IS NOT NULL THEN 'agent:' || ag."id"
   WHEN ls."id" IS NOT NULL THEN 'source:' || ls."id"
   WHEN l."source" IS NOT NULL THEN 'type:' || l."source"::text END)`;
-export const SOURCE_NAME = Prisma.sql`coalesce(ag."name", ls."name", initcap(replace(l."source"::text, '_', ' ')))`;
+/** A lead added by hand keeps only the general type, so it gets the current name of that built-in source. */
+export const SOURCE_NAME = Prisma.sql`coalesce(ag."name", ls."name",
+  (SELECT src."name" FROM "LeadSource" src WHERE src."organizationId" = s."organizationId" AND src."code" = l."source"::text), initcap(replace(l."source"::text, '_', ' ')))`;
 
 /** Agent students name one college before they have an application. It counts only until then. */
 const collegeFilter = (application: Prisma.Sql, agentCollege: Prisma.Sql, values: readonly string[] | undefined) =>

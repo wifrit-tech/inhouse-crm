@@ -37,7 +37,7 @@
 - `admissionRoleApiBoundary` is the single API boundary for exact ADMISSION role accounts. It permits auth/security, notifications, assigned admission application routes, and assigned college reads; broader role/user grants do not open other modules. Permission data is unchanged. Admin and other roles continue through the prior API behavior.
 - Login routes Admission staff, including MFA completion, to `/admission-portal`; opening a staff page redirects only Admission. `/settings/security` renders without the staff sidebar for Admission. Other roles' login destinations and screens are unchanged.
 - Admission step order is enforced for every role except exact `ADMISSION`, which may work in any order: the exam can be saved at `APPLIED` or `ADMISSION_LETTER_RECEIVED`, the letter needs `APPLIED` and does not wait for the exam, the invitation needs the letter and a finished exam, and the visa needs the invitation. The `APPLIED` rule still applies to Admission. Portal and staff drawer share `ApplicationDrawer`, but tabs differ through `admissionPortalMode`.
-- `ExamInterviewForm` is the only exam form, used by `ApplicationDrawer` and `/admissions/exam-interview`. Its radio buttons find the lookup values `EXAM`, `INTERVIEW`, `ONLINE` and `OFFLINE` by code or label. No screen can switch a lookup value back on after it was deactivated. `20261231220000_exam_interview_options` was applied to local `crm_dev` on 2026-12-31, not to the live database.
+- `ExamInterviewForm` is the only exam form, used by `ApplicationDrawer` and `/admissions/exam-interview`. Its types and modes are all options that are switched on, plus the saved one. `20261231220000_exam_interview_options` was applied to local `crm_dev` on 2026-12-31, not to the live database.
 - `StudentDocument` does not record a college. Staff Students-page letters are shown in the portal only when the student's sole application is certain (`placeStaffLetters`).
 - Admission dashboard counts are unique students; Pending Docs counts students whose newest version of any document type is `UPLOADED`, `UNDER_REVIEW`, `REJECTED`, or `RE_UPLOAD_REQUIRED`. Apply is valid once from `READY_FOR_SUBMISSION`. Shared document uploader/reviewer and flight ticket audit details display only when the existing data is present; no schema change or migration.
 - Admission role grants are not changed by the portal. Backend application list/detail/update/download scope is nevertheless own or unassigned application plus active college access, even if effective `applications:manage` or `students:write` scope is broader. Admin owns application assignment.
@@ -196,6 +196,25 @@
 
 ## Branches
 - `GET /api/organization/branches` is paginated (10 by default), so code that needs every branch must page through it. Branch types are `LookupValue` rows in the fixed category `branch_type`, not a field binding. `BranchesTab.tsx` loads its own data; the Org Hub page only receives the count.
+
+## Dropdown options (phases 1 to 3 of 6, since 2026-12-31)
+- INTERNAL only. `DROPDOWNS` in `packages/shared/src/lookups.ts` is the only list of the 16 dropdowns, their built-in codes and which of those the logic needs. Rules, API and phases: `docs/features/dropdowns.md`. The admission, lead and Cons Fee forms, their lists, the CSV import, the reports and Settings > Dropdowns use them. The lead CSV export keeps the built-in codes on purpose.
+- A rule about an admission status must compare `ruleCode()` or `ruleCodeSql()` from `modules/dropdowns/options.ts`, never the `code` of the option alone, or added options are missed. Save a chosen option through `findChosenOption`, which accepts a switched-off one only for a record that already has it.
+- The enum columns (`Lead.lifecycleStatus`, `purpose`, `source`, `ConsultancyEntry.mode`) stay the value all logic reads. An added option "works like" a built-in one: save the built-in code in the enum and the option ID in `statusOptionId`, `purposeOptionId`, `sourceId` or `modeOptionId`. Empty means the built-in option. Leads do this through `chooseLeadOption` in `modules/leads/lead-options.ts`. Code that changes `lifecycleStatus` must also clear `statusOptionId`.
+- "Works like" is `worksLike`, not `LookupValue.behavior` or `systemKey`, which document types and statuses use.
+- `lead.status`, `lead.purpose`, `payment.mode`, `lead.follow_up_type`, `lead.call_outcome` and `lead.response` are hidden from `/api/organization/lookups`.
+- The 12 permissions in `CONFIGURATION_PERMISSIONS` belong to the Organization Admin by default. Only `dropdowns:*` and `custom-fields:*` open something so far.
+- `20261231230000_dropdown_options` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-31, not to the live database. Apply it there before deploying the code. `rollback.sql` in its folder undoes it. `20261231220000_exam_interview_options` is still pending on `crm_permissions_test`.
+- `20261231235000_admission_option_names` (normal names for the exam, invitation, visa and ticket statuses) was applied to the same two local databases on 2026-12-31, not to the live database.
+
+## Custom fields (phase 4 of 6, since 2027-01-01)
+- INTERNAL only. Rules, API and database access: `docs/features/custom-fields.md`. Other modules read and save values only through `modules/custom-fields/values.ts`.
+- An empty value has no `CustomFieldValue` row. `preferenceHasProcessing` relies on it: one row locks the student's college choice, also when the field is hidden.
+- Required fields are checked only by the form's own Save. New code that changes a lead, an application or a payment must not check them.
+- Never add `customFields` to a student API reply; `custom-field-privacy.integration.test.ts` checks every route a student can read.
+- `20270101100000_custom_fields` was applied to `crm_permissions_test` and local `crm_dev` on 2027-01-01, not to the live database. Apply it there before deploying the code. It gives `crm_app` its access itself.
+- Every new table needs a grant for the role `test` in `crm_permissions_test`, because migrations run as `crm_migrator` and do not know that role. Give it the same access as `crm_app`, and ask before doing so.
+- Known older error: a student who swaps the 1st and 2nd college gets a server error, because `reconcileStudentCollegeApplications` saves a negative preference for a moment and `CollegeApplication_preference_check` allows only 1 and 2.
 
 ## Lookup values
 - `LookupValue` CRUD is mounted at `/api/organization/lookups`; list requires `lookups:read`, mutations require `lookups:manage`, and category/code uniqueness, filters, tenant transaction audit logs, and organization scope use the existing schema.

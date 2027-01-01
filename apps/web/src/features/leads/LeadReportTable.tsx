@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column, type TableSort } from "@/components/ui/DataTable";
 import type { LeadReportRow } from "@/lib/types";
+import { useLeadOptions } from "./leadOptions";
 import { REPORT_STATUS, shortLeadId, statusDetail, uploadDate } from "./lead-report";
 
 const text = (key: "counsellor" | "source" | "branch" | "fatherName" | "phone" | "country" | "state", header: string): Column<LeadReportRow> => ({
@@ -26,6 +27,7 @@ export function LeadReportTable({ rows, loading, firstNumber, sort, onSort, onVi
   /** Left out for users who may not update leads. */
   onRemind?: (row: LeadReportRow) => void;
 }) {
+  const statuses = useLeadOptions(rows)?.statuses;
   const columns: Column<LeadReportRow>[] = [
     { key: "number", header: "#", render: (_row, index) => firstNumber + index },
     { key: "leadId", header: "Lead ID", render: (row) => <span className="font-mono text-xs" title={row.id}>{shortLeadId(row.id)}</span> },
@@ -45,7 +47,7 @@ export function LeadReportTable({ rows, loading, firstNumber, sort, onSort, onVi
       render: (row) => (
         <>
           <Badge tone={REPORT_STATUS[row.status].tone}>{REPORT_STATUS[row.status].label}</Badge>
-          {statusDetail(row) && <p className="mt-1 pl-1 text-xs text-ink-muted">{statusDetail(row)}</p>}
+          {statusDetail(row, statuses) && <p className="mt-1 pl-1 text-xs text-ink-muted">{statusDetail(row, statuses)}</p>}
         </>
       ),
     },

@@ -18,7 +18,7 @@ The API derives tenant identity from the authenticated session and uses `branche
 
 ## Business rules
 - A branch needs only a title (`branchName`) and a state. Address, phone (`contactNumber`), city, opening date and type are optional, so branches created before these fields keep working.
-- Branch types are lookup values in category `branch_type`. The migration adds "Counsellor" for existing organizations; admins add more under Org Hub > Lookups. New organizations start without a type.
+- Branch types are lookup values in category `branch_type`. The migration adds "Counsellor" for existing organizations; admins add more in Settings > Dropdowns, or under Org Hub > Lookups. New organizations start without a type.
 - In an update, an omitted field is kept and an empty one is cleared. State, manager and type are checked only when they change, so a branch can keep one that is now inactive.
 - The API takes the opening date as `YYYY-MM-DD`; the screen shows and accepts `DD-MM-YYYY`.
 - Branches are deactivated, never deleted, and can be activated again.

@@ -1,6 +1,8 @@
 import { istDay } from "@crm/shared";
 import { Prisma } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { readPaymentAnswers, type FieldAnswer } from "../custom-fields/values.js";
+import { optionNames } from "../dropdowns/options.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
 import { countsAsPaid } from "./cheques.js";
 import { readFeeTotals } from "./fees.js";
@@ -30,6 +32,8 @@ interface Line {
   credit: Prisma.Decimal | null;
   narration: string | null;
   mode: string | null;
+  /** The current name of the payment mode, also of one the workspace added. */
+  modeName?: string;
   paidOnline: boolean;
   ledger: { name: string; bankAccount: string | null; company: string | null } | null;
   utr: string | null;
@@ -46,6 +50,8 @@ interface Line {
   cheque: { number: string; date: string; bank: string; status: string; statusOn: string | null } | null;
   /** A concession that was given together with this payment and still counts. */
   concession: Prisma.Decimal | null;
+  /** What was entered in the extra fields of the payment form. Only on payments that have some. */
+  customFields?: FieldAnswer[];
 }
 
 /** Verified registration payments. They are read from Payment, so the same money is never in two tables. */
@@ -83,18 +89,22 @@ const refundLines = async (tx: Tx, organizationId: string, studentId: string): P
 };
 
 const consultancyLines = async (tx: Tx, organizationId: string, studentId: string, isCancelled: boolean): Promise<Line[]> => {
+  const modeNames = await optionNames(tx, organizationId, "payment-mode");
+  const answers = await readPaymentAnswers(tx, organizationId, studentId);
   const entries = await tx.consultancyEntry.findMany({
     where: { organizationId, studentId },
     select: {
       id: true, type: true, entryDate: true, createdAt: true, particulars: true, amount: true, narration: true, receiptNumber: true,
       paidAt: true, receivedBy: true, senderName: true, cardType: true, cardLast4: true, approvalNumber: true,
       chequeNumber: true, chequeDate: true, chequeBank: true, chequeStatus: true, chequeStatusAt: true,
-      mode: true, utr: true, fileKeys: true, requestId: true, reversedAt: true,
+      mode: true, modeOption: { select: { label: true } }, utr: true, fileKeys: true, requestId: true, reversedAt: true,
       ledger: { select: { name: true, bankAccount: true, company: true } }, createdBy: { select: { name: true } }, reverses: { select: { type: true, chequeStatus: true } },
     },
   });
-  return entries.map(({ entryDate, receiptNumber, fileKeys, requestId, reversedAt, createdBy, reverses, cardType, cardLast4, approvalNumber, chequeNumber, chequeDate, chequeBank, chequeStatus, chequeStatusAt, ...entry }) => ({
+  return entries.map(({ entryDate, receiptNumber, fileKeys, requestId, reversedAt, createdBy, reverses, cardType, cardLast4, approvalNumber, chequeNumber, chequeDate, chequeBank, chequeStatus, chequeStatusAt, modeOption, ...entry }) => ({
     ...entry,
+    ...(answers.has(entry.id) ? { customFields: answers.get(entry.id) } : {}),
+    modeName: modeOption?.label ?? (entry.mode ? modeNames.get(entry.mode) : undefined),
     card: cardType ? { type: cardType, last4: cardLast4!, approvalNumber: approvalNumber! } : null,
     cheque: chequeStatus
       ? { number: chequeNumber!, date: chequeDate!.toISOString().slice(0, 10), bank: chequeBank!, status: chequeStatus, statusOn: chequeStatusAt && istDay(chequeStatusAt) }

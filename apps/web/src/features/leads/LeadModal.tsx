@@ -9,6 +9,9 @@ import { leadsApi, orgApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
 import { isValidIndiaPhone } from "@/lib/cn";
 import type { LeadRecord } from "@/lib/types";
+import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
+import { missingFields, savedValues, type CustomFieldAnswer, type FieldValues } from "@/features/custom-fields/types";
+import { builtInValue, chosenOption, optionBody, optionChoices, useLeadOptions } from "./leadOptions";
 
 interface LeadModalProps {
   open: boolean;
@@ -51,6 +54,7 @@ const LEAD_STATUSES = [
 export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
   const toast = useToast();
   const isEdit = Boolean(lead);
+  const lists = useLeadOptions(open);
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -68,6 +72,33 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
   const [pincode, setPincode] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [extra, setExtra] = useState<FieldValues>({});
+  // The saved extra values of the lead. Lists do not have them, so they are loaded when the form opens.
+  const [savedExtra, setSavedExtra] = useState<{ leadId: string; answers: CustomFieldAnswer[] } | "failed" | null>(null);
+
+  const hasExtraFields = Boolean(lists?.customFields?.length);
+  const leadId = lead?.id;
+  useEffect(() => {
+    setExtra({});
+    setSavedExtra(null);
+  }, [open, leadId]);
+  useEffect(() => {
+    if (!open || !leadId || !hasExtraFields) return;
+    let isCurrent = true;
+    leadsApi
+      .get(leadId)
+      .then((response) => {
+        if (!isCurrent) return;
+        const answers = unwrapData<LeadRecord>(response).customFields ?? [];
+        setSavedExtra({ leadId, answers });
+        setExtra(savedValues(answers));
+      })
+      .catch(() => { if (isCurrent) setSavedExtra("failed"); });
+    return () => { isCurrent = false; };
+  }, [open, leadId, hasExtraFields]);
+  const isExtraLoaded = !isEdit || (savedExtra !== null && savedExtra !== "failed" && savedExtra.leadId === leadId);
+  const extraFields = !hasExtraFields || !isExtraLoaded ? [] : isEdit && savedExtra && savedExtra !== "failed" ? savedExtra.answers : lists!.customFields!;
+  const extraSaved = savedExtra && savedExtra !== "failed" ? savedValues(savedExtra.answers) : {};
 
   useEffect(() => {
     if (!open) return;
@@ -83,10 +114,10 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
       setName(lead.name || lead.fullName || "");
       setPhone(lead.phone || "");
       setEmail(lead.email || "");
-      setSource(lead.source || "MANUAL");
-      setPurpose(lead.purpose || "COURSE_ENQUIRY");
+      setSource(chosenOption(lead, "source") || "MANUAL");
+      setPurpose(chosenOption(lead, "purpose") || "COURSE_ENQUIRY");
       setPurposeNote(lead.purposeNote || "");
-      setStatus(lead.status || "NEW");
+      setStatus(chosenOption(lead, "status") || "NEW");
       setLostReason(lead.lostReason || "");
       setCourse(lead.course || "");
       setStateId(lead.stateId || "");
@@ -110,6 +141,10 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
     }
   }, [open, lead]);
 
+  // An added option follows the rules of the built-in one it works like.
+  const isLost = builtInValue("status", status, lists?.statuses, lead) === "LOST";
+  const needsNote = builtInValue("purpose", purpose, lists?.purposes, lead) === "OTHER";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
@@ -127,16 +162,25 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
       toast.error("Invalid Indian phone number");
       return;
     }
-    if (purpose === "OTHER" && !purposeNote.trim()) {
+    if (needsNote && !purposeNote.trim()) {
       toast.error("Purpose note is required when purpose is Other");
       return;
     }
     // The status is sent only when it or the lost reason changed. Marking as lost needs its own permission, and
     // someone who only corrects a phone number may not have it.
-    const reasonChanged = status === "LOST" && lostReason.trim() !== (lead?.lostReason || "").trim();
-    const statusChanged = isEdit && (status !== (lead?.status || "NEW") || reasonChanged);
-    if (statusChanged && status === "LOST" && !lostReason.trim()) {
+    const reasonChanged = isLost && lostReason.trim() !== (lead?.lostReason || "").trim();
+    const statusChanged = isEdit && (status !== (chosenOption(lead, "status") || "NEW") || reasonChanged);
+    if (statusChanged && isLost && !lostReason.trim()) {
       toast.error("Lost reason is required");
+      return;
+    }
+    if (hasExtraFields && !isExtraLoaded) {
+      toast.error("The additional details are not loaded", savedExtra === "failed" ? "Close the form and open it again." : "Wait a moment and save again.");
+      return;
+    }
+    const missing = Object.values(missingFields(extraFields, extra))[0];
+    if (missing) {
+      toast.error(missing, "This field is required.");
       return;
     }
     // Sent only when changed, so an emptied field is cleared and one that has not loaded yet is left alone.
@@ -149,16 +193,18 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         name: name.trim(),
         ...(phone.trim() ? { phone: phone.trim() } : {}),
         ...(email.trim() ? { email: email.trim() } : {}),
-        ...(source ? { source } : {}),
-        purpose,
-        ...(purpose === "OTHER" ? { purposeNote: purposeNote.trim() } : {}),
-        ...(!isEdit ? { status: "NEW" } : statusChanged ? { status } : {}),
-        ...(statusChanged && status === "LOST" ? { lostReason: lostReason.trim() } : {}),
+        ...(source ? optionBody("source", source, lists?.sources, lead) : {}),
+        ...optionBody("purpose", purpose, lists?.purposes, lead),
+        ...(needsNote ? { purposeNote: purposeNote.trim() } : {}),
+        ...(!isEdit ? { status: "NEW" } : statusChanged ? optionBody("status", status, lists?.statuses, lead) : {}),
+        ...(statusChanged && isLost ? { lostReason: lostReason.trim() } : {}),
         ...(course.trim() ? { course: course.trim() } : {}),
         ...(stateId ? { stateId } : {}),
         ...(campaign.trim() ? { campaign: campaign.trim() } : {}),
         ...changedText("areaName", areaName),
         ...changedText("pincode", pincode),
+        // Sent also without a change, because the server then checks the required ones.
+        ...(hasExtraFields ? { customFields: Object.fromEntries(extraFields.map(({ id }) => [id, extra[id] ?? ""]).filter(([id, value]) => value !== (extraSaved[id!] ?? ""))) } : {}),
       };
       if (isEdit && lead) {
         await leadsApi.update(lead.id, payload);
@@ -226,21 +272,21 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
         />
         <Select
           label="Lead Source"
-          options={LEAD_SOURCES}
+          options={optionChoices(lists?.sources, LEAD_SOURCES, lead?.sourceOption ?? lead?.source)}
           value={source}
           onChange={(e) => setSource(e.target.value)}
         />
         <Select
           label="Purpose"
           required
-          options={LEAD_PURPOSES}
+          options={optionChoices(lists?.purposes, LEAD_PURPOSES, lead?.purposeOption ?? lead?.purpose)}
           value={purpose}
           onChange={(e) => setPurpose(e.target.value)}
         />
         {isEdit && (
           <Select
             label="Status"
-            options={LEAD_STATUSES}
+            options={optionChoices(lists?.statuses, LEAD_STATUSES, lead?.statusOption ?? lead?.status)}
             value={status}
             onChange={(e) => setStatus(e.target.value)}
           />
@@ -276,7 +322,7 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
           value={pincode}
           onChange={(e) => setPincode(e.target.value)}
         />
-        {purpose === "OTHER" && (
+        {needsNote && (
           <div className="sm:col-span-2">
             <Textarea
               label="Purpose Note"
@@ -287,7 +333,7 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
             />
           </div>
         )}
-        {isEdit && status === "LOST" && (
+        {isEdit && isLost && (
           <div className="sm:col-span-2">
             <Textarea
               label="Lost Reason"
@@ -297,6 +343,14 @@ export function LeadModal({ open, onClose, onSaved, lead }: LeadModalProps) {
               onChange={(e) => setLostReason(e.target.value)}
             />
           </div>
+        )}
+        {hasExtraFields && (
+          <>
+            <h3 className="border-t border-borderline pt-4 text-sm font-semibold text-ink sm:col-span-2">Additional Details</h3>
+            {isExtraLoaded
+              ? <CustomFieldInputs fields={extraFields} values={extra} saved={extraSaved} onChange={(id, value) => setExtra((current) => ({ ...current, [id]: value }))} />
+              : <p className="text-sm text-ink-muted sm:col-span-2">{savedExtra === "failed" ? "They could not be loaded. Close the form and open it again." : "Loading…"}</p>}
+          </>
         )}
       </form>
     </Modal>

@@ -1,6 +1,7 @@
-import { lookupCategorySchema } from "@crm/shared";
+import { DROPDOWN_KEYS, DROPDOWN_ONLY_CATEGORIES, dropdownDefinition, lookupCategorySchema } from "@crm/shared";
 import { z } from "zod";
 import type { PrismaClient } from "../../generated/prisma/client.js";
+import { ApiError } from "../../lib/errors.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 
 export { lookupCategorySchema } from "@crm/shared";
@@ -51,6 +52,11 @@ export const lookupSelect = {
   updatedAt: true,
 } as const;
 
+// The lead and payment options are managed only through the dropdowns API.
+const outsideDropdownsOnly = { notIn: [...DROPDOWN_ONLY_CATEGORIES] };
+const dropdownOf = (category: string) =>
+  DROPDOWN_KEYS.map(dropdownDefinition).find((definition) => definition.category === category);
+
 export const listLookupValues = (
   organizationId: string,
   filters: LookupListQuery,
@@ -58,7 +64,7 @@ export const listLookupValues = (
   tenantPrisma.lookupValue.findMany({
     where: {
       organizationId,
-      ...(filters.category ? { category: filters.category } : {}),
+      category: { ...outsideDropdownsOnly, ...(filters.category ? { equals: filters.category } : {}) },
       ...(filters.includeInactive ? {} : { isActive: true }),
     },
     select: lookupSelect,
@@ -122,13 +128,16 @@ export const updateLookupValue = (
   id: string,
   input: LookupUpdate,
   context: AuditContext,
+  isInternal = false,
 ) =>
   tenantTransaction(organizationId, async (tx) => {
     const current = await tx.lookupValue.findFirst({
-      where: { id, organizationId },
-      select: { id: true },
+      where: { id, organizationId, category: outsideDropdownsOnly },
+      select: { category: true, code: true },
     });
     if (!current) return null;
+    if (isInternal && input.code !== undefined && input.code !== current.code && dropdownOf(current.category))
+      throw new ApiError(409, "CODE_LOCKED", "The CRM uses the code of this option, so it cannot be changed. You can change its name and its order.");
     const value = await tx.lookupValue.update({
       where: { id, organizationId },
       data: input,
@@ -144,14 +153,18 @@ export const deactivateLookupValue = (
   organizationId: string,
   id: string,
   context: AuditContext,
+  isInternal = false,
 ) =>
   tenantTransaction(organizationId, async (tx) => {
     const current = await tx.lookupValue.findFirst({
-      where: { id, organizationId },
+      where: { id, organizationId, category: outsideDropdownsOnly },
       select: lookupSelect,
     });
     if (!current) return null;
     if (!current.isActive) return current;
+    const dropdown = dropdownOf(current.category);
+    if (isInternal && dropdown && Object.hasOwn(dropdown.options, current.code) && !dropdown.optional.includes(current.code))
+      throw new ApiError(409, "SYSTEM_OPTION", `"${current.label}" is needed by the CRM, so it cannot be switched off. You can change its name and its order.`);
     const value = await tx.lookupValue.update({
       where: { id, organizationId },
       data: { isActive: false },

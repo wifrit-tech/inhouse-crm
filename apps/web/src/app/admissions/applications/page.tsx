@@ -6,7 +6,7 @@ import { Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
@@ -15,7 +15,8 @@ import { formatDate } from "@/lib/cn";
 import { ApplicationDrawer } from "@/features/admissions/ApplicationDrawer";
 import { collegeIdForSlug, collegeSlugs } from "@/features/admissions/college-slugs";
 import { OfficerNames } from "@/features/admissions/OfficerNames";
-import type { AdmissionApplication, CollegeRecord } from "@/lib/types";
+import { filterChoices, optionOf } from "@/features/dropdowns/options";
+import type { AdmissionApplication, CollegeRecord, FormOption } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const LIST_PATH = "/admissions/applications";
@@ -28,6 +29,7 @@ function ApplicationsContent() {
   const toast = useToast();
   const params = useSearchParams();
   const [rows, setRows] = useState<AdmissionApplication[]>([]);
+  const [names, setNames] = useState<{ statuses?: FormOption[]; examStatuses?: FormOption[] }>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -88,7 +90,10 @@ function ApplicationsContent() {
         page: 1,
         pageSize: 30,
       });
-      if (run.isCurrent()) setRows(unwrapList<AdmissionApplication>(res).items);
+      if (!run.isCurrent()) return;
+      const list = unwrapList<AdmissionApplication>(res);
+      setRows(list.items);
+      setNames(list.meta ?? {});
     } catch (err) {
       if (run.kind === "background" || !run.isCurrent()) return;
       toast.error("Could not load applications", err instanceof Error ? err.message : "Error");
@@ -113,8 +118,8 @@ function ApplicationsContent() {
       ),
     },
     { key: "college", header: "College", render: (r) => r.college?.name || "—" },
-    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status || "CREATED"} /> },
-    { key: "exam", header: "Exam", render: (r) => <StatusBadge status={r.examStatus || "PENDING"} /> },
+    { key: "status", header: "Status", render: (r) => <OptionBadge status={r.status || optionOf(names.statuses, "CREATED")} /> },
+    { key: "exam", header: "Exam", render: (r) => <OptionBadge status={r.examStatus || optionOf(names.examStatuses, "PENDING")} /> },
     { key: "assignee", header: "Officer", render: (r) => <OfficerNames application={r} /> },
     { key: "created", header: "Updated", render: (r) => formatDate(r.updatedAt || r.createdAt) },
     {
@@ -153,14 +158,7 @@ function ApplicationsContent() {
           className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"
         >
           <option value="">All Statuses</option>
-          <option value="CREATED">Created</option>
-          <option value="DOCUMENTS_PENDING">Documents Pending</option>
-          <option value="READY_FOR_SUBMISSION">Ready for Submission</option>
-          <option value="APPLIED">Applied</option>
-          <option value="UNDER_COLLEGE_REVIEW">Under College Review</option>
-          <option value="ADMISSION_LETTER_RECEIVED">Letter Received</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="ON_HOLD">On Hold</option>
+          {filterChoices(names.statuses).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
 

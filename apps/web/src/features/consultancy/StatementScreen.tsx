@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { useToast } from "@/components/ui/ToastProvider";
 import { calendarDay, errorText } from "@/features/batches/types";
+import { answerText } from "@/features/custom-fields/types";
 import { formatDateTime } from "@/lib/cn";
 import { openBlob, unwrapData } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
@@ -46,18 +47,19 @@ function PayModeDetails({ line }: { line: StatementLine }) {
   if (line.type !== "PAYMENT" && line.type !== "REGISTRATION") return <>—</>;
   if (line.paidOnline)
     return <><span className="font-medium">Razorpay</span><span className="block text-xs text-ink-secondary">Payment ID: {text(line.utr)}</span></>;
-  const { card, cheque, senderName, receivedBy, paidAt } = line;
+  const { card, cheque, senderName, receivedBy, paidAt, customFields = [] } = line;
   const details = [
     senderName && `Sender: ${senderName}`,
     card && `${CARD_TYPES[card.type] ?? card.type} ending ${card.last4} · Approval ${card.approvalNumber}`,
     cheque && `Cheque ${cheque.number} · ${cheque.bank} · dated ${calendarDay(cheque.date)}`,
     receivedBy && `Taken by ${receivedBy}${paidAt ? `, ${formatDateTime(paidAt)}` : ""}`,
+    ...customFields.map((answer) => `${answer.label}: ${answerText(answer)}`),
   ].filter((detail): detail is string => Boolean(detail));
   return (
     <>
       <span className="font-medium">{line.ledger?.name ?? "Ledger not recorded"}</span>
       {[line.ledger?.bankAccount, line.ledger?.company].filter(Boolean).map((detail, index) => <span key={index} className="block text-xs text-ink-secondary">{detail}</span>)}
-      <span className="block text-xs text-ink-secondary">{[line.mode && PAYMENT_MODES[line.mode], line.utr && `UTR No. ${line.utr}`].filter(Boolean).join(" · ")}</span>
+      <span className="block text-xs text-ink-secondary">{[line.modeName ?? (line.mode && PAYMENT_MODES[line.mode]), line.utr && `UTR No. ${line.utr}`].filter(Boolean).join(" · ")}</span>
       {details.map((detail) => <span key={detail} className="block text-xs text-ink-secondary">{detail}</span>)}
     </>
   );

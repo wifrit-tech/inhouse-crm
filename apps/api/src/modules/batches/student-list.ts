@@ -5,6 +5,7 @@ import {
   visaCountdown,
   type VisaCountdown,
 } from "../admissions/visa-validity.js";
+import { SOURCE_NAME } from "../consultancy/filters.js";
 import {
   batchConditions,
   DOCUMENTS_COMPLETE,
@@ -108,7 +109,7 @@ const STUDENT_FROM = studentFrom();
 
 const STUDENT_COLUMNS = Prisma.sql`
   s."id" AS "studentId", l."id" AS "leadId", co."name" AS "counsellor",
-  coalesce(ag."name", ls."name", initcap(replace(l."source"::text, '_', ' '))) AS "source",
+  ${SOURCE_NAME} AS "source",
   br."branchName" AS "branch", s."registrationId", s."fullName", s."fatherName", s."phone",
   coalesce(bc."country", apps."countries") AS "country", coalesce(bc."name", apps."names") AS "college",
   coalesce(apps."ids", ARRAY[]::text[]) AS "collegeIds",

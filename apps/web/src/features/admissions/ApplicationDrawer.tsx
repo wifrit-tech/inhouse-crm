@@ -6,7 +6,7 @@ import { FileText, Plane, RefreshCw, Upload } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DateInput } from "@/components/ui/DateInput";
 import { Input, Select } from "@/components/ui/Input";
@@ -14,41 +14,17 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { admissionsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
+import { chosenCodeOf, formChoices, optionOf, ruleCodeOf } from "@/features/dropdowns/options";
 import { openBlob, unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDateTime, statusCodeOf } from "@/lib/cn";
 import { BatchPanel } from "./BatchPanel";
 import { OfficerNames } from "./OfficerNames";
 import { ExamInterviewForm, toLocalInput } from "./ExamInterviewForm";
+import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
+import { CustomFieldValues } from "@/features/custom-fields/CustomFieldValues";
+import { missingFields, savedValues } from "@/features/custom-fields/types";
 import type { AdmissionApplication, CollegeRecord, StudentDocument } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
-
-const APP_STATUSES = [
-  "CREATED",
-  "DOCUMENTS_PENDING",
-  "READY_FOR_SUBMISSION",
-  "APPLIED",
-  "UNDER_COLLEGE_REVIEW",
-  "ADMISSION_LETTER_RECEIVED",
-  "REJECTED",
-  "ON_HOLD",
-];
-
-const TRAVEL_STATUSES = [
-  "PENDING",
-  "APPLIED",
-  "UNDER_PROCESSING",
-  "RECEIVED",
-  "REJECTED",
-  "ON_HOLD",
-];
-
-const TICKET_STATUSES = [
-  "PENDING",
-  "BOOKING_IN_PROGRESS",
-  "BOOKED",
-  "CANCELLED",
-  "RESCHEDULED",
-];
 
 const docTypeCode = (doc: StudentDocument) =>
   typeof doc.docType === "string" ? doc.docType : doc.docType?.code || doc.docType?.id || "";
@@ -65,6 +41,42 @@ function groupDocumentVersions(documents: StudentDocument[]) {
     const [latest, ...older] = [...versions].sort((a, b) => (b.version || 0) - (a.version || 0));
     return { latest, older };
   });
+}
+
+/** The extra fields an administrator added. Only this Save asks for the required ones. */
+function AdditionalDetailsForm({ application, onSaved }: { application: AdmissionApplication; onSaved: () => void }) {
+  const toast = useToast();
+  const [fields] = useState(application.customFields ?? []);
+  const [saved] = useState(() => savedValues(application.customFields));
+  const [values, setValues] = useState(saved);
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const missing = missingFields(fields, values);
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSubmitted(true);
+    if (busy || Object.keys(missing).length) return;
+    setBusy(true);
+    try {
+      await admissionsApi.updateCustomFields(application.id, Object.fromEntries(Object.entries(values).filter(([id, value]) => value !== saved[id])));
+      toast.success("Additional details saved");
+      onSaved();
+    } catch (err) {
+      toast.error("The additional details were not saved", err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form noValidate onSubmit={save} className="space-y-4 rounded-xl border border-borderline p-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <CustomFieldInputs fields={fields} values={values} saved={saved} errors={submitted ? missing : {}} onChange={(id, value) => setValues((current) => ({ ...current, [id]: value }))} />
+      </div>
+      <Button type="submit" loading={busy}>Save Additional Details</Button>
+    </form>
+  );
 }
 
 /** Drawer on the staff screens; an inline page section in the Admission portal. */
@@ -133,10 +145,10 @@ export function ApplicationDrawer({
       if (hRes) setHistory(unwrapList<Record<string, unknown>>(hRes).items);
       // Someone may be typing in the fields below, so a background refresh leaves them alone.
       if (background) return;
-      setStatus(statusCodeOf(data.status) || "CREATED");
+      setStatus(chosenCodeOf(data.status) || "CREATED");
       setFilledAt((count) => count + 1);
-      setVisaStatus(statusCodeOf(data.visaStatus) || "PENDING");
-      setInvStatus(statusCodeOf(data.invitationStatus) || "PENDING");
+      setVisaStatus(chosenCodeOf(data.visaStatus) || "PENDING");
+      setInvStatus(chosenCodeOf(data.invitationStatus) || "PENDING");
       setEntryDate(data.invitationEntryDate?.slice(0, 10) || "");
       setVisaReceivedOn(data.visa?.entryDate || "");
       // Backend student flight fields are flat (airline, ..., ticketStatus{code,label}).
@@ -147,7 +159,7 @@ export function ApplicationDrawer({
       setToAirport(st?.toAirport || st?.flightTicket?.toAirport || "");
       setDepartureAt(toLocalInput(st?.departureAt || st?.flightTicket?.departureAt));
       setTicketRef(st?.ticketRef || st?.flightTicket?.ticketRef || st?.flightTicket?.reference || "");
-      setTicketStatus(statusCodeOf(st?.ticketStatus || st?.flightTicket?.status) || "PENDING");
+      setTicketStatus(chosenCodeOf(st?.ticketStatus || st?.flightTicket?.status) || "PENDING");
       if (asgRes) setAssignees(unwrapList<{ id: string; name: string }>(asgRes).items);
       if (cRes) setColleges(unwrapList<CollegeRecord>(cRes).items);
     } catch (err) {
@@ -163,18 +175,19 @@ export function ApplicationDrawer({
 
   const updateStatus = async () => {
     if (!app) return;
-    if (admissionPortalMode && status === "APPLIED") {
-      if (statusCodeOf(app.status) === "APPLIED") {
+    const ruleCode = ruleCodeOf(app.dropdowns?.["application-status"], status);
+    if (admissionPortalMode && ruleCode === "APPLIED") {
+      if (chosenCodeOf(app.status) === status) {
         toast.error("This college application has already been applied");
         return;
       }
-      if (statusCodeOf(app.status) !== "READY_FOR_SUBMISSION") {
+      if (!["READY_FOR_SUBMISSION", "APPLIED"].includes(statusCodeOf(app.status))) {
         toast.error("This college application is not ready to apply yet");
         return;
       }
       if (!window.confirm(`Apply to ${app.college?.name || "this college"}?`)) return;
     }
-    if (status === "REJECTED" && !statusRemarks.trim()) {
+    if (ruleCode === "REJECTED" && !statusRemarks.trim()) {
       toast.error("Remarks are required when rejecting an application");
       return;
     }
@@ -305,7 +318,7 @@ export function ApplicationDrawer({
         label="Status"
         value={invStatus}
         onChange={(e) => setInvStatus(e.target.value)}
-        options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+        options={formChoices(app.dropdowns?.["invitation-status"], app.invitationStatus)}
       />
       <DateInput label="May Enter From" hint="The day the student may enter the country." value={entryDate} onChange={setEntryDate} />
       <Button
@@ -364,9 +377,9 @@ export function ApplicationDrawer({
         label="Status"
         value={visaStatus}
         onChange={(e) => setVisaStatus(e.target.value)}
-        options={TRAVEL_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+        options={formChoices(app.dropdowns?.["visa-status"], app.visaStatus)}
       />
-      {visaStatus === "RECEIVED" && (
+      {ruleCodeOf(app.dropdowns?.["visa-status"], visaStatus) === "RECEIVED" && (
         <DateInput
           label="Entry Date"
           hint="The day the visa was received. Leave it empty for today. The visa is valid for 90 days, and the student must fly before day 45."
@@ -436,7 +449,7 @@ export function ApplicationDrawer({
             {admissionPortalMode && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-ink">{app.college?.name || "College"}</h2>
-                <StatusBadge status={app.status || "CREATED"} />
+                <OptionBadge status={app.status || optionOf(app.dropdowns?.["application-status"], "CREATED")} />
               </div>
             )}
             <dl className="grid gap-x-6 gap-y-3 rounded-xl border border-borderline p-4 sm:grid-cols-2">
@@ -462,7 +475,7 @@ export function ApplicationDrawer({
                   label="Application Status"
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}
-                  options={APP_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                  options={formChoices(app.dropdowns?.["application-status"], app.status)}
                 />
               </div>
               <div className="flex-1">
@@ -497,6 +510,7 @@ export function ApplicationDrawer({
                 { id: "invitation", label: "Invitation" },
                 { id: "visa", label: "Visa" },
                 { id: "flight", label: "Flight Ticket" },
+                ...(app.customFields?.length ? [{ id: "additional", label: "Additional Details" }] : []),
               ] : [
                 { id: "documents", label: "Documents", count: docGroups.length },
                 { id: "exam", label: "Exam / Interview" },
@@ -504,6 +518,7 @@ export function ApplicationDrawer({
                 { id: "travel", label: "Visa & Invitation" },
                 ...(isAdmin ? [{ id: "batch", label: "Batch" }] : []),
                 { id: "flight", label: "Flight Ticket" },
+                ...(app.customFields?.length ? [{ id: "additional", label: "Additional Details" }] : []),
                 { id: "history", label: "Assignment & History" },
               ]}
             />
@@ -583,6 +598,21 @@ export function ApplicationDrawer({
                 }}
               />
             </div>
+
+            {app.customFields?.length ? (
+              <div className={tab === "additional" ? undefined : "hidden"}>
+                {app.canEditCustomFields ? (
+                  <AdditionalDetailsForm
+                    key={`${app.id}:${filledAt}`}
+                    application={app}
+                    onSaved={() => {
+                      void reload();
+                      onChanged();
+                    }}
+                  />
+                ) : <CustomFieldValues answers={app.customFields} />}
+              </div>
+            ) : null}
 
             {tab === "travel" && (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -675,7 +705,7 @@ export function ApplicationDrawer({
                     label="Ticket Status"
                     value={ticketStatus}
                     onChange={(e) => setTicketStatus(e.target.value)}
-                    options={TICKET_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+                    options={formChoices(app.dropdowns?.["flight-ticket-status"], app.student?.ticketStatus)}
                   />
                 </div>
                 <Button loading={busy} icon={<Plane className="h-4 w-4" />} onClick={saveFlight}>
@@ -774,7 +804,7 @@ export function ApplicationDrawer({
         onClose={onClose}
         title={studentName}
         subtitle={app?.college?.name || ""}
-        headerExtra={app && <StatusBadge status={app.status || "CREATED"} />}
+        headerExtra={app && <OptionBadge status={app.status || optionOf(app.dropdowns?.["application-status"], "CREATED")} />}
         width="xl"
       >
         {content}

@@ -1,4 +1,5 @@
 import type { DocumentVerification, VerificationLevel } from "@crm/shared/document-steps";
+import type { CustomFieldAnswer, CustomFieldDefinition } from "@/features/custom-fields/types";
 
 export type WorkspaceType = "SAAS" | "INTERNAL";
 
@@ -34,7 +35,26 @@ export interface SessionRecord {
   current?: boolean;
 }
 
-export type CodeLabel = { code?: string | null; label?: string | null };
+export type CodeLabel = { code?: string | null; label?: string | null; /** Set for an added option. `code` is then the built-in one it works like. */ optionCode?: string };
+
+/** One option of a dropdown in a form or filter. */
+export interface FormOption {
+  code: string;
+  label: string;
+  isActive: boolean;
+  /** The built-in code an added option works like. */
+  worksLike?: string;
+}
+
+/** An option of a lead dropdown. */
+export interface LeadOption extends FormOption {
+  /** Set by the CRM itself, so it has a name but cannot be chosen. */
+  isAutomatic?: boolean;
+}
+export type LeadOptions = Record<"statuses" | "sources" | "purposes" | "followUpTypes" | "callResults" | "responses", LeadOption[]> & {
+  /** The extra fields of the lead form, if there are any. */
+  customFields?: CustomFieldDefinition[];
+};
 
 export interface NotificationItem {
   id: string;
@@ -92,6 +112,10 @@ export interface LeadRecord {
   notes?: string | Array<{ content?: string }> | null;
   assignedToId?: string | null;
   assignedTo?: { id: string; name: string; email?: string } | null;
+  /** Options the workspace added. `status`, `source` and `purpose` are then the built-in ones they work like. */
+  statusOption?: { code: string; label: string };
+  sourceOption?: { code: string; label: string };
+  purposeOption?: { code: string; label: string };
   /** Only in the lead detail, not in lists. */
   studentProfiles?: LeadStudent[];
   assignments?: Array<{
@@ -110,6 +134,8 @@ export interface LeadRecord {
   lastClashAt?: string | null;
   /** Only in INTERNAL workspaces, and only in the lead detail. */
   reminders?: LeadReminder[];
+  /** Extra fields of the lead form. Like the reminders, and only when there are any. */
+  customFields?: CustomFieldAnswer[];
 }
 
 export interface LeadReminder {
@@ -157,6 +183,8 @@ export interface LeadReportRow {
   status: LeadReportStatus;
   /** The lead's own status, such as CONTACTED. */
   leadStatus: string;
+  /** The added status, when the lead has one. */
+  statusOption?: { code: string; label: string };
 }
 
 export interface LeadReportData {
@@ -237,12 +265,16 @@ export interface AdmissionApplication {
   hasUnplacedLetter?: boolean;
   preference?: number;
   canEditCollege?: boolean;
+  /** Extra fields an administrator added, if there are any. */
+  customFields?: CustomFieldAnswer[];
+  canEditCustomFields?: boolean;
   college?: { id: string; name: string; city?: string; country?: string };
   assignedTo?: { id: string; name: string; email?: string } | null;
   assignee?: { id: string; name: string; email?: string } | null;
   /** While nobody is assigned, these officers can all open and update it. */
   eligibleOfficers?: Array<{ id: string; name: string }>;
   student?: StudentDetail;
+  dropdowns?: Record<"application-status" | "exam-status" | "invitation-status" | "visa-status" | "flight-ticket-status", FormOption[]>;
   examTypes?: LookupItem[];
   examModes?: LookupItem[];
   histories?: Array<Record<string, unknown>>;
@@ -403,6 +435,8 @@ export interface StudentUpdateItem {
   title: string;
   description: string;
   status: string | null;
+  /** The name of an admission status. */
+  statusLabel?: string;
   createdAt: string;
   unread: boolean;
   /** A page of the student portal. */

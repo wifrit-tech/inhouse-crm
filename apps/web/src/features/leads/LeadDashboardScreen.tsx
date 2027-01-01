@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { leadsApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
-import { humanizeEnum } from "@/lib/cn";
+import { optionName, useLeadOptions } from "@/features/leads/leadOptions";
 import {
   LEAD_SOURCES,
   LEAD_VIEWS,
@@ -79,7 +79,7 @@ function gridStep(max: number) {
   }
 }
 
-function StatusChart({ rows }: { rows: Array<{ status: string; count: number; href: string }> }) {
+function StatusChart({ rows }: { rows: Array<{ status: string; label: string; count: number; href: string }> }) {
   const [grown, setGrown] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setGrown(true), 50);
@@ -108,7 +108,7 @@ function StatusChart({ rows }: { rows: Array<{ status: string; count: number; hr
               ))}
               <ul className="absolute inset-0 flex">
                 {rows.map((r, index) => {
-                  const label = humanizeEnum(r.status);
+                  const { label } = r;
                   const share = `${Math.round((r.count / total) * 100)}%`;
                   const height = grown ? `${(r.count / top) * 100}%` : "0%";
                   const tooltipSide = index === 0 ? "left-0" : index === rows.length - 1 ? "right-0" : "left-1/2 -translate-x-1/2";
@@ -143,7 +143,7 @@ function StatusChart({ rows }: { rows: Array<{ status: string; count: number; hr
             </div>
             <div aria-hidden="true" className="flex pt-2">
               {rows.map((r) => (
-                <span key={r.status} className="min-w-0 flex-1 text-center text-[11px] text-ink-secondary">{humanizeEnum(r.status)}</span>
+                <span key={r.status} className="min-w-0 flex-1 text-center text-[11px] text-ink-secondary">{r.label}</span>
               ))}
             </div>
           </div>
@@ -266,6 +266,7 @@ export function LeadDashboardScreen() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const lists = useLeadOptions(refreshKey);
 
   useEffect(() => {
     // Ignore an answer that arrives after a newer refresh or after leaving the page.
@@ -351,11 +352,11 @@ export function LeadDashboardScreen() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <StatusChart rows={data.byStatus.map((s) => ({ ...s, href: listHref({ status: s.status }) }))} />
+            <StatusChart rows={data.byStatus.map((s) => ({ ...s, label: optionName(lists?.statuses, s.status), href: listHref({ status: s.status }) }))} />
             <SourceChart
               rows={data.bySource.map((s) => ({
                 source: s.source,
-                label: LEAD_SOURCES.find((o) => o.value === s.source)?.label ?? "Not specified",
+                label: optionName(lists?.sources, s.source, LEAD_SOURCES.find((o) => o.value === s.source)?.label ?? "Not specified"),
                 count: s.count,
                 ...(s.source === "UNSPECIFIED" ? {} : { href: listHref({ source: s.source }) }),
               }))}

@@ -21,6 +21,7 @@ import {
 
 export const lookupRouter = Router();
 const org = (req: Request) => (req as AuthRequest).auth!.organizationId;
+const isInternal = (req: Request) => (req as AuthRequest).workspaceType === "INTERNAL";
 const id = (req: Request) =>
   typeof req.params.id === "string" &&
   req.params.id.length > 0 &&
@@ -159,6 +160,7 @@ lookupRouter.patch("/:id", withTenant("lookups:manage"), async (req, res) => {
     lookupId,
     parsed.data,
     audit(req),
+    isInternal(req),
   );
   if (!value)
     return sendError(
@@ -180,7 +182,7 @@ lookupRouter.patch(
       return invalid(req, res, [
         { path: ["id"], message: "Please provide a valid lookup ID." },
       ]);
-    const value = await deactivateLookupValue(org(req), lookupId, audit(req));
+    const value = await deactivateLookupValue(org(req), lookupId, audit(req), isInternal(req));
     if (!value)
       return sendError(
         req,

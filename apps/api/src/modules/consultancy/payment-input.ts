@@ -1,3 +1,4 @@
+import { customFieldAnswersSchema } from "@crm/shared";
 import { z } from "zod";
 import { amount } from "./fees.js";
 import { cleanUtr } from "./utr.js";
@@ -14,6 +15,16 @@ const utr = z.string("Enter the UTR number.").max(100, "The UTR can have up to 1
 /** Thirteen digits or more, also with spaces or dashes between them, as printed on a card. */
 const looksLikeCardNumber = (value: string) => /\d(?:[ -]?\d){12}/.test(value);
 
+/** The extra fields of the form, as JSON, because every field beside the files arrives as text. */
+const customFields = z.string(stale).transform((value, context): unknown => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    context.addIssue({ code: "custom", message: stale });
+    return z.NEVER;
+  }
+}).pipe(customFieldAnswersSchema);
+
 /** What every payment records. The fields arrive as text beside the files, and the messages are shown to the user. */
 const common = {
   paidAt: z.string("Choose the payment date and time.").regex(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/, "Choose the payment date and time.")
@@ -28,8 +39,11 @@ const common = {
   narration: text("the narration", 500),
   /** The dues the form showed. If they changed meanwhile, the user must look again. */
   currentDues: z.string(stale).refine((value) => amount.safeParse(value).success, stale),
+  /** The code of a payment mode the workspace added. `mode` is then the built-in one it works like, and decides the details. */
+  modeOption: z.string(stale).min(1, stale).max(100, stale).optional(),
   /** Created once per opened form, so a double click is saved only once. */
   requestId: z.string(stale).uuid(stale),
+  customFields: customFields.optional(),
 };
 
 /** Each mode has its own details. A detail of another mode is refused, never silently dropped. */
@@ -54,7 +68,7 @@ const modes = z.discriminatedUnion("mode", [
 ], "Choose the payment mode.");
 
 export const paymentSchema = modes
-  .refine((input) => input.mode !== "CARD" || ![input.narration, input.receivedBy].some(looksLikeCardNumber),
+  .refine((input) => input.mode !== "CARD" || ![input.narration, input.receivedBy, ...Object.values(input.customFields ?? {})].some((value) => value && looksLikeCardNumber(value)),
     { message: "Do not write the full card number anywhere. Only its last 4 digits are saved.", path: ["narration"] })
   .refine((input) => input.mode !== "CHEQUE" || !input.restAsConcession,
     { message: "A cheque counts only after it is cleared, so give the concession afterwards.", path: ["restAsConcession"] });

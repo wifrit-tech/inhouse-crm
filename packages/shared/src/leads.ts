@@ -54,6 +54,13 @@ const phoneSchema = z
 
 const optionalText = (max: number) => z.string().trim().max(max).nullish();
 const optionalId = z.string().trim().min(1).max(128).optional();
+/** The code of an option the workspace added. It is sent beside the built-in value it works like, and null means the built-in option. */
+const addedOption = z.string().trim().min(1).max(100).nullable().optional();
+const needsBuiltInValue = (input: Record<string, unknown>, ctx: z.RefinementCtx) => {
+  for (const field of ["status", "source", "purpose"])
+    if (input[`${field}Option`] !== undefined && input[field] === undefined)
+      ctx.addIssue({ code: "custom", path: [field], message: `Send ${field} together with ${field}Option` });
+};
 const isCalendarDate = (value: string) => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
@@ -108,6 +115,8 @@ export const createCrmLeadSchema = z
     ownerId: optionalId,
     assignedToId: optionalId,
     status: z.enum(LEAD_STATUS_VALUES).default("NEW"),
+    sourceOption: addedOption,
+    purposeOption: addedOption,
   })
   .strict()
   .superRefine((input, ctx) => {
@@ -268,9 +277,13 @@ export const updateLeadSchema = z
       })
       .optional(),
     nextFollowUpAt: z.coerce.date().nullable().optional(),
+    statusOption: addedOption,
+    sourceOption: addedOption,
+    purposeOption: addedOption,
   })
   .strict()
   .superRefine((input, ctx) => {
+    needsBuiltInValue(input, ctx);
     if (input.purpose === "OTHER" && !input.purposeNote?.trim()) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is required when purpose is OTHER" });
     if (input.purpose && input.purpose !== "OTHER" && input.purposeNote) ctx.addIssue({ code: "custom", path: ["purposeNote"], message: "Purpose note is only allowed when purpose is OTHER" });
     if (input.status === "LOST" && !input.lostReason?.trim()) ctx.addIssue({ code: "custom", path: ["lostReason"], message: "Lost reason is required" });
@@ -310,6 +323,7 @@ export const bulkUpdateLeadStatusSchema = z
     status: z.enum(LEAD_STATUS_VALUES.filter((status) => status !== "LOST" && status !== "INVALID") as Exclude<(typeof LEAD_STATUS_VALUES)[number], "LOST" | "INVALID">[], {
       error: "LOST status cannot be set in a bulk update",
     }),
+    statusOption: addedOption,
   })
   .strict();
 
@@ -328,6 +342,9 @@ export const listLeadsQuerySchema = z
     status: z.enum(LEAD_STATUS_VALUES).optional(),
     purpose: z.enum(LEAD_PURPOSE_VALUES).optional(),
     source: z.enum(LEAD_SOURCE_VALUES).optional(),
+    /** Codes of added options. `status` and `source` also find the leads whose added option works like them. */
+    statusOption: optionalId,
+    sourceOption: optionalId,
     campaign: z.string().trim().max(160).optional(),
     branchId: optionalId,
     assignedToId: optionalId,

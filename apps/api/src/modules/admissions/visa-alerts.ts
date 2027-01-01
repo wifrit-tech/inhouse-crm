@@ -1,5 +1,6 @@
 import { istDay } from "@crm/shared";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { optionSelect, ruleCode, withOption } from "../dropdowns/options.js";
 import { studentRecipients } from "./service.js";
 import { addDays, calendarDay, dueVisaAlert, VISA_ALERT_DAYS, visaAlertMessage, visaCountdown, type VisaAlertDay } from "./visa-validity.js";
 
@@ -13,7 +14,7 @@ const findDue = (organizationId: string, now: Date, after: string | undefined) =
       where: {
         organizationId,
         withdrawnAt: null,
-        visaStatus: { code: "RECEIVED" },
+        visaStatus: withOption("RECEIVED"),
         visaReceivedOn: { lte: new Date(addDays(istDay(now), -VISA_ALERT_DAYS[0])) },
         OR: [{ visaAlertDay: null }, { visaAlertDay: { lt: VISA_ALERT_DAYS.at(-1) } }],
         student: { cancelledAt: null },
@@ -25,7 +26,7 @@ const findDue = (organizationId: string, now: Date, after: string | undefined) =
         id: true, visaReceivedOn: true, visaAlertDay: true,
         student: {
           select: {
-            id: true, fullName: true, departureAt: true, ticketStatus: { select: { code: true } },
+            id: true, fullName: true, departureAt: true, ticketStatus: { select: optionSelect },
             batchLinks: { where: { cancelledAt: null }, take: 1, select: { batch: { select: { flyStatus: true, departureDate: true } } } },
           },
         },
@@ -36,7 +37,7 @@ const findDue = (organizationId: string, now: Date, after: string | undefined) =
       const visa = visaCountdown({
         visaReceived: true,
         visaReceivedOn,
-        ticketBooked: student.ticketStatus?.code === "BOOKED",
+        ticketBooked: ruleCode(student.ticketStatus) === "BOOKED",
         departureAt: student.departureAt,
         batchFlew: batch?.flyStatus === "FLY",
         batchDate: batch?.departureDate ?? null,

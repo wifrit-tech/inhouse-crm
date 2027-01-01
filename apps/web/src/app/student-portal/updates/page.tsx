@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bell, CreditCard, FileText, GraduationCap, Mail, PencilLine, Plane, Stamp, Users, type LucideIcon } from "lucide-react";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { cn, formatDateTime } from "@/lib/cn";
 import type { StudentUpdateType } from "@/lib/types";
@@ -53,7 +53,7 @@ export default function StudentUpdatesPage() {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h3 className="text-sm font-semibold text-ink">{update.title}</h3>
               {isNew && <span className="h-2 w-2 rounded-full bg-brand"><span className="sr-only">New</span></span>}
-              {update.status && <StatusBadge status={update.status} />}
+              {update.status && <OptionBadge status={{ code: update.status, label: update.statusLabel }} />}
             </div>
             <p className="mt-1 break-words text-sm text-ink-secondary">{update.description}</p>
             {update.link && <Link href={update.link} className="mt-2 inline-flex rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover">{update.type === "PAYMENT" ? "View Payments" : "Re-upload"}</Link>}

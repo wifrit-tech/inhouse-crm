@@ -87,6 +87,12 @@ export function statusTone(status?: StatusRef): BadgeTone {
   return "indigo";
 }
 
+/** A status of an admission, under the name it has in Settings > Dropdowns. Its colour follows the built-in option. */
+export function OptionBadge({ status }: { status?: StatusRef }) {
+  const name = typeof status === "object" ? status?.label : null;
+  return <Badge tone={statusTone(status)}>{name || humanizeEnum(statusCodeOf(status) || null)}</Badge>;
+}
+
 export function StatusBadge({ status }: { status?: StatusRef }) {
   return <Badge tone={statusTone(status)}>{humanizeEnum(statusCodeOf(status) || null)}</Badge>;
 }

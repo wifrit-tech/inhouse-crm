@@ -1,5 +1,5 @@
 # Consultancy fees
-**Status:** Built, not live yet | **Last updated:** 2026-12-31 | **Owner area:** Accounts Department
+**Status:** Built, not live yet | **Last updated:** 2027-01-01 | **Owner area:** Accounts Department
 
 ## 1. What it does
 Tracks the consultancy fee of every student whose registration fee is complete. The pages are under the sidebar heading "Accounts – Consultancy". Accounts users have the same links in their portal.
@@ -123,6 +123,7 @@ Details per payment mode (`payment-input.ts`; a field of another mode is refused
 | Card | Card type, last 4 digits, approval number | Slip required |
 | Cheque | Number, date, bank | Photo required |
 
+- The modes and their names come from Settings > Dropdowns (`modes` in the reply of `/payment-form`). An added mode works like one of these five and needs the same details and file. The form sends the built-in `mode` and beside it `modeOption`, saved in `ConsultancyEntry.modeOptionId`. A switched-off mode, or one of another kind, is refused with `409 MODE_NOT_ACTIVE`. Old payments keep the name of theirs on the Statement (`modeName`), the receipt and the student's Payments page.
 - A full card number or CVV is never saved. There is no field for them, and text that looks like a card number is refused.
 - A cheque starts as Pending and lowers the dues only when someone with Collect Fee marks it Cleared on the Statement. Bounced changes no amount. Pending cheques are reserved: payment plus pending cheques cannot be above the dues.
 - The same cheque (number and bank, or number for the same student) and the same card approval (number and last 4 digits) are refused, as is a used UTR. Reversing an entry, or a bounced cheque, frees them.
@@ -202,6 +203,9 @@ Refunds:
 - The UTR of a refund cannot be the UTR of any payment or other refund, and cannot be used for a payment later.
 - A double click saves once. If somebody else acted first, the popup reloads (`DECISION_CHANGED`, `EXTRA_CHANGED`, `ALREADY_RECORDED`).
 - The student sees the status, and the date, UTR and proof of a refund. Remarks, notes and names are only for staff.
+
+### Custom fields
+The payment form also shows the fields of Settings > Custom Fields. They are saved with the payment and shown on the Statement, also after the field was deleted, and never on the printed receipt. Reversing a payment and changing a cheque status never depend on them. See [Custom fields](custom-fields.md).
 
 ## 5. Database
 Migration `20261229210000_consultancy` adds `ConsultancyAccount`, `ConsultancyLedger`, `ConsultancyEntry`, `ConsultancyRemark` and `ConsultancyReceiptCounter`, an index on `Student` (organization and registration date), and the Organization Admin's permissions in INTERNAL workspaces. All five tables have forced RLS. No existing row changes.
@@ -310,6 +314,8 @@ By hand, as an Organization Admin:
 33. Try a refund above the extra amount, and the UTR of the original payment: both are refused.
 
 ## 9. Change history
+- 2027-01-01: Added custom fields to the payment form and the Statement. Migration `20270101100000_custom_fields`.
+- 2026-12-31: Added payment modes from Settings > Dropdowns, and lists show the current name of a lead source. No migration.
 - 2026-12-31: Added Refunds.
 - 2026-12-31: Added Student Receipts and its permission.
 - 2026-12-30: Added the details per payment mode, the cheque status and notifications. The list starts after the registration fee is complete.

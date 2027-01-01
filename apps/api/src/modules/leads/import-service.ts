@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   createCrmLeadSchema,
   createInternalImportLeadSchema,
-  LEAD_SOURCE_VALUES,
+  DROPDOWNS,
   LEAD_STATUS_VALUES,
   LEAD_PURPOSE_VALUES,
   LEAD_IMPORT_MANDATORY_FIELDS,
@@ -22,6 +22,7 @@ import {
   PaymentStage,
   type Prisma as PrismaTypes,
 } from "../../generated/prisma/client.js";
+import type { LeadSourceKind } from "../../generated/prisma/enums.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { RESTRICTED_DOCUMENT_TYPES } from "@crm/shared";
@@ -39,6 +40,7 @@ import {
 } from "./service.js";
 import { CLASH_MESSAGE, isClashWorkspace, logClashFailure, recordLeadClash } from "./clash-service.js";
 import { LeadApiError } from "./http.js";
+import { leadSourceKind } from "./lead-options.js";
 import { importRowValue, normalizeImportHeader, safeImportRowCopy, type DynamicImportHeader, type ParsedLeadImportRow } from "./import-csv.js";
 import { readLegacyStudentDocumentForImport } from "../student/upload.js";
 import {
@@ -70,7 +72,7 @@ type DynamicReferenceRecord = {
 };
 
 type DynamicReferences = {
-  sources: Array<DynamicReferenceRecord & { organizationId: string; code: string; name: string }>;
+  sources: Array<DynamicReferenceRecord & { organizationId: string; code: string; name: string; worksLike?: LeadSourceKind | null }>;
   states: Array<DynamicReferenceRecord & { name: string; countryId: string }>;
   branches: Array<DynamicReferenceRecord & { branchName: string; stateId: string; branchNumber: number }>;
   statuses: Array<DynamicReferenceRecord & { id: string; name: string; code: string; isClosed: boolean }>;
@@ -135,7 +137,7 @@ type StoredRow = {
 };
 
 type ImportReferences = {
-  sources: Array<{ id: string; organizationId: string; code: string; name: string; isActive: boolean }>;
+  sources: Array<{ id: string; organizationId: string; code: string; name: string; isActive: boolean; worksLike?: LeadSourceKind | null }>;
   states: Array<{ id: string; name: string; countryId: string; isActive: boolean }>;
   branches: Array<{ id: string; branchName: string; stateId: string; isActive: boolean }>;
 };
@@ -209,6 +211,7 @@ export const resolveImportLeadSource = (
     code: string;
     name: string;
     isActive: boolean;
+    worksLike?: LeadSourceKind | null;
   }>,
 ) => {
   const raw = value?.trim() ?? "";
@@ -231,6 +234,8 @@ export const resolveImportLeadSource = (
     { label: "ID", getValue: (record: (typeof allowed)[number]) => record.id },
     { label: "code", getValue: (record: (typeof allowed)[number]) => record.code },
     { label: "name", getValue: (record: (typeof allowed)[number]) => record.name },
+    // Files made before a built-in source was renamed keep working.
+    { label: "original name", getValue: (record: (typeof allowed)[number]) => (DROPDOWNS["lead-source"].options as Record<string, string>)[record.code] ?? "" },
   ];
   for (const level of levels) {
     const matches = allowed.filter(
@@ -451,7 +456,7 @@ export const loadDynamicReferences = async (
     tx.leadSource.findMany({
       where: { organizationId: actor.organizationId, isActive: true },
       orderBy: { name: "asc" },
-      select: { id: true, organizationId: true, code: true, name: true },
+      select: { id: true, organizationId: true, code: true, name: true, worksLike: true },
     }),
     tx.state.findMany({
       where: { isActive: true },
@@ -924,8 +929,7 @@ export const assertImportMappingUsable = (
 };
 
 /** The source shown in the leads list and used by its filter. */
-export const importLeadSourceKind = (code: string | undefined) =>
-  LEAD_SOURCE_VALUES.find((value) => value === code) ?? "OTHER";
+export const importLeadSourceKind = leadSourceKind;
 
 const validateDynamicRow = async (
   tx: PrismaTypes.TransactionClient,
@@ -2073,7 +2077,7 @@ const validateAndResolveRow = async (
     phone: normalizedPhone,
     email,
     course: course.trim() || null,
-    source: "OTHER",
+    source: sourceRecord.worksLike ?? "OTHER",
     purpose,
     purposeNote: purpose === "OTHER" ? (purposeNote || "CSV import") : null,
     ...buildNewImportAttribution(sourceRecord.id, campaign.trim() || null),
@@ -2636,7 +2640,7 @@ const processDynamicImportRow = async (
       },
     );
     const rowUpdates: PrismaTypes.LeadUncheckedUpdateInput = {
-      source: importLeadSourceKind(resolved.sourceRecord?.code),
+      source: importLeadSourceKind(resolved.sourceRecord?.code, resolved.sourceRecord?.worksLike),
     };
     if (resolved.statusRecord) rowUpdates.statusId = resolved.statusRecord.id;
     if (resolved.youTuberRecord) rowUpdates.youTuberId = resolved.youTuberRecord.id;
@@ -2807,7 +2811,7 @@ export const processLeadImport = async (
         orderBy: { rowNumber: "asc" },
         select: { id: true, rowNumber: true, payload: true, status: true, errorDetails: true },
       }),
-      tx.leadSource.findMany({ where: { organizationId, isActive: true }, select: { id: true, organizationId: true, code: true, name: true, isActive: true } }),
+      tx.leadSource.findMany({ where: { organizationId, isActive: true }, select: { id: true, organizationId: true, code: true, name: true, isActive: true, worksLike: true } }),
       tx.state.findMany({ select: { id: true, name: true, countryId: true, isActive: true } }),
       tx.branch.findMany({ where: { organizationId }, select: { id: true, branchName: true, stateId: true, isActive: true } }),
       isDynamic ? loadDynamicReferences(tx, actor) : Promise.resolve(null),

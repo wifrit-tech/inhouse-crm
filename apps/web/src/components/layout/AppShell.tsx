@@ -13,6 +13,8 @@ import {
   GraduationCap,
   Handshake,
   LayoutDashboard,
+  ListChecks,
+  ListPlus,
   LogOut,
   Menu,
   PencilLine,
@@ -111,6 +113,8 @@ const navGroups: NavGroup[] = [
     title: "Organization",
     items: [
       { label: "Org Hub & Roles", href: "/organization", icon: <Building2 className="h-4 w-4" /> },
+      { label: "Dropdowns", href: "/settings/dropdowns", icon: <ListChecks className="h-4 w-4" /> },
+      { label: "Custom Fields", href: "/settings/custom-fields", icon: <ListPlus className="h-4 w-4" /> },
       { label: "Integrations", href: "/integrations", icon: <Webhook className="h-4 w-4" /> },
       { label: "Security & MFA", href: "/settings/security", icon: <Shield className="h-4 w-4" /> },
       { label: "Platform Admin", href: "/platform", icon: <Settings className="h-4 w-4" /> },

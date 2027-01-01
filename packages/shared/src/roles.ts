@@ -136,6 +136,21 @@ export const CONSULTANCY_PERMISSIONS = [
   "consultancy:manage-ledgers",
   "consultancy:verify-receipts",
 ] as const;
+/** Setting up dropdowns, custom fields, layouts and permissions. Only the Organization Admin holds them by role. INTERNAL workspaces only. */
+export const CONFIGURATION_PERMISSIONS = [
+  "dropdowns:view",
+  "dropdowns:add",
+  "dropdowns:edit",
+  "dropdowns:delete",
+  "custom-fields:view",
+  "custom-fields:add",
+  "custom-fields:edit",
+  "custom-fields:delete",
+  "layouts:edit",
+  "layouts:publish",
+  "permissions:create",
+  "permissions:assign",
+] as const;
 export const CRM_PERMISSIONS = [
   "leads:read",
   "branches:read",
@@ -187,6 +202,7 @@ export const CRM_PERMISSIONS = [
   "batches:manage",
   ...BATCH_ACTION_PERMISSIONS,
   ...CONSULTANCY_PERMISSIONS,
+  ...CONFIGURATION_PERMISSIONS,
 ] as const;
 
 export type CrmPermission = (typeof CRM_PERMISSIONS)[number];

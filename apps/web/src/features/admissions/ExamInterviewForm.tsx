@@ -4,23 +4,12 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, RadioGroup, Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
+import { chosenCodeOf, formChoices, ruleCodeOf, switchedOff } from "@/features/dropdowns/options";
 import { admissionsApi } from "@/lib/api";
-import { statusCodeOf } from "@/lib/cn";
 import type { AdmissionApplication, LookupItem } from "@/lib/types";
 
-const EXAM_STATUSES = [
-  "PENDING",
-  "SCHEDULED",
-  "COMPLETED",
-  "PASSED",
-  "FAILED",
-  "RESCHEDULED",
-  "NOT_REQUIRED",
-];
 /** These need a mode, a date and a time. */
 const PLANNED = ["SCHEDULED", "RESCHEDULED"];
-const TYPES = { EXAM: "Exam", INTERVIEW: "Interview" };
-const MODES = { ONLINE: "Online", OFFLINE: "Offline" };
 
 export function toLocalInput(value?: string | null): string {
   if (!value) return "";
@@ -30,24 +19,18 @@ export function toLocalInput(value?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** The radio buttons, each with the ID of its lookup value. The value is found by code, or by label for one added by hand. */
-const choices = (items: LookupItem[] | undefined, names: Record<string, string>) =>
-  Object.entries(names).flatMap(([code, label]) => {
-    const item = items?.find((value) => [value.code, value.label].some((text) => text?.trim().toUpperCase() === code));
-    return item ? [{ value: item.id, label }] : [];
-  });
-
-/** An older value that is not one of the radio buttons stays saved until another one is chosen. */
-const choiceHint = (options: Array<{ value: string }>, value: string, saved?: { id: string; label?: string } | null) => {
-  if (!options.length) return "No options are set up yet. An administrator can add them in Org Hub & Roles, under Lookups.";
-  if (value && saved?.id === value && !options.some((option) => option.value === value)) return `Saved earlier as "${saved.label || "another value"}".`;
-  return undefined;
-};
+type Saved = AdmissionApplication["examType"];
+/** The radio buttons. A saved option that is switched off stays until another one is chosen. */
+const choices = (items: LookupItem[] = [], saved: Saved) => [
+  ...items.map(({ id, label }) => ({ value: id, label })),
+  ...(saved && !items.some(({ id }) => id === saved.id) ? [{ value: saved.id, label: switchedOff(saved.label || "Another value") }] : []),
+];
+const NO_OPTIONS = "No options are set up yet. An administrator can add them in Settings, under Dropdowns.";
 
 /** Exam or interview of one application, used by the application drawer and the Exam / Interview page. Change its `key` to fill it again. */
 export function ExamInterviewForm({ application, onSaved }: { application: AdmissionApplication; onSaved: () => void }) {
   const toast = useToast();
-  const [status, setStatus] = useState(statusCodeOf(application.examStatus) || "PENDING");
+  const [status, setStatus] = useState(chosenCodeOf(application.examStatus) || "PENDING");
   const [typeId, setTypeId] = useState(application.examType?.id || "");
   const [modeId, setModeId] = useState(application.examMode?.id || "");
   const [examAt, setExamAt] = useState(toLocalInput(application.examAt));
@@ -56,16 +39,17 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const types = choices(application.examTypes, TYPES);
-  const modes = choices(application.examModes, MODES);
-  const noun = types.find(({ value }) => value === typeId)?.label ?? TYPES.EXAM;
-  const planned = PLANNED.includes(status);
+  const types = choices(application.examTypes, application.examType);
+  const modes = choices(application.examModes, application.examMode);
+  const statuses = application.dropdowns?.["exam-status"], ruleCode = ruleCodeOf(statuses, status);
+  const noun = [...(application.examTypes ?? []), application.examType].find((type) => type?.id === typeId)?.label || "Exam";
+  const planned = PLANNED.includes(ruleCode);
   // Without options nobody could choose one, so saving stays possible.
-  const typeRequired = status !== "NOT_REQUIRED" && types.length > 0;
+  const typeRequired = ruleCode !== "NOT_REQUIRED" && types.length > 0;
   const modeRequired = planned && modes.length > 0;
   const errors = {
-    type: typeRequired && !typeId ? "Choose Exam or Interview." : undefined,
-    mode: modeRequired && !modeId ? `Choose Online or Offline for the ${noun.toLowerCase()}.` : undefined,
+    type: typeRequired && !typeId ? "Choose a type." : undefined,
+    mode: modeRequired && !modeId ? `Choose a mode for the ${noun.toLowerCase()}.` : undefined,
     examAt: planned && !examAt ? `Enter the ${noun.toLowerCase()} date and time.` : undefined,
   };
   const shown: Partial<typeof errors> = checked ? errors : {};
@@ -102,7 +86,7 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
           value={typeId}
           onChange={setTypeId}
           error={shown.type}
-          hint={choiceHint(types, typeId, application.examType)}
+          hint={types.length ? undefined : NO_OPTIONS}
         />
         <RadioGroup
           label={`${noun} Mode`}
@@ -111,13 +95,13 @@ export function ExamInterviewForm({ application, onSaved }: { application: Admis
           value={modeId}
           onChange={setModeId}
           error={shown.mode}
-          hint={choiceHint(modes, modeId, application.examMode)}
+          hint={modes.length ? undefined : NO_OPTIONS}
         />
         <Select
           label={`${noun} Status`}
           value={status}
           onChange={(e) => setStatus(e.target.value)}
-          options={EXAM_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))}
+          options={formChoices(statuses, application.examStatus)}
         />
         <Input
           label={`${noun} Date & Time`}

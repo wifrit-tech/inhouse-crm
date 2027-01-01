@@ -1,8 +1,10 @@
 import type { Request, RequestHandler } from "express";
+import { customFieldAnswersSchema, type DropdownKey } from "@crm/shared";
 import { z } from "zod";
 import type { AuthRequest } from "../../middleware/require-auth.js";
 import { tenantPrisma } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
+import { isFormOption } from "../dropdowns/options.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 export const asyncRoute =
@@ -89,55 +91,31 @@ export const organizationAdmin = async (req: Request) => {
   return a;
 };
 
+/** The code of an option. Whether it exists and is switched on is checked when it is saved. */
+const optionCode = (key: DropdownKey) => z.string().max(60).refine((code) => isFormOption(key, code));
+
 export const statusSchema = z
   .object({
-    status: z.enum([
-      "CREATED",
-      "DOCUMENTS_PENDING",
-      "READY_FOR_SUBMISSION",
-      "APPLIED",
-      "UNDER_COLLEGE_REVIEW",
-      "ADMISSION_LETTER_RECEIVED",
-      "REJECTED",
-      "ON_HOLD",
-    ]),
+    status: optionCode("application-status"),
     remarks: z.string().trim().max(2000).optional(),
   })
   .strict();
+export const customFieldsSchema = z.object({ customFields: customFieldAnswersSchema }).strict();
 export const examSchema = z
   .object({
     examTypeId: z.string().trim().min(1).nullable().optional(),
     examAt: z.string().datetime().nullable().optional(),
     examModeId: z.string().trim().min(1).nullable().optional(),
-    examStatus: z.enum([
-      "PENDING",
-      "SCHEDULED",
-      "COMPLETED",
-      "PASSED",
-      "FAILED",
-      "RESCHEDULED",
-      "NOT_REQUIRED",
-    ]),
+    examStatus: optionCode("exam-status"),
     result: z.string().trim().max(500).nullable().optional(),
     remarks: z.string().trim().max(2000).nullable().optional(),
   })
   .strict();
-export const travelStatusSchema = z
-  .object({
-    status: z.enum([
-      "PENDING",
-      "APPLIED",
-      "UNDER_PROCESSING",
-      "RECEIVED",
-      "REJECTED",
-      "ON_HOLD",
-    ]),
-  })
-  .strict();
+const travelStatusSchema = (key: "invitation-status" | "visa-status") => z.object({ status: optionCode(key) }).strict();
 /** Left out means unchanged; null clears the value. */
-export const invitationUpdateSchema = travelStatusSchema.extend({ entryDate: z.string().date().nullable().optional() });
+export const invitationUpdateSchema = travelStatusSchema("invitation-status").extend({ entryDate: z.string().date().nullable().optional() });
 /** `receivedOn` is the visa entry date. Without it the date stays, or becomes today when the visa was just received. */
-export const visaUpdateSchema = travelStatusSchema.extend({ receivedOn: z.string().date().nullable().optional() });
+export const visaUpdateSchema = travelStatusSchema("visa-status").extend({ receivedOn: z.string().date().nullable().optional() });
 export const ticketSchema = z
   .object({
     airline: z.string().trim().min(1).max(120),
@@ -146,12 +124,6 @@ export const ticketSchema = z
     toAirport: z.string().trim().min(1).max(120),
     departureAt: z.string().datetime(),
     ticketRef: z.string().trim().min(1).max(120),
-    status: z.enum([
-      "PENDING",
-      "BOOKING_IN_PROGRESS",
-      "BOOKED",
-      "CANCELLED",
-      "RESCHEDULED",
-    ]),
+    status: optionCode("flight-ticket-status"),
   })
   .strict();

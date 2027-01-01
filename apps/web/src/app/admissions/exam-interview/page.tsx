@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Drawer } from "@/components/ui/Drawer";
@@ -12,10 +12,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/components/ui/ToastProvider";
 import { ExamInterviewForm } from "@/features/admissions/ExamInterviewForm";
 import { OfficerNames } from "@/features/admissions/OfficerNames";
+import { optionOf } from "@/features/dropdowns/options";
 import { admissionsApi } from "@/lib/api";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate } from "@/lib/cn";
-import type { AdmissionApplication } from "@/lib/types";
+import type { AdmissionApplication, FormOption } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const SEARCH_DELAY_MS = 300;
@@ -23,6 +24,7 @@ const SEARCH_DELAY_MS = 300;
 export default function ExamInterviewPage() {
   const toast = useToast();
   const [rows, setRows] = useState<AdmissionApplication[]>([]);
+  const [names, setNames] = useState<{ statuses?: FormOption[]; examStatuses?: FormOption[] }>({});
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [typed, setTyped] = useState("");
@@ -47,6 +49,7 @@ export default function ExamInterviewPage() {
       if (!run.isCurrent()) return;
       const count = Number(list.meta?.total ?? list.items.length);
       setRows(list.items);
+      setNames(list.meta ?? {});
       setTotal(count);
       // The last row of the last page may have left the list.
       setPage((current) => Math.min(current, Math.max(1, Math.ceil(count / pageSize))));
@@ -84,8 +87,8 @@ export default function ExamInterviewPage() {
     { key: "registrationId", header: "Registration ID", render: (r) => r.student?.registrationId || "—" },
     { key: "phone", header: "Phone", render: (r) => r.student?.phone || "—" },
     { key: "college", header: "College", render: (r) => r.college?.name || "—" },
-    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status || "APPLIED"} /> },
-    { key: "exam", header: "Exam / Interview", render: (r) => <StatusBadge status={r.examStatus || "PENDING"} /> },
+    { key: "status", header: "Status", render: (r) => <OptionBadge status={r.status || optionOf(names.statuses, "APPLIED")} /> },
+    { key: "exam", header: "Exam / Interview", render: (r) => <OptionBadge status={r.examStatus || optionOf(names.examStatuses, "PENDING")} /> },
     { key: "assignee", header: "Officer", render: (r) => <OfficerNames application={r} /> },
     { key: "updated", header: "Updated", render: (r) => formatDate(r.updatedAt) },
     {
@@ -142,7 +145,7 @@ export default function ExamInterviewPage() {
         onClose={close}
         title={editing?.student?.fullName || "Exam / Interview"}
         subtitle={[editing?.student?.registrationId, editing?.college?.name].filter(Boolean).join(" · ")}
-        headerExtra={editing && <StatusBadge status={editing.status || "APPLIED"} />}
+        headerExtra={editing && <OptionBadge status={editing.status || optionOf(names.statuses, "APPLIED")} />}
       >
         {application && application.id === editingId ? (
           <ExamInterviewForm

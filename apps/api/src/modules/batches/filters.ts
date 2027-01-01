@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client.js";
+import { ruleCodeSql } from "../dropdowns/options.js";
 
 /** Several IDs arrive as one comma-separated value. */
 export const idList = z
@@ -85,9 +86,9 @@ const isTrue = (condition: Prisma.Sql, wanted: boolean) =>
   wanted ? condition : Prisma.sql`(${condition}) IS NOT TRUE`;
 
 /** The three steps that decide which list a student is on. Aliases match the FROM clause in student-list.ts. */
-export const INVITATION_RECEIVED = Prisma.sql`coalesce(inv."code" = 'RECEIVED', false)`;
-export const VISA_RECEIVED = Prisma.sql`coalesce(vis."code" = 'RECEIVED', false)`;
-export const TICKET_COMPLETED = Prisma.sql`coalesce(tick."code" = 'BOOKED', false)`;
+export const INVITATION_RECEIVED = Prisma.sql`coalesce(${ruleCodeSql(Prisma.sql`inv`)} = 'RECEIVED', false)`;
+export const VISA_RECEIVED = Prisma.sql`coalesce(${ruleCodeSql(Prisma.sql`vis`)} = 'RECEIVED', false)`;
+export const TICKET_COMPLETED = Prisma.sql`coalesce(${ruleCodeSql(Prisma.sql`tick`)} = 'BOOKED', false)`;
 export const DOCUMENTS_COMPLETE = Prisma.sql`(${INVITATION_RECEIVED} AND ${VISA_RECEIVED} AND ${TICKET_COMPLETED})`;
 
 /** An active application of the student, narrowed by the given college condition. */

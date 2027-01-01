@@ -19,7 +19,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { KpiCard } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Badge, OptionBadge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -30,6 +30,7 @@ import { formatDate } from "@/lib/cn";
 import { LeadModal } from "@/features/leads/LeadModal";
 import { LeadDetailDrawer } from "@/features/leads/LeadDetailDrawer";
 import { LEAD_SOURCES, LEAD_VIEWS, dateRangeQuery, type LeadDashboard } from "@/features/leads/leadViews";
+import { filterOptions as optionList, leadStatusRef, optionBody, optionChoices, optionFilter, optionName, useLeadOptions } from "@/features/leads/leadOptions";
 import type { LeadRecord } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
@@ -92,12 +93,26 @@ function LeadsContent() {
   const [newBulkStatus, setNewBulkStatus] = useState("CONTACTED");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  // The list loads again every few seconds, so its names stay up to date too.
+  const lists = useLeadOptions(leads);
+  // Lost needs a reason, so it cannot be set for many leads at once.
+  const bulkStatuses = optionChoices(lists?.statuses.filter(({ code, worksLike }) => (worksLike ?? code) !== "LOST"), [
+    { value: "NEW", label: "New" },
+    { value: "CONTACTED", label: "Contacted" },
+    { value: "QUALIFIED", label: "Qualified" },
+    { value: "NOT_SURE", label: "Not Sure" },
+    { value: "FOLLOW_UP", label: "Follow-up" },
+    { value: "CONVERTED", label: "Converted" },
+  ]);
+  const bulkStatus = bulkStatuses.some(({ value }) => value === newBulkStatus) ? newBulkStatus : bulkStatuses[0]!.value;
 
+  // Keeps the same text while the names load again, so the list is not loaded twice.
+  const statusFilter = JSON.stringify({ ...optionFilter("status", filters.status, lists?.statuses), ...optionFilter("source", filters.source, lists?.sources) });
   const listQuery = useMemo(() => {
-    const { from, to, ...rest } = filters;
-    const query = { ...rest, search: search.trim(), ...dateRangeQuery(from, to) };
+    const { from, to, status: _status, source: _source, ...rest } = filters;
+    const query = { ...(JSON.parse(statusFilter) as Record<string, string>), ...rest, search: search.trim(), ...dateRangeQuery(from, to) };
     return Object.fromEntries(Object.entries(query).filter(([, value]) => value));
-  }, [filters, search]);
+  }, [filters, search, statusFilter]);
 
   // Branch and counsellor names come with the dashboard numbers, already limited to visible leads.
   useEffect(() => {
@@ -193,7 +208,8 @@ function LeadsContent() {
     try {
       await leadsApi.bulkStatus({
         leadIds: selectedIds,
-        status: newBulkStatus,
+        ...optionBody("status", bulkStatus, lists?.statuses),
+        ...(lists?.statuses.some(({ code, worksLike }) => code === bulkStatus && !worksLike) ? { statusOption: null } : {}),
       });
       toast.success("Statuses updated", `${selectedIds.length} lead(s) updated.`);
       setBulkStatusOpen(false);
@@ -220,6 +236,13 @@ function LeadsContent() {
     }
   };
 
+  /** The table shows the code of a built-in source, until an admin gives that source another name. */
+  const sourceName = ({ source, sourceOption }: LeadRecord) => {
+    const original = LEAD_SOURCES.find(({ value }) => value === source)?.label;
+    const current = optionName(lists?.sources, source, original);
+    return sourceOption?.label ?? (current === original ? source : current);
+  };
+
   const columns: Column<LeadRecord>[] = [
     {
       key: "name",
@@ -236,9 +259,9 @@ function LeadsContent() {
       ),
     },
     { key: "phone", header: "Phone", render: (r) => r.phone || "—" },
-    { key: "source", header: "Source", render: (r) => r.source || "—" },
+    { key: "source", header: "Source", render: (r) => sourceName(r) || "—" },
     { key: "state", header: "State", render: (r) => r.state || "—" },
-    { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+    { key: "status", header: "Status", render: (r) => <OptionBadge status={leadStatusRef(r, lists?.statuses)} /> },
     {
       key: "assigned",
       header: "Counsellor",
@@ -314,8 +337,7 @@ function LeadsContent() {
             label="Status"
             value={filters.status}
             onChange={(status) => changeFilter({ status })}
-            options={[
-              ["", "All Statuses"],
+            options={[["", "All Statuses"], ...optionList(lists?.statuses, [
               ["NEW", "New"],
               ["CONTACTED", "Contacted"],
               ["QUALIFIED", "Qualified"],
@@ -324,13 +346,13 @@ function LeadsContent() {
               ["CONVERTED", "Converted"],
               ["LOST", "Lost"],
               ["INVALID", "Invalid"],
-            ]}
+            ])]}
           />
           <FilterSelect
             label="Source"
             value={filters.source}
             onChange={(source) => changeFilter({ source })}
-            options={[["", "All Sources"], ...LEAD_SOURCES.map((s): [string, string] => [s.value, s.label])]}
+            options={[["", "All Sources"], ...optionList(lists?.sources, LEAD_SOURCES.map((s): [string, string] => [s.value, s.label]))]}
           />
           {canFilterTeam && (
             <>
@@ -482,16 +504,9 @@ function LeadsContent() {
         <div className="space-y-3">
           <Select
             label="New Status"
-            value={newBulkStatus}
+            value={bulkStatus}
             onChange={(e) => setNewBulkStatus(e.target.value)}
-            options={[
-              { value: "NEW", label: "New" },
-              { value: "CONTACTED", label: "Contacted" },
-              { value: "QUALIFIED", label: "Qualified" },
-              { value: "NOT_SURE", label: "Not Sure" },
-              { value: "FOLLOW_UP", label: "Follow-up" },
-              { value: "CONVERTED", label: "Converted" },
-            ]}
+            options={bulkStatuses}
           />
         </div>
       </Modal>

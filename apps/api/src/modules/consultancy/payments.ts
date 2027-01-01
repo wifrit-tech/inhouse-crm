@@ -8,6 +8,8 @@ import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
 import { findConsultancyStudent, type ConsultancyUser } from "./access.js";
 import { isChequeUsed } from "./cheques.js";
 import { indiaToday, readFeeTotals, rupees } from "./fees.js";
+import { checkAnswers, listActiveFields, storeAnswers } from "../custom-fields/values.js";
+import { findChosenOption, listFormOptions } from "../dropdowns/options.js";
 import { activeLedgers } from "./ledgers.js";
 import { notifyPaymentChange } from "./notices.js";
 import { detailColumns, indiaNow, type PaymentInput } from "./payment-input.js";
@@ -53,15 +55,18 @@ export const paymentForm = (user: ConsultancyUser, studentId: string) =>
   tenantTransaction(user.organizationId, async (tx) => {
     const { organizationId } = user;
     const student = await findConsultancyStudent(tx, user, studentId);
+    const customFields = await listActiveFields(tx, organizationId, "CONSULTANCY_PAYMENT");
     return {
       student: { ...(await readStudentDetails(tx, organizationId, studentId)), hasPhoto: Boolean(await findStudentPhoto(tx, organizationId, studentId)) },
       feeName: FEE_NAME,
       ...(await readPaymentState(tx, organizationId, student)),
       ledgers: await activeLedgers(tx, organizationId),
+      modes: (await listFormOptions(tx, organizationId, ["payment-mode"]))["payment-mode"],
       today: indiaToday(),
       now: indiaNow(),
       /** Most payments are entered by the person who took them. */
       receivedBy: (await tx.user.findFirst({ where: { id: user.userId, organizationId }, select: { name: true } }))?.name ?? "",
+      ...(customFields.length ? { customFields } : {}),
     };
   });
 
@@ -85,7 +90,7 @@ const findSaved = async (tx: Tx, organizationId: string, studentId: string, requ
   };
 };
 
-/** Refuses the payment, or returns the concession that belongs to it. Runs before the upload and again under the locks. */
+/** Refuses the payment, or returns the concession, the added payment mode and the extra fields that belong to it. Runs before the upload and again under the locks. */
 const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, input: PaymentInput) => {
   const { organizationId } = user;
   const student = await findConsultancyStudent(tx, user, studentId);
@@ -105,6 +110,10 @@ const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, in
     SELECT 1 FROM "ConsultancyLedger" WHERE "id" = ${input.ledgerId} AND "organizationId" = ${organizationId} AND "isActive" FOR SHARE`;
   if (!ledger.length) throw new ApiError(409, "LEDGER_NOT_ACTIVE", "This ledger is not active. Choose another one.");
 
+  const modeOption = input.modeOption ? await findChosenOption(tx, organizationId, "payment-mode", { code: input.modeOption }, null) : null;
+  if (input.modeOption && modeOption?.worksLike !== input.mode)
+    throw new ApiError(409, "MODE_NOT_ACTIVE", "This payment mode can no longer be chosen. Choose another one.");
+
   if (input.mode === "CHEQUE" && (await isChequeUsed(tx, organizationId, studentId, input.chequeNumber, input.chequeBank)))
     throw new ApiError(409, "CHEQUE_ALREADY_USED", "This cheque is already saved. Check the cheque number and the bank.");
   if (input.mode === "CARD" && (await tx.consultancyEntry.findFirst({
@@ -120,7 +129,8 @@ const checkPayment = async (tx: Tx, user: ConsultancyUser, studentId: string, in
     if (await isUtrInRefund(tx, organizationId, input.utr))
       throw new ApiError(409, "UTR_ALREADY_USED", "This UTR belongs to a refund that was paid to a student, not to a payment. Check the number.");
   }
-  return input.restAsConcession ? open.minus(paid) : new Prisma.Decimal(0);
+  const customFields = await checkAnswers(tx, organizationId, "CONSULTANCY_PAYMENT", input.customFields ?? {});
+  return { concession: input.restAsConcession ? open.minus(paid) : new Prisma.Decimal(0), modeOptionId: modeOption?.id ?? null, customFields };
 };
 
 /** The number is taken in the payment's own transaction, so a refused payment leaves no gap. */
@@ -139,7 +149,7 @@ const savePayment = (user: ConsultancyUser, studentId: string, input: PaymentInp
     const earlier = await findSaved(tx, organizationId, studentId, input.requestId);
     if (earlier) return { saved: earlier, isNew: false };
     if ("utr" in input) await lockUtr(tx, organizationId, input.utr);
-    const concession = await checkPayment(tx, user, studentId, input);
+    const { concession, modeOptionId, customFields } = await checkPayment(tx, user, studentId, input);
 
     const receiptNumber = await nextReceiptNumber(tx, organizationId);
     const entry = {
@@ -153,6 +163,7 @@ const savePayment = (user: ConsultancyUser, studentId: string, input: PaymentInp
       data: {
         ...entry,
         ...details,
+        modeOptionId,
         type: "PAYMENT",
         particulars: FEE_NAME,
         amount: input.amount,
@@ -164,8 +175,9 @@ const savePayment = (user: ConsultancyUser, studentId: string, input: PaymentInp
     });
     const audit = { organizationId, actorUserId: userId, recordType: "Student", recordId: studentId };
     await tx.auditLog.create({
-      data: { ...audit, action: "consultancy.payment_added", metadata: { entryId: payment.id, receiptNo: receiptNo(receiptNumber), amount: input.amount, mode: input.mode, ledgerId: input.ledgerId } },
+      data: { ...audit, action: "consultancy.payment_added", metadata: { entryId: payment.id, receiptNo: receiptNo(receiptNumber), amount: input.amount, mode: input.mode, ...(input.modeOption ? { modeOption: input.modeOption } : {}), ledgerId: input.ledgerId } },
     });
+    await storeAnswers(tx, { organizationId, userId }, { form: "CONSULTANCY_PAYMENT", entryId: payment.id, studentId }, customFields);
     if (concession.greaterThan(0)) {
       const { id } = await tx.consultancyEntry.create({
         data: { ...entry, entryDate: details.entryDate, type: "CONCESSION", particulars: "Concession", amount: concession, narration: `Rest amount concession with ${receiptNo(receiptNumber)}` },

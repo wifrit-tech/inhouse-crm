@@ -4,18 +4,17 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
+import { filterChoices, optionOf } from "@/features/dropdowns/options";
 import { admissionsApi } from "@/lib/api";
 import { unwrapList } from "@/lib/api-client";
-import type { AdmissionStudentGroup, CollegeRecord } from "@/lib/types";
+import type { AdmissionStudentGroup, CollegeRecord, FormOption } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 import { rememberApplicationList } from "./application-list-return";
 import { collegeIdForSlug, collegeSlugs } from "./college-slugs";
 import { OfficerNames } from "./OfficerNames";
-
-const statuses = ["CREATED", "DOCUMENTS_PENDING", "READY_FOR_SUBMISSION", "APPLIED", "UNDER_COLLEGE_REVIEW", "ADMISSION_LETTER_RECEIVED", "REJECTED", "ON_HOLD"];
 
 export function AdmissionApplicationsTable({ pageSize = 20 }: { pageSize?: number }) {
   return <Suspense fallback={null}><ApplicationsTable pageSize={pageSize} /></Suspense>;
@@ -33,6 +32,7 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
   const oldCollegeId = params.get("collegeId") || "";
   const page = Math.max(1, Math.floor(Number(params.get("page"))) || 1);
   const [rows, setRows] = useState<AdmissionStudentGroup[]>([]);
+  const [statuses, setStatuses] = useState<FormOption[]>([]);
   const [colleges, setColleges] = useState<CollegeRecord[] | null>(null);
   const slugs = useMemo(() => collegeSlugs(colleges || []), [colleges]);
   const collegeId = oldCollegeId || collegeIdForSlug(slugs, collegeSlug) || "";
@@ -103,6 +103,7 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
       if (!run.isCurrent()) return;
       const result = unwrapList<AdmissionStudentGroup>(res);
       setRows(result.items);
+      setStatuses((result.meta?.statuses as FormOption[] | undefined) ?? []);
       setTotal(Number(result.meta?.total ?? result.items.length));
     } catch (err) {
       if (run.kind !== "background" && run.isCurrent()) toast.error("Could not load applications", err instanceof Error ? err.message : "Please try again.");
@@ -133,7 +134,7 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
           {typeof application.preference === "number" && <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">Preference {application.preference}</span>}
           <span className="min-w-[140px] flex-1 text-sm font-medium text-ink">{application.college?.name || "College"}</span>
           <span className="text-xs text-ink-secondary"><span className="text-ink-muted">Officer: </span><OfficerNames application={application} /></span>
-          <StatusBadge status={application.status || "CREATED"} />
+          <OptionBadge status={application.status || optionOf(statuses, "CREATED")} />
           <Button size="sm" variant="secondary" aria-label={`View ${application.college?.name || "college"} application`} onClick={() => openApplication(application.slug || application.id)}>View</Button>
         </div>
       ))}</div>,
@@ -151,7 +152,7 @@ function ApplicationsTable({ pageSize }: { pageSize: number }) {
   return <div>
     <div className="mb-4 flex flex-wrap items-center gap-2.5 rounded-card border border-borderline bg-white p-3 shadow-card">
       <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" /><input type="text" placeholder="Search student or college…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 w-full rounded-lg border border-borderline bg-slate-50/70 pl-9 pr-3 text-sm focus:border-brand focus:bg-white focus:outline-none" /></div>
-      <select aria-label="Filter by status" value={status} onChange={(event) => updateList({ status: event.target.value, page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Statuses</option>{statuses.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select>
+      <select aria-label="Filter by status" value={status} onChange={(event) => updateList({ status: event.target.value, page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Statuses</option>{filterChoices(statuses).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select>
       <select aria-label="Filter by college" value={collegeId} onChange={(event) => updateList({ college: slugs.get(event.target.value) || "", page: "" })} className="h-9 rounded-lg border border-borderline bg-white px-3 text-sm"><option value="">All Colleges</option>{(colleges || []).map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}</select>
     </div>
     <DataTable columns={columns} rows={rows} rowKey={(row) => row.student.id} loading={loading} />

@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { batchBlockReason, visaCountdown } from "../admissions/visa-validity.js";
+import { optionSelect, ruleCode } from "../dropdowns/options.js";
 
 type Tx = PrismaClient;
 
@@ -413,13 +414,13 @@ const findStudents = (
       userId: true,
       fullName: true,
       departureAt: true,
-      ticketStatus: { select: { code: true } },
+      ticketStatus: { select: optionSelect },
       applications: {
         where: { withdrawnAt: null },
         select: {
           collegeId: true,
           visaReceivedOn: true,
-          visaStatus: { select: { code: true } },
+          visaStatus: { select: optionSelect },
         },
       },
       batchLinks: {
@@ -454,9 +455,9 @@ const assertVisaAllows = (
       );
       const current = batchLinks[0]?.batch;
       const visa = visaCountdown({
-        visaReceived: application?.visaStatus?.code === "RECEIVED",
+        visaReceived: ruleCode(application?.visaStatus) === "RECEIVED",
         visaReceivedOn: application?.visaReceivedOn ?? null,
-        ticketBooked: ticketStatus?.code === "BOOKED",
+        ticketBooked: ruleCode(ticketStatus) === "BOOKED",
         departureAt,
         batchFlew: current?.flyStatus === "FLY",
         batchDate: current?.departureDate ?? null,

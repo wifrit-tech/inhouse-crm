@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FolderOpen } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { StatusBadge } from "@/components/ui/Badge";
+import { OptionBadge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { DataTable } from "@/components/ui/DataTable";
 import { Input, Select } from "@/components/ui/Input";
@@ -18,10 +18,11 @@ import { useBatchList } from "@/features/batches/hooks";
 import { momentDay } from "@/features/batches/types";
 import { personColumns, text } from "@/features/consultancy/columns";
 import { useDocumentData } from "@/features/documents/useDocumentData";
+import { filterChoices } from "@/features/dropdowns/options";
 import type { BatchQuery } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { isOrgAdmin } from "@/lib/nav-access";
-import { admissionCellApi, APPLICATION_STATUSES, type AdmissionCellApplication, type AdmissionCellReference, type Choice } from "./types";
+import { admissionCellApi, type AdmissionCellApplication, type AdmissionCellReference, type Choice } from "./types";
 
 const PAGES: Record<Choice, { title: string; subtitle: string }> = {
   1: { title: "1st College Apply", subtitle: "The first college application of every student whose registration fee is complete." },
@@ -39,13 +40,13 @@ const COLUMNS: BatchColumn<AdmissionCellApplication>[] = [
   personColumns.counsellor,
   { key: "college", header: "College", sortKey: "applicationCollege", render: (r) => college(r.college) },
   { key: "collegeCountry", header: "Country", sortKey: "collegeCountry", render: (r) => r.collegeCountry },
-  { key: "status", header: "Application Status", sortKey: "status", render: (r) => <StatusBadge status={r.status} /> },
-  { key: "examStatus", header: "Exam Status", sortKey: "examStatus", render: (r) => <StatusBadge status={r.examStatus} /> },
+  { key: "status", header: "Application Status", sortKey: "status", render: (r) => <OptionBadge status={{ code: r.status, label: r.statusLabel }} /> },
+  { key: "examStatus", header: "Exam Status", sortKey: "examStatus", render: (r) => <OptionBadge status={{ code: r.examStatus, label: r.examStatusLabel }} /> },
   { key: "officer", header: "Officer", sortKey: "officer", render: (r) => r.officer ?? <span className="text-ink-muted">Unassigned</span> },
 ];
 const FIRST_CHOICE_COLUMNS: BatchColumn<AdmissionCellApplication>[] = [
   { key: "firstCollege", header: "1st College", sortKey: "choiceOne", render: (r) => college(r.firstCollege) },
-  { key: "firstStatus", header: "1st College Status", sortKey: "firstStatus", render: (r) => (r.firstStatus ? <StatusBadge status={r.firstStatus} /> : "—") },
+  { key: "firstStatus", header: "1st College Status", sortKey: "firstStatus", render: (r) => (r.firstStatus ? <OptionBadge status={{ code: r.firstStatus, label: r.firstStatusLabel }} /> : "—") },
 ];
 const OPEN = "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-100 bg-brand-soft px-3 text-xs font-medium text-brand hover:bg-indigo-100";
 const named = (items: Array<{ id: string; name: string }> = []) => items.map(({ id, name }) => ({ value: id, label: name }));
@@ -134,7 +135,7 @@ export function AdmissionCellList({ choice }: { choice: Choice }) {
         <Select
           label="Application Status"
           placeholder="All statuses"
-          options={APPLICATION_STATUSES}
+          options={filterChoices(reference?.statuses)}
           value={status}
           onChange={(event) => {
             setStatus(event.target.value);

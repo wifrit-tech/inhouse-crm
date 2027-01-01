@@ -23,6 +23,7 @@ import {
   normalizeLeadPhone,
   rescheduleLeadFollowUpSchema,
   updateLeadSchema,
+  type CustomFieldAnswers,
 } from "@crm/shared";
 import {
   Prisma,
@@ -34,6 +35,8 @@ import { isPermissionEnabledForWorkspace } from "../../lib/access/permission-mod
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 import { canViewClashes, CLASH_MESSAGE, isClashWorkspace, logClashFailure, recordLeadClash } from "./clash-service.js";
 import { listLeadReminders } from "./reminder-service.js";
+import { addedSourceId, chooseLeadOption, leadOptionInclude, viewLeadOptions } from "./lead-options.js";
+import { readAnswers, saveAnswers } from "../custom-fields/values.js";
 
 export type RequestActor = {
   organizationId: string;
@@ -73,6 +76,9 @@ type CreateLeadTransactionOptions = {
   integrationIngestion?: typeof INTERNAL_INTEGRATION_INGESTION;
   /** Keeps an area that matches no branch area. Only for leads added by hand. */
   keepUnmatchedArea?: boolean;
+  /** Options the workspace added, already checked. */
+  purposeOptionId?: string | null;
+  addedSourceId?: string | null;
 };
 type ActivityKind =
   | "CREATED"
@@ -121,6 +127,20 @@ const statusAfterCall = (
     return current;
   return outcomeRules[outcome];
 };
+
+/** An added status goes away when a call changes the built-in status it belongs to. */
+const clearedOption = (before: string, after: string) => (before === after ? {} : { statusOptionId: null });
+
+/** The names of added statuses are kept as text, because an option may be renamed later. */
+const statusChange = (
+  before: { lifecycleStatus: string; statusOption?: { label: string } | null },
+  after: { lifecycleStatus: string; statusOption?: { label: string } | null },
+) => ({
+  before: before.lifecycleStatus,
+  after: after.lifecycleStatus,
+  ...(before.statusOption ? { beforeOption: before.statusOption.label } : {}),
+  ...(after.statusOption ? { afterOption: after.statusOption.label } : {}),
+});
 
 const forbidden = () =>
   new LeadApiError(
@@ -457,6 +477,8 @@ const leadAuditSnapshot = (lead: {
   source: string | null;
   campaign: string | null;
   lifecycleStatus: string;
+  statusOptionId?: string | null;
+  purposeOptionId?: string | null;
   nextFollowUpAt: Date | null;
 }) => ({
   name: lead.name,
@@ -481,6 +503,8 @@ const leadAuditSnapshot = (lead: {
   source: lead.source,
   campaign: lead.campaign,
   status: lead.lifecycleStatus,
+  ...(lead.statusOptionId ? { statusOptionId: lead.statusOptionId } : {}),
+  ...(lead.purposeOptionId ? { purposeOptionId: lead.purposeOptionId } : {}),
   nextFollowUpAt: lead.nextFollowUpAt?.toISOString() ?? null,
 });
 
@@ -518,7 +542,10 @@ const leadResponse = (lead: {
   nextFollowUpAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
-}) => ({
+  statusOption: { code: string; label: string } | null;
+  purposeOption: { code: string; label: string } | null;
+  sourceRecord: { code: string; name: string } | null;
+}, workspaceType: string | null) => ({
   id: lead.id,
   organizationId: lead.organizationId,
   assignedToId: lead.assignedToId,
@@ -551,6 +578,7 @@ const leadResponse = (lead: {
   course: lead.course,
   campaign: lead.campaign,
   status: lead.lifecycleStatus,
+  ...viewLeadOptions(lead, workspaceType),
   lostReason: lead.lostReason,
   lostAt: lead.lostAt,
   nextFollowUpAt: lead.nextFollowUpAt,
@@ -572,7 +600,7 @@ export const findVisibleLead = async (
       deletedAt: null,
       AND: [scopeWhere],
     },
-    include: { state: { select: { id: true, name: true } } },
+    include: { state: { select: { id: true, name: true } }, ...leadOptionInclude },
   });
 
 const followUpUserSelect = { id: true, name: true, email: true } as const;
@@ -921,6 +949,8 @@ export const listLeads = (actor: RequestActor, input: ListInput) =>
     if (input.id) filters.push({ id: input.id });
     if (input.purpose) filters.push({ purpose: input.purpose });
     if (input.source) filters.push({ source: input.source });
+    if (input.statusOption) filters.push({ statusOption: { code: input.statusOption } });
+    if (input.sourceOption) filters.push({ sourceRecord: { code: input.sourceOption } });
     if (input.campaign)
       filters.push({
         campaign: { contains: input.campaign, mode: "insensitive" },
@@ -956,15 +986,16 @@ export const listLeads = (actor: RequestActor, input: ListInput) =>
         include: {
           state: { select: { id: true, name: true } },
           assignedTo: { select: { id: true, name: true, email: true } },
+          ...leadOptionInclude,
         },
       }),
     ]);
     if (!isClashWorkspace(actor.workspaceType))
-      return { items: items.map(leadResponse), total, page: input.page, limit: input.limit };
+      return { items: items.map((lead) => leadResponse(lead, actor.workspaceType)), total, page: input.page, limit: input.limit };
     const showClashes = await canViewClashes(tx, actor);
     return {
       items: items.map((lead) => ({
-        ...leadResponse(lead),
+        ...leadResponse(lead, actor.workspaceType),
         priority: lead.priority,
         ...(showClashes ? { clashCount: lead.clashCount } : {}),
       })),
@@ -1386,6 +1417,7 @@ export const getLead = (actor: RequestActor, id: string) =>
         branch: { select: { branchName: true } },
         area: { select: { name: true } },
         youTuber: { select: { name: true } },
+        ...leadOptionInclude,
         studentProfiles: {
           select: {
             id: true,
@@ -1422,14 +1454,17 @@ export const getLead = (actor: RequestActor, id: string) =>
       },
     });
     if (!lead) throw notFound();
-    const { lifecycleStatus, state, branch, area, youTuber, clashCount, lastClashAt, ...data } = lead;
+    const { lifecycleStatus, state, branch, area, youTuber, clashCount, lastClashAt, statusOption, purposeOption, sourceRecord, ...data } = lead;
     const now = new Date();
+    const customFields = actor.workspaceType === "INTERNAL" ? await readAnswers(tx, actor.organizationId, { form: "LEAD", leadId: id }) : [];
     return {
       ...data,
+      ...(customFields.length ? { customFields } : {}),
       areaName: lead.city ?? area?.name ?? null,
       ...((await canViewClashes(tx, actor)) ? { clashCount, lastClashAt } : {}),
       ...(actor.workspaceType === "INTERNAL" ? { reminders: await listLeadReminders(tx, actor.organizationId, id) } : {}),
       status: lifecycleStatus,
+      ...viewLeadOptions({ statusOption, purposeOption, sourceRecord }, actor.workspaceType),
       state: state?.name ?? null,
       branchName: branch?.branchName ?? null,
       youTuberName: youTuber?.name ?? null,
@@ -1673,6 +1708,7 @@ export const recordLeadCallResultInTransaction = async (
     where: { id_organizationId: { id: leadId, organizationId: actor.organizationId } },
     data: {
       lifecycleStatus: nextStatus,
+      ...clearedOption(lead.lifecycleStatus, nextStatus),
       ...(nextStatus === "LOST" ? { lostAt: completedAt } : {}),
       ...(nextStatus !== "LOST" ? { lostAt: null, lostReason: null } : {}),
     },
@@ -1727,8 +1763,7 @@ export const recordLeadCallResultInTransaction = async (
     ...(callOutcome === "NUMBER_DOES_NOT_EXIST" ? { invalidNumber: true } : {}),
   });
   await writeActivity(tx, actor, leadId, "STATUS_CHANGED", {
-    before: lead.lifecycleStatus,
-    after: nextStatus,
+    ...statusChange(lead, { lifecycleStatus: nextStatus, statusOption: nextStatus === lead.lifecycleStatus ? lead.statusOption : null }),
     followUpId: completedCall.id,
     callOutcome,
   });
@@ -1848,6 +1883,7 @@ export const completeLeadFollowUpInTransaction = async (
     },
     data: {
       lifecycleStatus: nextStatus,
+      ...clearedOption(lead.lifecycleStatus, nextStatus),
       ...(nextStatus === "LOST"
         ? {
             lostAt: completedAt,
@@ -1858,8 +1894,7 @@ export const completeLeadFollowUpInTransaction = async (
     },
   });
   await writeActivity(tx, actor, leadId, "STATUS_CHANGED", {
-    before: lead.lifecycleStatus,
-    after: nextStatus,
+    ...statusChange(lead, { lifecycleStatus: nextStatus, statusOption: nextStatus === lead.lifecycleStatus ? lead.statusOption : null }),
     followUpId,
     callOutcome: completionOutcome,
   });
@@ -2301,13 +2336,14 @@ export const createLeadInTransaction = async (
         : null,
       enquiryDate: input.enquiryDate ?? null,
       stateId: branch?.stateId ?? input.stateId ?? null,
-      sourceId: input.sourceId ?? null,
+      sourceId: options.addedSourceId ?? input.sourceId ?? null,
       phone: input.phone ?? null,
       normalizedPhone,
       email: input.email ?? null,
       normalizedEmail,
       course: input.course ?? null,
       purpose: input.purpose ?? "OTHER",
+      purposeOptionId: options.purposeOptionId ?? null,
       purposeNote: input.purposeNote ?? null,
       source: input.source,
       campaign: input.campaign ?? null,
@@ -2323,7 +2359,7 @@ export const createLeadInTransaction = async (
         ? { nextFollowUpAt: options.nextFollowUpAt }
         : {}),
     },
-    include: { state: { select: { id: true, name: true } } },
+    include: { state: { select: { id: true, name: true } }, ...leadOptionInclude },
   });
   await writeActivity(
     tx,
@@ -2378,7 +2414,7 @@ export const createLeadInTransaction = async (
   return leadResponse({
     ...lead,
     nextFollowUpAt: assignedFollowUp?.scheduledAt ?? lead.nextFollowUpAt,
-  });
+  }, actor.workspaceType);
 };
 
 export const createIntegrationLeadInTransaction = (
@@ -2390,10 +2426,17 @@ export const createIntegrationLeadInTransaction = (
     integrationIngestion: INTERNAL_INTEGRATION_INGESTION,
   });
 
-export const createLead = (actor: RequestActor, input: CreateInput) =>
-  tenantTransaction(actor.organizationId, (tx) =>
-    createLeadInTransaction(tx, actor, input, { keepUnmatchedArea: true }),
-  ).catch(async (error: unknown) => {
+/** `customFields` are the extra fields of the lead form. Only that form sends them, so only its Save asks for the required ones. */
+export const createLead = (actor: RequestActor, input: CreateInput, customFields?: CustomFieldAnswers) =>
+  tenantTransaction(actor.organizationId, async (tx) => {
+    const lead = await createLeadInTransaction(tx, actor, input, {
+      keepUnmatchedArea: true,
+      purposeOptionId: await chooseLeadOption(tx, actor, "lead-purpose", { rule: input.purpose, option: input.purposeOption }),
+      addedSourceId: await chooseLeadOption(tx, actor, "lead-source", { rule: input.source, option: input.sourceOption }),
+    });
+    if (customFields) await saveAnswers(tx, actor, { form: "LEAD", leadId: lead.id }, customFields);
+    return lead;
+  }).catch(async (error: unknown) => {
     // The blocked save has been rolled back, so the attempt is recorded on its own.
     if (isDuplicateLeadError(error) || isContactUniqueViolation(error))
       await recordBlockedLead(actor, input);
@@ -2467,6 +2510,8 @@ export const updateLead = (
   actor: RequestActor,
   id: string,
   input: UpdateInput,
+  /** The extra fields of the lead form. Without them nothing is checked, so other ways to change a lead are never stopped. */
+  customFields?: CustomFieldAnswers,
 ) =>
   tenantTransaction(actor.organizationId, async (tx) => {
     const scopeWhere = await leadScopeWhere(tx, actor);
@@ -2516,6 +2561,14 @@ export const updateLead = (
         id,
       );
 
+    const statusOptionId = await chooseLeadOption(tx, actor, "lead-status",
+      { rule: input.status, option: input.statusOption }, { rule: current.lifecycleStatus, optionId: current.statusOptionId });
+    const purposeOptionId = await chooseLeadOption(tx, actor, "lead-purpose",
+      { rule: input.purpose, option: input.purposeOption }, { rule: current.purpose, optionId: current.purposeOptionId });
+    const currentSourceId = addedSourceId(current, actor.workspaceType);
+    const chosenSourceId = await chooseLeadOption(tx, actor, "lead-source",
+      { rule: input.source, option: input.sourceOption }, { rule: current.source, optionId: currentSourceId });
+
     const updated = await tx.lead.update({
       where: {
         id_organizationId: { id, organizationId: actor.organizationId },
@@ -2554,6 +2607,10 @@ export const updateLead = (
           : {}),
         ...(input.stateId !== undefined ? { stateId: input.stateId } : {}),
         ...(input.sourceId !== undefined ? { sourceId: input.sourceId } : {}),
+        // The link of an imported lead to its built-in source stays as it is.
+        ...(chosenSourceId || (chosenSourceId === null && currentSourceId) ? { sourceId: chosenSourceId } : {}),
+        ...(statusOptionId !== undefined ? { statusOptionId } : {}),
+        ...(purposeOptionId !== undefined ? { purposeOptionId } : {}),
         ...(input.phone !== undefined
           ? { phone: input.phone, normalizedPhone }
           : {}),
@@ -2581,19 +2638,15 @@ export const updateLead = (
           ? { nextFollowUpAt: input.nextFollowUpAt }
           : {}),
       },
-      include: { state: { select: { id: true, name: true } } },
+      include: { state: { select: { id: true, name: true } }, ...leadOptionInclude },
     });
     if (becomesLost) {
       await writeActivity(tx, actor, id, "MARKED_LOST", {
-        before: current.lifecycleStatus,
-        after: "LOST",
+        ...statusChange(current, updated),
         lostReason: input.lostReason,
       });
-    } else if (current.lifecycleStatus !== updated.lifecycleStatus) {
-      await writeActivity(tx, actor, id, "STATUS_CHANGED", {
-        before: current.lifecycleStatus,
-        after: updated.lifecycleStatus,
-      });
+    } else if (current.lifecycleStatus !== updated.lifecycleStatus || current.statusOptionId !== updated.statusOptionId) {
+      await writeActivity(tx, actor, id, "STATUS_CHANGED", statusChange(current, updated));
     }
     await writeActivity(tx, actor, id, "UPDATED", {
       before: { name: current.name, status: current.lifecycleStatus },
@@ -2620,7 +2673,8 @@ export const updateLead = (
         },
       },
     );
-    return leadResponse(updated);
+    if (customFields) await saveAnswers(tx, actor, { form: "LEAD", leadId: id }, customFields);
+    return leadResponse(updated, actor.workspaceType);
   }).catch(async (error: unknown) => {
     if (!isContactUniqueViolation(error)) throw error;
     return tenantTransaction(actor.organizationId, async (tx) => {
@@ -2667,7 +2721,7 @@ const assignLeadInTransaction = async (
       id_organizationId: { id, organizationId: actor.organizationId },
     },
     data: { assignedToId: input.assignedToId },
-    include: { state: { select: { id: true, name: true } } },
+    include: { state: { select: { id: true, name: true } }, ...leadOptionInclude },
   });
   const reassigned = Boolean(current.assignedToId);
   await tx.leadAssignment.create({
@@ -2697,7 +2751,7 @@ const assignLeadInTransaction = async (
     },
   );
   await createAssignedLeadFollowUpInTransaction(tx, actor, updated);
-  return { lead: leadResponse(updated), reassigned };
+  return { lead: leadResponse(updated, actor.workspaceType), reassigned };
 };
 
 export const assignLead = (
@@ -2744,6 +2798,8 @@ export const bulkUpdateLeadStatus = (
     const scopeWhere = await leadScopeWhere(tx, actor);
     const succeeded: string[] = [];
     const failed: Array<{ id: string; code: string; message: string }> = [];
+    // Refuses the whole change when the chosen option cannot be used.
+    const chosenId = await chooseLeadOption(tx, actor, "lead-status", { rule: input.status, option: input.statusOption });
     for (const id of input.leadIds) {
       const current = await findVisibleLead(tx, actor, id, scopeWhere);
       if (!current) {
@@ -2754,13 +2810,14 @@ export const bulkUpdateLeadStatus = (
         where: {
           id_organizationId: { id, organizationId: actor.organizationId },
         },
-        data: { lifecycleStatus: input.status },
+        data: {
+          lifecycleStatus: input.status,
+          ...(input.statusOption === undefined ? clearedOption(current.lifecycleStatus, input.status) : { statusOptionId: chosenId }),
+        },
+        include: leadOptionInclude,
       });
-      if (current.lifecycleStatus !== updated.lifecycleStatus)
-        await writeActivity(tx, actor, id, "STATUS_CHANGED", {
-          before: current.lifecycleStatus,
-          after: updated.lifecycleStatus,
-        });
+      if (current.lifecycleStatus !== updated.lifecycleStatus || current.statusOptionId !== updated.statusOptionId)
+        await writeActivity(tx, actor, id, "STATUS_CHANGED", statusChange(current, updated));
       await writeActivity(tx, actor, id, "UPDATED", {
         before: { name: current.name, status: current.lifecycleStatus },
         after: { name: updated.name, status: updated.lifecycleStatus },
@@ -2795,11 +2852,10 @@ export const markLeadLost = (
       where: {
         id_organizationId: { id, organizationId: actor.organizationId },
       },
-      data: { lifecycleStatus: "LOST", lostAt, lostReason: input.lostReason },
+      data: { lifecycleStatus: "LOST", statusOptionId: null, lostAt, lostReason: input.lostReason },
     });
     await writeActivity(tx, actor, id, "MARKED_LOST", {
-      before: current.lifecycleStatus,
-      after: "LOST",
+      ...statusChange(current, { lifecycleStatus: "LOST" }),
       lostReason: input.lostReason,
     });
     await writeAudit(tx, actor, "lead.marked_lost", id, {

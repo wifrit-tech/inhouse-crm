@@ -27,7 +27,7 @@ export const receiptRows = (student: Statement["student"], line: StatementLine) 
     ["College / University", student.college],
     ["Received For", line.particulars],
     ["Amount Received", rupees(line.debit)],
-    ["Payment Mode", line.paidOnline ? "Razorpay (online)" : line.mode && PAYMENT_MODES[line.mode]],
+    ["Payment Mode", line.paidOnline ? "Razorpay (online)" : line.modeName ?? (line.mode && PAYMENT_MODES[line.mode])],
     ["Received In", line.ledger && [line.ledger.name, line.ledger.company].filter(Boolean).join(", ")],
     ["UTR No", line.type === "PAYMENT" ? line.utr : null],
     ["Sender's Name", line.senderName],

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { BellPlus, CalendarClock, Edit2, KeyRound, Phone, UserPlus } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Tabs } from "@/components/ui/Tabs";
-import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Badge, OptionBadge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
@@ -13,10 +13,12 @@ import { leadsApi } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { unwrapData, unwrapList } from "@/lib/api-client";
 import { formatDate, formatDateTime, humanizeEnum } from "@/lib/cn";
+import { answerText } from "@/features/custom-fields/types";
 import { canViewClashes, isOrgAdmin } from "@/lib/nav-access";
 import { ReminderModal, reminderTime } from "./ReminderModal";
 import { StudentLoginDialog } from "./StudentLoginDialog";
 import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "./callResult";
+import { leadOptionName, leadStatusRef, optionChoices, optionName, useLeadOptions } from "./leadOptions";
 import type { ActivityRecord, FollowUpRecord, LeadClashAttempt, LeadClashChannel, LeadCreator, LeadRecord } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
@@ -71,6 +73,7 @@ export function LeadDetailDrawer({
   const canUpdate = can("leads:update");
   const isInternal = session?.workspaceType === "INTERNAL";
   const showClashes = canViewClashes({ session, can });
+  const lists = useLeadOptions(lead?.id);
   const [tab, setTab] = useState("overview");
   const [detail, setDetail] = useState<LeadRecord | null>(lead);
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
@@ -247,11 +250,11 @@ export function LeadDetailDrawer({
     {
       title: "Lead",
       fields: [
-        ["Source", current.source && humanizeEnum(current.source)],
+        ["Source", current.source && leadOptionName(current, "source", lists?.sources)],
         ["Campaign", current.campaign],
         ...(current.youTuberName ? [["YouTuber", current.youTuberName] as [string, React.ReactNode]] : []),
         ["Course", current.course],
-        ["Purpose", current.purpose && [humanizeEnum(current.purpose), current.purposeNote].filter(Boolean).join(" — ")],
+        ["Purpose", current.purpose && [leadOptionName(current, "purpose", lists?.purposes), current.purposeNote].filter(Boolean).join(" — ")],
         ["Priority", current.priority && humanizeEnum(current.priority)],
         ["Branch", current.branchName],
         ["Assigned To", current.assignedTo?.name],
@@ -261,6 +264,10 @@ export function LeadDetailDrawer({
         ...(current.lostReason ? [["Lost Reason", current.lostReason] as [string, React.ReactNode]] : []),
       ],
     },
+    ...(current.customFields?.length ? [{
+      title: "Additional Details",
+      fields: current.customFields.map((answer): [string, React.ReactNode] => [answer.label, answerText(answer)]),
+    }] : []),
   ] : [];
 
   return (
@@ -272,7 +279,7 @@ export function LeadDetailDrawer({
         subtitle={current?.phone || ""}
         headerExtra={
           <>
-            <StatusBadge status={current?.status} />
+            <OptionBadge status={leadStatusRef(current, lists?.statuses)} />
             {isInternal && current?.priority === "HIGH" && <Badge tone="rose">Hot</Badge>}
             {showClashes && Boolean(current?.clashCount) && <Badge tone="amber">Clash · {current?.clashCount}</Badge>}
           </>
@@ -477,12 +484,12 @@ export function LeadDetailDrawer({
                       label="Type"
                       value={fuType}
                       onChange={(e) => setFuType(e.target.value)}
-                      options={[
+                      options={optionChoices(lists?.followUpTypes, [
                         { value: "CALL", label: "Phone Call" },
                         { value: "WHATSAPP", label: "WhatsApp" },
                         { value: "EMAIL", label: "Email" },
                         { value: "MEETING", label: "Meeting" },
-                      ]}
+                      ])}
                     />
                     <Input
                       label="Scheduled Date & Time"
@@ -512,7 +519,7 @@ export function LeadDetailDrawer({
                     <div key={f.id} className="rounded-xl border border-borderline p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-ink">
-                          {f.type || "Follow-up"} • {formatDateTime(f.scheduledAt)}
+                          {f.type ? optionName(lists?.followUpTypes, f.type, f.type) : "Follow-up"} • {formatDateTime(f.scheduledAt)}
                         </span>
                         <span className="flex flex-wrap justify-end gap-1.5">
                           <CallResultBadge outcome={f.callOutcome} response={f.leadResponse} />

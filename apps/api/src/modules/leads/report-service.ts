@@ -8,6 +8,7 @@ import {
 } from "@crm/shared";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
+import { builtInSourceNames } from "./lead-options.js";
 import { leadScopeWhere, type RequestActor } from "./service.js";
 
 export type LeadReportStatus = (typeof LEAD_REPORT_STATUS_VALUES)[number];
@@ -120,6 +121,7 @@ const rowSelect = {
   phone: true,
   source: true,
   lifecycleStatus: true,
+  statusOption: { select: { code: true, label: true } },
   createdAt: true,
   assignedTo: { select: { name: true } },
   sourceRecord: { select: { name: true } },
@@ -129,10 +131,13 @@ const rowSelect = {
   studentProfiles: { where: ACTIVE_STUDENT, select: { id: true } },
 } satisfies Prisma.LeadSelect;
 
-const toRow = (lead: Prisma.LeadGetPayload<{ select: typeof rowSelect }>) => ({
+/** The current name of a built-in source, which an admin may have renamed. */
+const sourceLabel = (names: Map<string, string>, source: SourceKind) => names.get(source) ?? SOURCE_LABELS[source];
+
+const toRow = (lead: Prisma.LeadGetPayload<{ select: typeof rowSelect }>, sourceNames: Map<string, string>) => ({
   id: lead.id,
   counsellor: lead.assignedTo?.name ?? null,
-  source: lead.sourceRecord?.name ?? (lead.source ? SOURCE_LABELS[lead.source] : null),
+  source: lead.sourceRecord?.name ?? (lead.source ? sourceLabel(sourceNames, lead.source) : null),
   branch: lead.branch?.branchName ?? null,
   name: lead.name,
   fatherName: lead.parentName,
@@ -142,6 +147,7 @@ const toRow = (lead: Prisma.LeadGetPayload<{ select: typeof rowSelect }>) => ({
   createdAt: lead.createdAt,
   status: reportStatus(lead.lifecycleStatus, lead.studentProfiles.length > 0),
   leadStatus: lead.lifecycleStatus,
+  ...(lead.statusOption ? { statusOption: lead.statusOption } : {}),
 });
 export type LeadReportRow = ReturnType<typeof toRow>;
 
@@ -175,7 +181,8 @@ export const getLeadReport = (actor: RequestActor, input: z.infer<typeof leadRep
       else if (group === "CANCELLED") summary.cancelled += _count._all;
       else summary.followUp += _count._all;
     }
-    return { items: items.map(toRow), total, page: input.page, limit: input.limit, summary };
+    const sourceNames = await builtInSourceNames(tx, actor.organizationId);
+    return { items: items.map((lead) => toRow(lead, sourceNames)), total, page: input.page, limit: input.limit, summary };
   });
 
 /** Names for the filters. Only the ones used by leads this user may see. */
@@ -193,6 +200,7 @@ export const getLeadReportOptions = (actor: RequestActor) =>
       by: ["source"],
       where: { AND: [visible, { sourceId: null, source: { not: null } }] },
     });
+    const sourceNames = await builtInSourceNames(tx, organizationId);
     const branches = await tx.branch.findMany({
       where: { organizationId, leads: some },
       orderBy: { branchName: "asc" },
@@ -211,7 +219,7 @@ export const getLeadReportOptions = (actor: RequestActor) =>
     return {
       sources: [
         ...sources.map(({ id, name }) => ({ id: `id:${id}`, name })),
-        ...kinds.flatMap(({ source }) => (source ? [{ id: `kind:${source}`, name: SOURCE_LABELS[source] }] : [])),
+        ...kinds.flatMap(({ source }) => (source ? [{ id: `kind:${source}`, name: sourceLabel(sourceNames, source) }] : [])),
       ].sort((a, b) => a.name.localeCompare(b.name)),
       branches: branches.map(({ id, branchName }) => ({ id, name: branchName })),
       counsellors,
@@ -242,6 +250,7 @@ export const readReportRows = async (
     return leads.map(({ id }) => id);
   });
   if (ids.length > maxRows) return { total: ids.length, rows: [] };
+  const sourceNames = await tenantTransaction(actor.organizationId, (tx) => builtInSourceNames(tx, actor.organizationId));
   const rows: LeadReportRow[] = [];
   for (let start = 0; start < ids.length; start += READ_SIZE) {
     const part = ids.slice(start, start + READ_SIZE);
@@ -251,7 +260,7 @@ export const readReportRows = async (
     // A lead changed during the export may no longer match, and is left out.
     for (const id of part) {
       const lead = byId.get(id);
-      if (lead) rows.push(toRow(lead));
+      if (lead) rows.push(toRow(lead, sourceNames));
     }
   }
   return { total: rows.length, rows };

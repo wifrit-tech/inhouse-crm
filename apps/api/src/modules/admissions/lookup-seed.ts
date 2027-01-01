@@ -1,4 +1,14 @@
+import { DROPDOWN_ONLY_CATEGORIES, DROPDOWNS } from "@crm/shared";
 import type { PrismaClient } from "../../generated/prisma/client.js";
+
+const optionsOf = (category: string, options: Record<string, string>) =>
+  Object.entries(options).map(([code, label], index) => ({ category, code, label, sortOrder: index + 1 }));
+
+/** Options of the lead and payment dropdowns. Their records keep the built-in code in an enum column. */
+const dropdownValues = Object.values(DROPDOWNS).flatMap(({ category, options }) =>
+  category !== null && DROPDOWN_ONLY_CATEGORIES.includes(category)
+    ? optionsOf(category, options)
+    : []);
 
 export const admissionLookupValues = [
   ...[
@@ -18,16 +28,15 @@ export const admissionLookupValues = [
   { category: "student_document_status", code: "REJECTED", label: "Rejected", sortOrder: 7 },
   { category: "student_document_status", code: "RE_UPLOAD_REQUIRED", label: "Re-upload Required", sortOrder: 8 },
   ...["VERIFIED", "REJECTED"].map((code, index) => ({ category: "payment.verification_decision", code, label: code, sortOrder: index + 1 })),
-  ...["PENDING", "SCHEDULED", "COMPLETED", "PASSED", "FAILED", "RESCHEDULED", "NOT_REQUIRED"].map((code, index) => ({ category: "college_application.exam_status", code, label: code.replaceAll("_", " "), sortOrder: index + 1 })),
+  ...optionsOf("college_application.exam_status", DROPDOWNS["exam-status"].options),
   { category: "college_application.exam_type", code: "EXAM", label: "Exam", sortOrder: 1 },
   { category: "college_application.exam_type", code: "INTERVIEW", label: "Interview", sortOrder: 2 },
   { category: "college_application.exam_mode", code: "ONLINE", label: "Online", sortOrder: 1 },
   { category: "college_application.exam_mode", code: "OFFLINE", label: "Offline", sortOrder: 2 },
-  ...["PENDING", "APPLIED", "UNDER_PROCESSING", "RECEIVED", "REJECTED", "ON_HOLD"].flatMap((code, index) => [
-    { category: "college_application.invitation_status", code, label: code.replaceAll("_", " "), sortOrder: index + 1 },
-    { category: "college_application.visa_status", code, label: code.replaceAll("_", " "), sortOrder: index + 1 },
-  ]),
-  ...["PENDING", "BOOKING_IN_PROGRESS", "BOOKED", "CANCELLED", "RESCHEDULED"].map((code, index) => ({ category: "TICKET_STATUS", code, label: code.replaceAll("_", " "), sortOrder: index + 1 })),
+  ...optionsOf("college_application.invitation_status", DROPDOWNS["invitation-status"].options),
+  ...optionsOf("college_application.visa_status", DROPDOWNS["visa-status"].options),
+  ...optionsOf("TICKET_STATUS", DROPDOWNS["flight-ticket-status"].options),
+  ...dropdownValues,
 ] as const;
 
 export const seedAdmissionLookups = async (tx: PrismaClient, organizationId: string) => {

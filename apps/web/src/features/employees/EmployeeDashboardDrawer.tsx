@@ -7,7 +7,8 @@ import { Drawer } from "@/components/ui/Drawer";
 import { useToast } from "@/components/ui/ToastProvider";
 import { orgApi } from "@/lib/api";
 import { unwrapData } from "@/lib/api-client";
-import { formatDate, humanizeEnum } from "@/lib/cn";
+import { optionName, useLeadOptions } from "@/features/leads/leadOptions";
+import { formatDate } from "@/lib/cn";
 import type { EmployeeSummary, ManagedEmployee } from "@/lib/types";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 import { errorText, userTypeName } from "./employee-labels";
@@ -19,6 +20,7 @@ export function EmployeeDashboardDrawer({ employee, onClose }: { employee: Manag
   const toast = useToast();
   const [summary, setSummary] = useState<EmployeeSummary | null>(null);
   const [failed, setFailed] = useState(false);
+  const lists = useLeadOptions();
 
   const load = useCallback(async (run: LiveRun) => {
     try {
@@ -68,7 +70,7 @@ export function EmployeeDashboardDrawer({ employee, onClose }: { employee: Manag
                 <h3 className="text-sm font-semibold text-ink">Assigned Leads</h3>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <KpiCard label="Total" value={summary.leads.total} />
-                  {LEAD_STATUSES.map((status) => <KpiCard key={status} label={humanizeEnum(status)} value={summary.leads!.byStatus[status] ?? 0} />)}
+                  {LEAD_STATUSES.map((status) => <KpiCard key={status} label={optionName(lists?.statuses, status)} value={summary.leads!.byStatus[status] ?? 0} />)}
                 </div>
               </section>
               <section className="space-y-3">

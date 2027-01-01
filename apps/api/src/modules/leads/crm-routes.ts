@@ -5,6 +5,7 @@ import {
   createCrmLeadSchema,
   createLeadFollowUpSchema,
   createLeadReminderSchema,
+  customFieldAnswersSchema,
   leadIdParamSchema,
   leadReportExportQuerySchema,
   leadReportQuerySchema,
@@ -30,6 +31,7 @@ import { CLASH_VIEW_PERMISSION, listClashLeads, listLeadClashAttempts } from "./
 import { createLeadReminder } from "./reminder-service.js";
 import { exportLeadReport } from "./report-export.js";
 import { getLeadReport, getLeadReportOptions } from "./report-service.js";
+import { getLeadFormOptions } from "./lead-options.js";
 import {
   leadErrorHandler,
   LeadApiError,
@@ -68,6 +70,18 @@ const parse = <T>(
       message: issue.message,
     })),
   );
+};
+
+/**
+ * The lead form of an INTERNAL workspace sends its extra fields beside the lead's own details. In another workspace they
+ * stay in the body, where the strict lead schema refuses them.
+ */
+const splitCustomFields = (req: Request) => {
+  const body: unknown = req.body;
+  if ((req as AuthRequest).workspaceType !== "INTERNAL" || !body || typeof body !== "object" || Array.isArray(body) || !("customFields" in body))
+    return { lead: body, customFields: undefined };
+  const { customFields, ...lead } = body as Record<string, unknown>;
+  return { lead, customFields: parse(customFieldAnswersSchema, customFields) };
 };
 
 const actor = (req: Request) => {
@@ -148,6 +162,18 @@ crmLeadRouter.get(
   asyncRoute(async (req, res) => {
     const result = await service.getLeadStats(actor(req), parseStats(req.query));
     sendLeadSuccess(res, 200, "Lead statistics fetched successfully", result);
+  }),
+);
+
+/** The options and names of the lead dropdowns. Other workspaces have the built-in lists only. */
+crmLeadRouter.get(
+  "/form-options",
+  withLeadPermission("leads:read"),
+  asyncRoute(async (req, res) => {
+    const user = actor(req);
+    if (user.workspaceType !== "INTERNAL")
+      throw new LeadApiError(403, "FORBIDDEN", "You do not have permission to perform this action");
+    sendLeadSuccess(res, 200, "Lead options fetched successfully", await getLeadFormOptions(user.organizationId));
   }),
 );
 
@@ -245,7 +271,8 @@ crmLeadRouter.post(
   "/",
   withLeadPermission("leads:create"),
   asyncRoute(async (req, res) => {
-    const input = parse(createCrmLeadSchema, req.body);
+    const { lead, customFields } = splitCustomFields(req);
+    const input = parse(createCrmLeadSchema, lead);
     if (input.status !== "NEW")
       throw new LeadApiError(
         400,
@@ -253,7 +280,9 @@ crmLeadRouter.post(
         "New leads must start in NEW status",
         [{ field: "status", message: "New leads must start in NEW status" }],
       );
-    const item = await service.createLead(actor(req), input);
+    const user = actor(req);
+    // A new lead from the form always needs its required extra fields, also when an older page does not send them.
+    const item = await service.createLead(user, input, user.workspaceType === "INTERNAL" ? (customFields ?? {}) : undefined);
     sendLeadSuccess(res, 201, "Lead created successfully", item);
   }),
 );
@@ -408,7 +437,9 @@ crmLeadRouter.patch(
   "/:id",
   withLeadPermission("leads:update"),
   asyncRoute(async (req, res) => {
-    const input = parse(updateLeadSchema, req.body);
+    const { lead, customFields } = splitCustomFields(req);
+    // The lead schema refuses an empty change, but the extra fields alone are a change too.
+    const input = customFields && lead && !Object.keys(lead).length ? {} : parse(updateLeadSchema, lead);
     if (input.status === "LOST") {
       const auth = (req as AuthRequest).auth!;
       const lostScope = await hasLeadPermission(
@@ -419,7 +450,7 @@ crmLeadRouter.patch(
       );
       assertMarkLostPermission(lostScope);
     }
-    const item = await service.updateLead(actor(req), id(req.params.id), input);
+    const item = await service.updateLead(actor(req), id(req.params.id), input, customFields);
     sendLeadSuccess(res, 200, "Lead updated successfully", item);
   }),
 );

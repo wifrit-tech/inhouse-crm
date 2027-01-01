@@ -17,6 +17,7 @@ import { unwrapList } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/cn";
 import type { FollowUpRecord } from "@/lib/types";
 import { CallResultBadge, CallResultFields, EMPTY_CALL_RESULT, callResultBody, callResultError } from "@/features/leads/callResult";
+import { optionName, useLeadOptions } from "@/features/leads/leadOptions";
 import { useLiveData, type LiveRun } from "@/lib/useLiveData";
 
 const PAGE_SIZE = 50;
@@ -24,6 +25,7 @@ const PAGE_SIZE = 50;
 export default function FollowUpsPage() {
   const toast = useToast();
   const { can } = useAuth();
+  const lists = useLeadOptions();
   const [items, setItems] = useState<FollowUpRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState<FollowUpRecord | null>(null);
@@ -97,7 +99,7 @@ export default function FollowUpsPage() {
         </div>
       ),
     },
-    { key: "type", header: "Type", render: (r) => r.type || "CALL" },
+    { key: "type", header: "Type", render: (r) => optionName(lists?.followUpTypes, r.type || "CALL", r.type || "CALL") },
     { key: "scheduled", header: "Scheduled At", render: (r) => formatDateTime(r.scheduledAt) },
     {
       key: "status",

@@ -1,5 +1,5 @@
 # Lead Management
-**Status:** In progress | **Last updated:** 2026-12-31 | **Owner area:** leads
+**Status:** In progress | **Last updated:** 2027-01-01 | **Owner area:** leads
 
 ### Lead Dashboard and call responses (2026-12-28)
 - The Lead Manager's home page (`/`) reads `GET /api/crm/leads/dashboard` (`reports:read`, record scope applied; filters: dates up to 366 days, branch, source, campaign). It is separate from `/stats`, which is unchanged and still counts days in UTC.
@@ -32,7 +32,22 @@ This applies to the import page (`/import/analyze` and `/import/drafts/*`) and r
 - A value that matches nothing, such as an unknown source, state or branch, still fails its row.
 - The lead's source category is taken from the source code when it is one of `LEAD_SOURCE_VALUES`, otherwise `OTHER`.
 - Rows that end early are filled with blanks, and fully blank rows are dropped. Rows with extra cells are still refused.
-- Default lead sources come from `apps/api/src/modules/leads/source-seed.ts`, run when an organization is created. There is no screen to manage them.
+- Default lead sources come from `apps/api/src/modules/leads/source-seed.ts`, run when an organization is created. INTERNAL workspaces manage them in Settings > Dropdowns; other workspaces have no screen for it.
+
+### Dropdown options (2026-12-31, INTERNAL workspaces only)
+The status, source, purpose, follow-up type, call result and lead response lists come from Settings > Dropdowns (`GET /api/crm/leads/form-options`, `lead-options.ts`). See [Dropdown options](dropdowns.md).
+- `lifecycleStatus`, `source` and `purpose` stay the built-in value, and every rule, count, view and filter reads only those. An added option is saved beside it in `statusOptionId`, `sourceId` or `purposeOptionId`.
+- Create and update take `statusOption`, `sourceOption` and `purposeOption` (the code of an added option) together with the built-in value it works like. `null` means the built-in option. Left out, the saved one stays while the built-in value stays the same. A switched-off option is accepted only for a lead that already has it.
+- A lead reply has these three as `{ code, label }`, only when the lead has an added one. Bulk status takes `statusOption` too.
+- The filter `status` or `source` also finds the added options that work like it. `statusOption` and `sourceOption` find only that option.
+- A follow-up or call result that changes the built-in status removes the added one. If the built-in status stays, the added one stays.
+- An option that works like Lost needs `leads:mark-lost` and a reason, and one that works like Other needs a purpose note.
+- An older imported source with its own code counts as Other and shows its name. Choosing another source for such a lead replaces it.
+- CSV import finds a source by its ID, code or current name, and then by the original name of a built-in one. The CSV export keeps the built-in codes. The Lead Report shows the current names.
+- Leads from the website, Google and Meta are saved as before, also when their source is switched off.
+
+### Custom fields (2027-01-01, INTERNAL workspaces only)
+The lead form and the lead details also show the fields of Settings > Custom Fields. Values are sent as `customFields`. A required one stops only the Save of the form, never calls, follow-ups, bulk changes, assignment, import or website leads. They are not in the CSV import, the exports or the reports. See [Custom fields](custom-fields.md).
 
 ### CSV import format (2026-12-12)
 CSV accepts current template and legacy field headers in any order, normalizes names case-insensitively, and rejects unknown or duplicate field mappings. Phone, Lead Source, and Branch headers and values are required; State is optional and resolves through the existing State relation when supplied, or from an unambiguous Branch. Source, state, and branch cells accept current tenant IDs or names. Active reference rules, branch/state consistency, tenant scoping, and caller branch access continue to apply. Invalid supplied values fail only their row with a field-level error. Error CSV preserves row values and neutralizes formula cells. The 5 MB / 5000-row limits, duplicate modes, and partial success remain unchanged. The lead's separate category field remains the existing `LeadSourceKind` enum and is set to `OTHER` when importing a dynamic source record.
@@ -119,6 +134,7 @@ All state-changing routes require CSRF. Organization and actor identity come fro
 | GET | `/api/crm/leads/report` | Cookie + `leads:read` and `reports:read`, INTERNAL only | No | One page of the Lead Report with the card totals. |
 | GET | `/api/crm/leads/report/options` | Cookie + `leads:read` and `reports:read`, INTERNAL only | No | Names for the report filters, only those used by visible leads. |
 | GET | `/api/crm/leads/report/export` | Cookie + `leads:read`, `reports:read` and `leads:export`, INTERNAL only | No | The report as `xlsx` or `csv`; `page` limits it to one page. |
+| GET | `/api/crm/leads/form-options` | Cookie + `leads:read`, INTERNAL only | No | The options of the lead dropdowns with their current names. |
 | POST | `/api/crm/leads/:id/reminders` | Cookie + `leads:update`, INTERNAL only | Yes | Add a reminder for the signed-in user. |
 | GET | `/api/crm/leads/import/reference-data` | Cookie + `leads:import` | No | Download active tenant lead sources, states, and permitted branches. |
 | GET | `/api/crm/leads/import/jobs/:jobId` | Cookie + `leads:import` | No | Read status and first 50 errors; `?format=csv` downloads all sanitized errors. |
@@ -201,6 +217,8 @@ Uses `Lead`, `LeadFollowUp`, `LeadActivity`, `LeadAssignment`, `LeadImportJob`, 
 - Postman/curl: GET `/api/csrf`, POST `/api/auth/login` with `X-CSRF-Token`, retain cookies, and send cookies plus the header on every later state-changing request.
 
 ## 11. Change history
+- 2027-01-01: Custom fields in the lead form and details (INTERNAL). Migration `20270101100000_custom_fields`.
+- 2026-12-31: Lead dropdowns use the options of Settings > Dropdowns (INTERNAL). No migration.
 - 2026-12-31: The Organization Admin can register any lead and set the student's password from the lead drawer, like the assigned counsellor. Registering writes a `student.registered` audit entry. INTERNAL only, no migration. Tests: `student-registration.test.ts`, `auth/student-login.integration.test.ts`.
 - 2026-12-29: The Add Lead form saves an area that matches no branch area, in both workspace types. No migration.
 - 2026-12-29: Fixed changing the Pincode and Area / City of a lead, which the API refused as unknown fields, in both workspace types. CSV import is unchanged. Tests: `lead-area.integration.test.ts`. No migration.

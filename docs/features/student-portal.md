@@ -1,5 +1,5 @@
 # Student Portal
-**Status:** In progress | **Last updated:** 2026-12-31 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2027-01-01 | **Owner area:** Student portal
 
 ## 1. What it does
 Provides a student-only dashboard, an Updates page, a Payments page with receipt upload, registration form, document upload and preview, downloads, and a Coming soon help desk.
@@ -49,6 +49,8 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Signing in always opens the Dashboard. Change Password in its top corner is optional and uses `POST /api/auth/change-password`.
 - Before any payment, the tracker shows Fees as "Not paid" and the payment list is empty.
 
+- Custom fields of leads, applications and payments are never sent to a student. A student cannot leave a college while its application has a filled custom field. See [Custom fields](custom-fields.md).
+
 ## 6. Error cases
 Existing student API validation, ownership, storage, and authorization errors apply. Staff API access from a student session returns 403.
 
@@ -71,6 +73,8 @@ No client-supplied student or organization identifier is used for student profil
 3. Sign in as a student and verify each portal route, own document previews, receipt submission, and available downloads. Sign in as staff and verify existing dashboard and routes.
 
 ## 11. Change history
+- 2027-01-01: A filled custom field on an application locks that college choice.
+- 2026-12-31: The Payments page shows the current name of the payment mode, also of an added one, and "Bank Transfer" instead of "Bank transfer".
 - 2026-12-31: The Payments page shows refunds.
 - 2026-12-31: Updates shows visa reminders on days 30, 40 and 45 and when luggage was added.
 - 2026-12-31: Added the Payments page and moved the receipt upload there from the dashboard. No migration.

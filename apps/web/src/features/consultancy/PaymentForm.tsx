@@ -7,6 +7,9 @@ import { Field, Input, Select, Textarea } from "@/components/ui/Input";
 import { MultiSelect } from "@/components/ui/MultiSelect";
 import { useToast } from "@/components/ui/ToastProvider";
 import { errorText } from "@/features/batches/types";
+import { formChoices, ruleCodeOf } from "@/features/dropdowns/options";
+import { CustomFieldInputs } from "@/features/custom-fields/CustomFieldInputs";
+import { missingFields, type FieldValues } from "@/features/custom-fields/types";
 import { ApiError, unwrapData } from "@/lib/api-client";
 import { CARD_TYPES, consultancyApi, PAYMENT_MODES, rupees, type PaymentFormData, type PaymentMode, type SavedPayment } from "./types";
 
@@ -32,9 +35,12 @@ const DETAILS: Record<PaymentMode, readonly Key[]> = {
 /** What to attach. Only cash can be saved without a file. */
 const FILE_NAMES: Record<PaymentMode, string> = { CASH: "File", UPI: "Payment Screenshot", BANK_TRANSFER: "Bank Receipt", CARD: "Card Slip", CHEQUE: "Cheque Photo" };
 
+/** The built-in mode that decides the details. An added mode has the details of the one it works like. */
+const modeOf = (values: Values, data: PaymentFormData) => ruleCodeOf(data.modes, values.mode) as PaymentMode | "";
+
 /** Refuses what the server would refuse too, so the user sees it beside the field. */
 const findProblems = (values: Values, files: File[], data: PaymentFormData, open: string): Partial<Record<Key | "files", string>> => {
-  const amount = values.amount.trim(), mode = values.mode as PaymentMode | "";
+  const amount = values.amount.trim(), mode = modeOf(values, data);
   const missing = (key: Key, message: string) => (values[key].trim() ? undefined : message);
   const all: Partial<Record<Key | "files", string>> = {
     paidAt: !values.paidAt ? "Choose the payment date and time." : values.paidAt > data.now && values.paidAt > nowInIndia() ? "The payment date and time cannot be in the future." : undefined,
@@ -75,6 +81,7 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
   const [values, setValues] = useState<Values>({ ...EMPTY, paidAt: data.now, receivedBy: data.receivedBy });
   const [restAsConcession, setRestAsConcession] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [extra, setExtra] = useState<FieldValues>({});
   const [fileProblem, setFileProblem] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -86,9 +93,10 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
 
   const dues = data.fee.dues ?? "0", waiting = data.fee.chequesPending;
   const open = String((paise(dues) - paise(waiting)) / 100);
-  const mode = values.mode as PaymentMode | "";
+  const mode = modeOf(values, data);
   const problems = findProblems(values, files, data, open);
   const shown = submitted ? problems : {};
+  const extraFields = data.customFields ?? [], missing = missingFields(extraFields, extra);
   // The bank may still refuse a cheque, so a concession waits until it is cleared.
   const concessionAllowed = canGiveConcession && mode !== "CHEQUE";
   const rest = problems.amount ? null : String((paise(open) - paise(values.amount)) / 100);
@@ -104,13 +112,15 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setSubmitted(true);
-    if (sending.current || !mode || Object.values(problems).some(Boolean)) return;
+    if (sending.current || !mode || Object.values(problems).some(Boolean) || Object.keys(missing).length) return;
     sending.current = true;
     setBusy(true);
     try {
       const form = new FormData();
-      for (const key of [...COMMON, ...DETAILS[mode]]) form.append(key, values[key].trim());
+      for (const key of [...COMMON, ...DETAILS[mode]]) form.append(key, key === "mode" ? mode : values[key].trim());
+      if (values.mode !== mode) form.append("modeOption", values.mode);
       for (const [key, value] of Object.entries({ restAsConcession: String(concessionAllowed && restAsConcession), currentDues: dues, requestId })) form.append(key, value);
+      if (extraFields.length) form.append("customFields", JSON.stringify(Object.fromEntries(extraFields.flatMap(({ id }) => (extra[id]?.trim() ? [[id, extra[id]]] : [])))));
       for (const file of files) form.append("files", file);
       onSaved(unwrapData<SavedPayment>(await consultancyApi.pay(studentId, form)));
     } catch (error) {
@@ -155,7 +165,7 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
               )}
           </div>
           {field("paidAt", "Payment Date and Time", { type: "datetime-local", max: nowInIndia(), hint: "Time in India." })}
-          <Select label="Select Mode" aria-label="Select Mode" required placeholder="Select mode" value={mode} error={shown.mode} options={Object.entries(PAYMENT_MODES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("mode")(event.target.value)} />
+          <Select label="Select Mode" aria-label="Select Mode" required placeholder="Select mode" value={values.mode} error={shown.mode} options={data.modes.length ? formChoices(data.modes, null) : Object.entries(PAYMENT_MODES).map(([value, label]) => ({ value, label }))} onChange={(event) => set("mode")(event.target.value)} />
           <MultiSelect
             label="Ledger Name (account that received the money)"
             single
@@ -196,6 +206,12 @@ export function PaymentForm({ studentId, data, canGiveConcession, onCancel, onSa
             ))}
           </Field>
           <Textarea label="Narration" aria-label="Narration" required maxLength={500} value={values.narration} error={shown.narration} onChange={(event) => set("narration")(event.target.value)} />
+          {extraFields.length > 0 && (
+            <>
+              <h4 className="border-t border-borderline pt-4 text-sm font-semibold text-ink sm:col-span-2">Additional Details</h4>
+              <CustomFieldInputs fields={extraFields} values={extra} errors={submitted ? missing : {}} onChange={(id, value) => setExtra((current) => ({ ...current, [id]: value }))} />
+            </>
+          )}
         </div>
       </section>
       <div className="flex justify-end gap-2">

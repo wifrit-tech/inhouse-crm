@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { withTenant } from "../../middleware/with-tenant.js";
+import { shouldDenyAdmissionRoleApi } from "../../middleware/admission-role-boundary.js";
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
@@ -12,6 +13,7 @@ import {
   assignApplication,
   findAdmissionApplicationBySlug,
   getAdmissionApplication,
+  getApplicationCustomFields,
   hasAdmissionCollegeAccess,
   admissionLettersForApplication,
   admissionPortalOverview,
@@ -25,11 +27,21 @@ import {
 import { paymentsRouter } from "../payments/routes.js";
 import { registerAdmissionApplicationMutationRoutes } from "./application-mutation-routes.js";
 import { admissionEmployee, asyncRoute, organizationAdmin } from "./route-support.js";
+import { listFormOptions } from "../dropdowns/options.js";
 import { canViewHivReports, exceptRestricted } from "../documents/access.js";
 import { reviewMoved } from "../documents/history.js";
 
 export const admissionRouter = Router();
 export const accountPaymentRouter = paymentsRouter;
+
+/** The dropdowns of an application. Everyone who can open one may see their names. */
+const APPLICATION_DROPDOWNS = ["application-status", "exam-status", "invitation-status", "visa-status", "flight-ticket-status"] as const;
+const formOptions = (organizationId: string) => tenantTransaction(organizationId, (tx) => listFormOptions(tx, organizationId, APPLICATION_DROPDOWNS));
+/** For the filters of the lists, and the names shown for an application without a status. */
+const listStatuses = async (organizationId: string) => {
+  const { "application-status": statuses, "exam-status": examStatuses } = await formOptions(organizationId);
+  return { statuses, examStatuses };
+};
 
 const listQuery = z
   .object({
@@ -96,6 +108,7 @@ admissionRouter.get(
       pageSize: parsed.data.pageSize,
     });
     sendResponse(res, 200, "Grouped admission applications retrieved.", data.rows, {
+      ...(await listStatuses(a.organizationId)),
       page: parsed.data.page,
       pageSize: parsed.data.pageSize,
       total: data.total,
@@ -248,6 +261,7 @@ admissionRouter.get(
       canAssign: a.canAssign,
     });
     sendResponse(res, 200, "Admission applications retrieved.", data.rows, {
+      ...(await listStatuses(a.organizationId)),
       page: parsed.data.page,
       pageSize: parsed.data.pageSize,
       total: data.total,
@@ -322,8 +336,14 @@ admissionRouter.get(
       : null;
     const documentUrl = (documentId: string) =>
       `/api/organization/admissions/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(documentId)}/file`;
+    const customFields = await getApplicationCustomFields(a.organizationId, application.id);
     const data = {
       ...safeApplication,
+      ...(customFields.length ? {
+        customFields,
+        // Admission accounts are limited to an exact list of addresses.
+        canEditCustomFields: !shouldDenyAdmissionRoleApi(a.role, "PATCH", `/api/organization/admissions/applications/${application.id}/custom-fields`),
+      } : {}),
       ...(letters ? {
         staffLetters: letters.placed.map((letter) => ({ ...letter, fileUrl: documentUrl(letter.id) })),
         hasUnplacedLetter: letters.hasUnplaced,
@@ -335,6 +355,7 @@ admissionRouter.get(
           a.userId,
           application.collegeId,
         )),
+      dropdowns: await formOptions(a.organizationId),
       examTypes: examOptions
         .filter(({ category }) => category === "college_application.exam_type")
         .map(({ id, code, label }) => ({ id, code, label })),

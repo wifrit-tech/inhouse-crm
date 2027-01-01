@@ -3,6 +3,7 @@ import { tenantTransaction } from "../../lib/prisma.js";
 import { readFeeTotals } from "../consultancy/fees.js";
 import { receiptNo } from "../consultancy/payments.js";
 import { readDecisions, toStudentRefunds } from "../consultancy/refunds.js";
+import { optionNames } from "../dropdowns/options.js";
 import { requirePayingStudent, type StudentActor } from "../payments/attempt-service.js";
 import { inRupees, readRegistrationFee, REGISTRATION_FEE, toPublicFee } from "../payments/registration-fee.js";
 
@@ -27,7 +28,8 @@ interface StudentPaymentRow {
   files: string[];
 }
 const ONLINE = "Online (Razorpay)";
-const MODES = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", CHEQUE: "Cheque", CARD: "Card" } as const;
+/** For a workspace without its own names. */
+const MODES = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", CHEQUE: "Cheque", CARD: "Card" } as const;
 
 /** Receipts and online payments of the registration fee, with older receipts that were sent for the remaining fee. */
 const registrationRows = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentPaymentRow[]> => {
@@ -83,20 +85,21 @@ const unfinishedRows = async (tx: Tx, organizationId: string, studentId: string)
 
 /** Payments that Accounts recorded. Ledger, narration, sender and staff names are never selected. */
 const consultancyRows = async (tx: Tx, organizationId: string, studentId: string): Promise<StudentPaymentRow[]> => {
+  const modeNames = await optionNames(tx, organizationId, "payment-mode");
   const entries = await tx.consultancyEntry.findMany({
     where: { organizationId, studentId, type: "PAYMENT" },
     select: {
-      id: true, amount: true, paidAt: true, entryDate: true, mode: true, utr: true, approvalNumber: true, chequeNumber: true, chequeStatus: true,
+      id: true, amount: true, paidAt: true, entryDate: true, mode: true, modeOption: { select: { label: true } }, utr: true, approvalNumber: true, chequeNumber: true, chequeStatus: true,
       receiptNumber: true, reversedAt: true, fileKeys: true,
     },
   });
-  return entries.map(({ id, amount, mode, chequeStatus, reversedAt, fileKeys, ...entry }) => ({
+  return entries.map(({ id, amount, mode, modeOption, chequeStatus, reversedAt, fileKeys, ...entry }) => ({
     id,
     kind: "CONSULTANCY",
     date: entry.paidAt ?? entry.entryDate,
     amount: Number(amount),
     submittedAmount: null,
-    mode: mode ? MODES[mode] : "Payment",
+    mode: modeOption?.label ?? (mode ? (modeNames.get(mode) ?? MODES[mode]) : "Payment"),
     // A reversed payment may have belonged to someone else, so its reference and files are not shown.
     reference: reversedAt ? null : (entry.utr ?? entry.approvalNumber ?? entry.chequeNumber),
     receiptNo: entry.receiptNumber === null ? null : receiptNo(entry.receiptNumber),

@@ -5,8 +5,9 @@ import { ApiError } from "../../lib/errors.js";
 import { sendResponse } from "../../lib/response.js";
 import { parseSingleFile, detectStudentDocumentType } from "../student/upload.js";
 import { removeStoredFile, sendStoredFile, storeStudentFile } from "../student/stored-file.js";
-import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, officerApplicationAccess, officerIdsForStudent, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket } from "./service.js";
-import { account, admissionEmployee, asyncRoute, organizationAdmin, examSchema, invitationUpdateSchema, statusSchema, ticketSchema, visaUpdateSchema } from "./route-support.js";
+import { buildAdmissionApplicationUpdateWhere, getAdmissionApplication, officerApplicationAccess, officerIdsForStudent, updateApplicationExam, updateApplicationStatus, updateApplicationTravelStatus, updateStudentTicket, saveApplicationCustomFields } from "./service.js";
+import { optionSelect, ruleCode } from "../dropdowns/options.js";
+import { account, admissionEmployee, asyncRoute, organizationAdmin, customFieldsSchema, examSchema, invitationUpdateSchema, statusSchema, ticketSchema, visaUpdateSchema } from "./route-support.js";
 
 export const registerAdmissionApplicationMutationRoutes = (router: Router) => {router.patch(
   "/applications/:applicationId/status",
@@ -38,6 +39,27 @@ export const registerAdmissionApplicationMutationRoutes = (router: Router) => {r
       isAdmissionEmployee: a.role === "ADMISSION",
     });
     sendResponse(res, 200, "Application status updated.", result);
+  }),
+);
+
+/** The Additional Details tab. Only people who can open the application fill it in, never every holder of students:write. */
+router.patch(
+  "/applications/:applicationId/custom-fields",
+  withTenant(["applications:manage", "students:write"]),
+  asyncRoute(async (req, res) => {
+    const a = await admissionEmployee(req, true);
+    if (!a.isAdmin && a.role !== "ADMISSION") throw new ApiError(403, "FORBIDDEN", "You cannot access admission records.");
+    const parsed = customFieldsSchema.safeParse(req.body);
+    if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "The extra fields could not be read. Refresh the page and try again.");
+    const customFields = await saveApplicationCustomFields({
+      organizationId: a.organizationId,
+      userId: a.userId,
+      isAdmin: a.isAdmin,
+      applicationId: String(req.params.applicationId),
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent")?.slice(0, 500),
+    }, parsed.data.customFields);
+    sendResponse(res, 200, "Additional details saved.", { customFields });
   }),
 );
 
@@ -196,9 +218,9 @@ for (const kind of ["invitation", "visa"] as const) {
               id: application.id,
             },
             select: {
-              status: { select: { code: true } },
-              examStatus: { select: { code: true } },
-              invitationStatus: { select: { code: true } },
+              status: { select: optionSelect },
+              examStatus: { select: optionSelect },
+              invitationStatus: { select: optionSelect },
               student: {
                 select: {
                   userId: true,
@@ -213,9 +235,9 @@ for (const kind of ["invitation", "visa"] as const) {
           if (
             enforceSteps &&
             kind === "invitation" &&
-            (current.status?.code !== "ADMISSION_LETTER_RECEIVED" ||
+            (ruleCode(current.status) !== "ADMISSION_LETTER_RECEIVED" ||
               !["COMPLETED", "PASSED", "FAILED", "NOT_REQUIRED"].includes(
-                current.examStatus?.code ?? "",
+                ruleCode(current.examStatus) ?? "",
               ))
           )
             throw new ApiError(
@@ -223,7 +245,7 @@ for (const kind of ["invitation", "visa"] as const) {
               "ADMISSION_STEP_LOCKED",
               "Invitation file upload is available after the exam or interview is completed.",
             );
-          if (enforceSteps && kind === "visa" && current.invitationStatus?.code !== "RECEIVED")
+          if (enforceSteps && kind === "visa" && ruleCode(current.invitationStatus) !== "RECEIVED")
             throw new ApiError(
               409,
               "ADMISSION_STEP_LOCKED",
@@ -526,7 +548,7 @@ router.post(
             collegeId: true,
             preference: true,
             assignedToId: true,
-            status: { select: { code: true } },
+            status: { select: optionSelect },
             student: {
               select: {
                 userId: true,
@@ -538,7 +560,7 @@ router.post(
         });
         if (!current)
           throw new ApiError(404, "NOT_FOUND", "Application not found.");
-        if (a.role !== "ADMISSION" && current.status?.code !== "APPLIED")
+        if (a.role !== "ADMISSION" && ruleCode(current.status) !== "APPLIED")
           throw new ApiError(
             409,
             "ADMISSION_STEP_LOCKED",

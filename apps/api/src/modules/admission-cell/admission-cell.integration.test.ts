@@ -66,7 +66,7 @@ test("Admission Cell", async (t) => {
     await setPermissions("student", VIEW);
     assert.deepEqual(await statuses("student"), [403, 403, 403]);
     for (const choice of [1, 2] as const) assert.deepEqual(await list("foreignAdmin", choice), []);
-    assert.deepEqual((await call("foreignAdmin", "GET", PATHS[2]!)).json.data, { colleges: [], branches: [], counsellors: [] });
+    assert.deepEqual((await call("foreignAdmin", "GET", PATHS[2]!)).json.data, { colleges: [], branches: [], counsellors: [], statuses: [] });
   });
 
   await t.test("the 1st list has every first application and the 2nd only students with a second one", async () => {

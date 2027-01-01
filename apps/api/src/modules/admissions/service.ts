@@ -1,9 +1,11 @@
 import { tenantPrisma, tenantTransaction } from "../../lib/prisma.js";
 import { ApiError } from "../../lib/errors.js";
 import { exceptRestricted } from "../documents/access.js";
+import { findChosenOption, optionSelect, ruleCode, viewOption, withOption, withStatusNames } from "../dropdowns/options.js";
 import { assignApplicationSlugs } from "./application-slug.js";
 import { calendarDay, visaCountdown } from "./visa-validity.js";
-import { istDay } from "@crm/shared";
+import { istDay, type CustomFieldAnswers } from "@crm/shared";
+import { readAnswers, saveAnswers, type ValueActor } from "../custom-fields/values.js";
 import { getUserEffectivePermissionScope } from "../../lib/access/effective-permissions.js";
 
 type Tx = Parameters<Parameters<typeof tenantTransaction>[1]>[0];
@@ -153,8 +155,8 @@ export const buildAdmissionApplicationWhere = (input: {
   ...visibleApplications(input),
   ...(input.collegeId ? { collegeId: input.collegeId } : {}),
   ...(input.preference ? { preference: input.preference } : {}),
-  ...(input.statusCode ? { status: { code: input.statusCode } } : {}),
-  ...(input.examStatusCode ? { examStatus: { code: input.examStatusCode } } : {}),
+  ...(input.statusCode ? { status: withOption(input.statusCode) } : {}),
+  ...(input.examStatusCode ? { examStatus: withOption(input.examStatusCode) } : {}),
   ...(input.search ? {
     OR: [
       {
@@ -237,13 +239,13 @@ export const getAdmissionApplication = async (input: {
   where: { ...buildAdmissionApplicationWhere(input), id: input.applicationId },
   select: {
     id: true, slug: true, studentId: true, collegeId: true, preference: true, assignedToId: true,
-    status: { select: { code: true, label: true } }, letterReceivedAt: true, letterFileKey: true,
+    status: { select: optionSelect }, letterReceivedAt: true, letterFileKey: true,
     examAt: true, examResult: true, remarks: true,
     examType: { select: { id: true, code: true, label: true } },
     examMode: { select: { id: true, code: true, label: true } },
-    examStatus: { select: { id: true, code: true, label: true } },
-    invitationStatus: { select: { code: true, label: true } }, invitationFileKey: true, invitationEntryDate: true,
-    visaStatus: { select: { code: true, label: true } }, visaFileKey: true, visaReceivedOn: true,
+    examStatus: { select: { id: true, ...optionSelect } },
+    invitationStatus: { select: optionSelect }, invitationFileKey: true, invitationEntryDate: true,
+    visaStatus: { select: optionSelect }, visaFileKey: true, visaReceivedOn: true,
     college: { select: { id: true, name: true, city: true, country: true, employeeAccess: collegeOfficers(input.organizationId) } },
     assignedTo: { select: { id: true, name: true, email: true } },
     student: {
@@ -251,7 +253,7 @@ export const getAdmissionApplication = async (input: {
         batchLinks: { where: { cancelledAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { batch: { select: { id: true, batchNo: true, name: true, destination: true, departureDate: true, flyStatus: true } } } },
         id: true, fullName: true, firstName: true, middleName: true, lastName: true,
         airline: true, flightNumber: true, fromAirport: true, toAirport: true, departureAt: true, ticketRef: true, ticketFileKey: true,
-        ticketStatus: { select: { code: true, label: true } },
+        ticketStatus: { select: optionSelect },
         email: true, phone: true, address: true, gender: true, dob: true,
         registrationId: true, fatherName: true, fatherMobile: true, motherName: true,
         motherMobile: true, district: true, pinCode: true, hsPassYear: true,
@@ -280,21 +282,50 @@ export const getAdmissionApplication = async (input: {
   });
   if (!application) return null;
   const { batchLinks, user, ...student } = application.student;
-  const { visaReceivedOn, ...details } = withEligibleOfficers(application);
+  const { visaReceivedOn, ...details } = withStatusNames(withEligibleOfficers(application));
   const batch = batchLinks[0]?.batch;
   return {
     ...details,
     visa: visaCountdown({
-      visaReceived: application.visaStatus?.code === "RECEIVED",
+      visaReceived: ruleCode(application.visaStatus) === "RECEIVED",
       visaReceivedOn,
-      ticketBooked: student.ticketStatus?.code === "BOOKED",
+      ticketBooked: ruleCode(student.ticketStatus) === "BOOKED",
       departureAt: student.departureAt,
       batchFlew: batch?.flyStatus === "FLY",
       batchDate: batch?.departureDate ?? null,
     }),
     // Students registered from a lead usually have an email only on their login account.
-    student: { ...student, user, email: student.email || user?.email || null, batch: batch ?? null },
+    student: { ...student, ticketStatus: student.ticketStatus && viewOption(student.ticketStatus), user, email: student.email || user?.email || null, batch: batch ?? null },
   };
+};
+
+/** The extra fields an administrator added to the application, with their values. */
+export const getApplicationCustomFields = (organizationId: string, applicationId: string) =>
+  tenantTransaction(organizationId, (tx) => readAnswers(tx, organizationId, { form: "APPLICATION", applicationId }));
+
+export const saveApplicationCustomFields = async (
+  input: ValueActor & { isAdmin: boolean; applicationId: string },
+  answers: CustomFieldAnswers,
+) => {
+  const { organizationId, applicationId } = input;
+  const unavailable = () => input.isAdmin
+    ? new ApiError(404, "NOT_FOUND", "Application not found.")
+    : new ApiError(403, "FORBIDDEN", "You do not have access to this college application.");
+  try {
+    return await tenantTransaction(organizationId, async (tx) => {
+      const application = await tx.collegeApplication.findFirst({
+        where: { ...buildAdmissionApplicationUpdateWhere(input), id: applicationId },
+        select: { id: true },
+      });
+      if (!application) throw unavailable();
+      await saveAnswers(tx, input, { form: "APPLICATION", applicationId }, answers);
+      return readAnswers(tx, organizationId, { form: "APPLICATION", applicationId });
+    });
+  } catch (error) {
+    // The student chose another college in the same moment, which removed this application.
+    if ((error as { code?: string }).code === "P2003") throw unavailable();
+    throw error;
+  }
 };
 
 /** Turns a page address into the application it names, for people who may open that application. */
@@ -319,7 +350,7 @@ type AdmissionPortalApplicationInput = {
 /** College and status must match the same application, and only matching applications stay in the row. */
 export const filterAdmissionPortalGroups = <G extends {
   student: { fullName: string; registrationId: string; phone: string };
-  applications: { status: { code: string } | null; college: { id: string; name: string } }[];
+  applications: { status: { code: string; optionCode?: string } | null; college: { id: string; name: string } }[];
 }>(groups: readonly G[], filters: { search?: string; collegeId?: string; statusCode?: string }): G[] => {
   const search = filters.search?.trim().toLocaleLowerCase();
   return groups
@@ -327,7 +358,7 @@ export const filterAdmissionPortalGroups = <G extends {
       ...group,
       applications: group.applications.filter((application) =>
         (!filters.collegeId || application.college.id === filters.collegeId) &&
-        (!filters.statusCode || (application.status?.code ?? "CREATED") === filters.statusCode)),
+        (!filters.statusCode || [application.status?.code ?? "CREATED", application.status?.optionCode].includes(filters.statusCode))),
     }))
     .filter((group) => group.applications.length > 0 && (!search || [
       group.student.fullName,
@@ -354,8 +385,8 @@ const admissionPortalStudentGroups = async (input: Omit<AdmissionPortalApplicati
       updatedAt: true,
       assignedToId: true,
       assignedTo: { select: { id: true, name: true } },
-      status: { select: { code: true, label: true } },
-      examStatus: { select: { code: true, label: true } },
+      status: { select: optionSelect },
+      examStatus: { select: optionSelect },
       college: { select: { id: true, name: true, employeeAccess: collegeOfficers(input.organizationId) } },
       student: {
         select: {
@@ -368,11 +399,9 @@ const admissionPortalStudentGroups = async (input: Omit<AdmissionPortalApplicati
       },
     },
   });
-  const grouped = new Map<string, {
-    student: typeof rows[number]["student"];
-    applications: Array<Omit<ReturnType<typeof withEligibleOfficers<typeof rows[number]["college"], typeof rows[number]>>, "student">>;
-  }>();
-  for (const { student, ...application } of rows.map((row) => withEligibleOfficers(row))) {
+  const named = rows.map((row) => withStatusNames(withEligibleOfficers(row)));
+  const grouped = new Map<string, { student: typeof rows[number]["student"]; applications: Array<Omit<typeof named[number], "student">> }>();
+  for (const { student, ...application } of named) {
     const group = grouped.get(student.id) ?? { student, applications: [] };
     group.applications.push(application);
     grouped.set(student.id, group);
@@ -444,15 +473,15 @@ export const listAdmissionApplications = async (input: {
       select: {
         id: true, slug: true, preference: true, updatedAt: true, assignedToId: true,
         assignedTo: { select: { id: true, name: true } },
-        status: { select: { code: true, label: true } },
-        examStatus: { select: { code: true, label: true } },
+        status: { select: optionSelect },
+        examStatus: { select: optionSelect },
         college: { select: { id: true, name: true, employeeAccess: collegeOfficers(input.organizationId) } },
         student: { select: { id: true, fullName: true, registrationId: true, phone: true } },
       },
     }),
     tenantPrisma.collegeApplication.count({ where }),
   ]);
-  return { rows: rows.map((row) => withEligibleOfficers(row)), total };
+  return { rows: rows.map((row) => withStatusNames(withEligibleOfficers(row))), total };
 };
 
 export const admissionOverview = async (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean }) => {
@@ -461,8 +490,8 @@ export const admissionOverview = async (input: { organizationId: string; userId:
     tenantPrisma.collegeApplication.findMany({
       where,
       select: {
-        id: true, preference: true, assignedToId: true, status: { select: { code: true } },
-        examStatus: { select: { code: true } },
+        id: true, preference: true, assignedToId: true, status: { select: optionSelect },
+        examStatus: { select: optionSelect },
         college: { select: { id: true, name: true } },
         student: { select: { id: true, fullName: true, registrationId: true } },
       },
@@ -471,8 +500,8 @@ export const admissionOverview = async (input: { organizationId: string; userId:
       ? tenantPrisma.college.findMany({ where: { organizationId: input.organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })
       : tenantPrisma.college.findMany({ where: { organizationId: input.organizationId, isActive: true, employeeAccess: { some: { organizationId: input.organizationId, employeeId: input.userId } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
-  const statusCodes = applications.map((application) => application.status?.code ?? "NOT_APPLIED");
-  const examCodes = applications.map((application) => application.examStatus?.code ?? "PENDING");
+  const statusCodes = applications.map((application) => ruleCode(application.status) ?? "NOT_APPLIED");
+  const examCodes = applications.map((application) => ruleCode(application.examStatus) ?? "PENDING");
   const statusSummary = {
     notApplied: statusCodes.filter((code) => ["NOT_APPLIED", "CREATED", "DOCUMENTS_PENDING", "READY_FOR_SUBMISSION"].includes(code)).length,
     applied: statusCodes.filter((code) => code === "APPLIED").length,
@@ -489,7 +518,7 @@ export const admissionOverview = async (input: { organizationId: string; userId:
       const rows = applications.filter((application) => application.college.id === college.id);
       return { ...college, total: rows.length, firstPreference: rows.filter((row) => row.preference === 1).length, secondPreference: rows.filter((row) => row.preference === 2).length };
     }),
-    applications: applications.map((application) => ({ id: application.id, student: application.student, college: application.college, preference: application.preference, assignedToId: application.assignedToId, status: application.status?.code ?? "CREATED", examStatus: application.examStatus?.code ?? "PENDING" })),
+    applications: applications.map((application) => ({ id: application.id, student: application.student, college: application.college, preference: application.preference, assignedToId: application.assignedToId, status: ruleCode(application.status) ?? "CREATED", examStatus: ruleCode(application.examStatus) ?? "PENDING" })),
   };
 };
 
@@ -532,7 +561,7 @@ export const updateApplicationStatusInTransaction = async (tx: Tx, input: {
   if (!actor) throw new ApiError(401, "UNAUTHORIZED", "Your session has expired.");
   const application = await tx.collegeApplication.findFirst({
     where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId },
-    select: { id: true, collegeId: true, studentId: true, preference: true, assignedToId: true, statusId: true, status: { select: { code: true, label: true } }, letterFileKey: true, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } } },
+    select: { id: true, collegeId: true, studentId: true, preference: true, assignedToId: true, statusId: true, status: { select: optionSelect }, letterFileKey: true, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } } },
   });
   if (!application) {
     const candidate = await tx.collegeApplication.findFirst({
@@ -556,24 +585,28 @@ export const updateApplicationStatusInTransaction = async (tx: Tx, input: {
     throw new ApiError(input.isAdmin ? 404 : 403, input.isAdmin ? "NOT_FOUND" : "FORBIDDEN", input.isAdmin ? "Application not found." : "You do not have access to this college application.");
   }
   if (!input.isAdmin && !input.canAssign) await requireCollegeAccess(tx, input.organizationId, input.userId, application.collegeId);
-  const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "college_application.status", code: input.statusCode, isActive: true }, select: { id: true, label: true, code: true } });
+  const status = await findChosenOption(tx, input.organizationId, "application-status", { code: input.statusCode }, application.statusId);
   if (!status) throw new ApiError(400, "VALIDATION_ERROR", "The requested application status is not configured.");
-  if (input.isAdmissionEmployee && status.code === "APPLIED") {
-    if (application.status?.code === "APPLIED")
+  if (ruleCode(status) === "REJECTED" && !input.remarks?.trim())
+    throw new ApiError(400, "VALIDATION_ERROR", "Provide a reason when rejecting an application.");
+  if (input.isAdmissionEmployee && ruleCode(status) === "APPLIED") {
+    if (application.status?.code === status.code)
       throw new ApiError(409, "ALREADY_APPLIED", "This college application has already been applied.");
-    if (application.status?.code !== "READY_FOR_SUBMISSION")
+    // Between two options that both count as Applied nothing is applied again.
+    if (!["READY_FOR_SUBMISSION", "APPLIED"].includes(ruleCode(application.status) ?? ""))
       throw new ApiError(409, "APPLICATION_NOT_READY", "This college application is not ready to apply yet.");
   }
-  if (status.code === "ADMISSION_LETTER_RECEIVED" && !application.letterFileKey)
+  if (ruleCode(status) === "ADMISSION_LETTER_RECEIVED" && !application.letterFileKey)
     throw new ApiError(409, "LETTER_REQUIRED", "Upload the admission letter before setting this status.");
-  if (application.statusId === status.id && input.remarks === undefined) return application;
+  if (application.statusId === status.id && input.remarks === undefined) return withStatusNames(application);
   await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: { statusId: status.id, ...(input.remarks !== undefined ? { remarks: input.remarks } : {}) } });
   await tx.collegeApplicationHistory.create({
     data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: "APPLICATION_STATUS", previousValue: application.status?.code ?? null, newValue: status.code, studentMessage: `Application to ${application.college.name}: status changed to ${status.label}.`, internalRemarks: input.remarks ?? null },
   });
   await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.application_status_updated", recordType: "CollegeApplication", recordId: application.id, metadata: { from: application.status?.code ?? null, to: status.code, reason: input.remarks?.trim() ?? null } } });
   await notifyPeople(tx, input.organizationId, [application.student.userId, application.student.lead?.assignedToId], "admission.application_status_updated", { applicationId: application.id, status: status.code, message: `Application to ${application.college.name}: status changed to ${status.label}.` });
-  return { id: application.id, status: { code: status.code, label: status.label } };
+  const { code, label, worksLike } = status;
+  return { id: application.id, status: viewOption({ code, label, worksLike }) };
 };
 
 export const updateApplicationStatus = (input: {
@@ -588,7 +621,7 @@ export const updateApplicationExam = async (input: {
 }) => tenantTransaction(input.organizationId, async (tx) => {
   const application = await tx.collegeApplication.findFirst({
     where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId },
-    select: { id: true, collegeId: true, preference: true, status: { select: { code: true } }, examTypeId: true, examAt: true, examModeId: true, examStatusId: true, examResult: true, remarks: true, examType: { select: { label: true } }, examMode: { select: { label: true } }, examStatus: { select: { code: true, label: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, college: { select: { name: true } } },
+    select: { id: true, collegeId: true, preference: true, status: { select: optionSelect }, examTypeId: true, examAt: true, examModeId: true, examStatusId: true, examResult: true, remarks: true, examType: { select: { label: true } }, examMode: { select: { label: true } }, examStatus: { select: { code: true, label: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, college: { select: { name: true } } },
   });
   if (!application) {
     const candidate = await tx.collegeApplication.findFirst({
@@ -611,12 +644,12 @@ export const updateApplicationExam = async (input: {
     });
     throw new ApiError(input.isAdmin ? 404 : 403, input.isAdmin ? "NOT_FOUND" : "FORBIDDEN", input.isAdmin ? "Application not found." : "You do not have access to this college application.");
   }
-  if (!input.isAdmissionEmployee && !["APPLIED", "ADMISSION_LETTER_RECEIVED"].includes(application.status?.code ?? "")) throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Exam or interview details can be saved while the application is Applied, or after the admission letter is received.");
+  if (!input.isAdmissionEmployee && !["APPLIED", "ADMISSION_LETTER_RECEIVED"].includes(ruleCode(application.status) ?? "")) throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Exam or interview details can be saved while the application is Applied, or after the admission letter is received.");
   if (!input.isAdmin && !input.canAssign) await requireCollegeAccess(tx, input.organizationId, input.userId, application.collegeId);
-  const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "college_application.exam_status", code: input.examStatusCode, isActive: true }, select: { id: true, code: true, label: true } });
+  const status = await findChosenOption(tx, input.organizationId, "exam-status", { code: input.examStatusCode }, application.examStatusId);
   if (!status) throw new ApiError(400, "VALIDATION_ERROR", "The requested exam status is not configured.");
-  const examType = input.examTypeId ? await tx.lookupValue.findFirst({ where: { id: input.examTypeId, organizationId: input.organizationId, category: "college_application.exam_type", isActive: true }, select: { label: true } }) : null;
-  const examMode = input.examModeId ? await tx.lookupValue.findFirst({ where: { id: input.examModeId, organizationId: input.organizationId, category: "college_application.exam_mode", isActive: true }, select: { label: true } }) : null;
+  const examType = input.examTypeId ? await findChosenOption(tx, input.organizationId, "exam-type", { id: input.examTypeId }, application.examTypeId) : null;
+  const examMode = input.examModeId ? await findChosenOption(tx, input.organizationId, "exam-mode", { id: input.examModeId }, application.examModeId) : null;
   if ((input.examTypeId && !examType) || (input.examModeId && !examMode)) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid exam type and mode.");
   const data = { examTypeId: input.examTypeId ?? null, examAt: input.examAt ?? null, examModeId: input.examModeId ?? null, examStatusId: status.id, examResult: input.examResult ?? null, remarks: input.remarks ?? application.remarks };
   await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data });
@@ -628,7 +661,8 @@ export const updateApplicationExam = async (input: {
   const recipients = await tx.collegeApplication.findFirst({ where: { id: application.id, organizationId: input.organizationId }, select: { student: { select: { userId: true, lead: { select: { assignedToId: true } } } } } });
   const payload = { applicationId: application.id, collegeName: application.college.name, message: studentMessage };
   await notifyPeople(tx, input.organizationId, [recipients?.student.userId, recipients?.student.lead?.assignedToId], "admission.exam_updated", payload);
-  return { id: application.id, examStatus: { code: status.code, label: status.label }, updatedBy: { id: input.userId } };
+  const { code, label, worksLike } = status;
+  return { id: application.id, examStatus: viewOption({ code, label, worksLike }), updatedBy: { id: input.userId } };
 });
 
 export const applicationTravelStatusData = (kind: "invitation" | "visa", statusId: string) => kind === "invitation" ? { invitationStatusId: statusId } : { visaStatusId: statusId };
@@ -637,18 +671,18 @@ export const applicationTravelStatusData = (kind: "invitation" | "visa", statusI
  * The entry date of a visa that is saved as Received. Without a date it stays as it is, and a visa that was just received
  * starts today. Another date is another visa, so its alerts start again.
  */
-const visaEntryDate = (current: { visaReceivedOn: Date | null; visaStatus: { code: string } | null }, statusCode: string, receivedOn: string | null | undefined) => {
+const visaEntryDate = (current: { visaReceivedOn: Date | null; visaStatus: { code: string; worksLike: string | null } | null }, statusCode: string, receivedOn: string | null | undefined) => {
   if (statusCode !== "RECEIVED") return {};
   const today = istDay(new Date());
   if (receivedOn && receivedOn > today) throw new ApiError(400, "VALIDATION_ERROR", "The visa entry date cannot be in the future. Enter the day the visa was received.");
   const stored = current.visaReceivedOn && calendarDay(current.visaReceivedOn);
-  const next = receivedOn || (current.visaStatus?.code === "RECEIVED" && stored) || today;
+  const next = receivedOn || (ruleCode(current.visaStatus) === "RECEIVED" && stored) || today;
   return next === stored ? {} : { visaReceivedOn: new Date(next), visaAlertDay: null };
 };
 
 export const updateApplicationTravelStatus = (input: { organizationId: string; userId: string; isAdmin: boolean; canAssign?: boolean; canUpdateAssignedCollege?: boolean; applicationId: string; kind: "invitation" | "visa"; statusCode: string; entryDate?: string | null; receivedOn?: string | null; isAdmissionEmployee?: boolean }) =>
   tenantTransaction(input.organizationId, async (tx) => {
-    const application = await tx.collegeApplication.findFirst({ where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId }, select: { id: true, collegeId: true, assignedToId: true, status: { select: { code: true } }, examStatus: { select: { code: true } }, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatus: { select: { code: true } }, visaStatus: { select: { code: true } }, visaReceivedOn: true } });
+    const application = await tx.collegeApplication.findFirst({ where: { ...buildAdmissionApplicationUpdateWhere(input), id: input.applicationId }, select: { id: true, collegeId: true, assignedToId: true, status: { select: optionSelect }, examStatus: { select: optionSelect }, college: { select: { name: true } }, student: { select: { userId: true, lead: { select: { assignedToId: true } } } }, invitationStatusId: true, invitationStatus: { select: optionSelect }, visaStatusId: true, visaStatus: { select: optionSelect }, visaReceivedOn: true } });
     if (!application) {
       const candidate = await tx.collegeApplication.findFirst({
         where: { id: input.applicationId, organizationId: input.organizationId, withdrawnAt: null },
@@ -671,12 +705,11 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
       throw new ApiError(404, "NOT_FOUND", "Application not found.");
     }
     if (!input.isAdmin && !input.canAssign) await requireCollegeAccess(tx, input.organizationId, input.userId, application.collegeId);
-    if (!input.isAdmissionEmployee && input.kind === "invitation" && (application.status?.code !== "ADMISSION_LETTER_RECEIVED" || !["COMPLETED", "PASSED", "FAILED", "NOT_REQUIRED"].includes(application.examStatus?.code ?? ""))) throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Invitation status can be updated after the exam or interview is completed.");
-    if (!input.isAdmissionEmployee && input.kind === "visa" && application.invitationStatus?.code !== "RECEIVED") throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Visa status can be updated after the invitation is received.");
-    const category = `college_application.${input.kind}_status`;
-    const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category, code: input.statusCode, isActive: true }, select: { id: true, code: true, label: true } });
+    if (!input.isAdmissionEmployee && input.kind === "invitation" && (ruleCode(application.status) !== "ADMISSION_LETTER_RECEIVED" || !["COMPLETED", "PASSED", "FAILED", "NOT_REQUIRED"].includes(ruleCode(application.examStatus) ?? ""))) throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Invitation status can be updated after the exam or interview is completed.");
+    if (!input.isAdmissionEmployee && input.kind === "visa" && ruleCode(application.invitationStatus) !== "RECEIVED") throw new ApiError(409, "ADMISSION_STEP_LOCKED", "Visa status can be updated after the invitation is received.");
+    const status = await findChosenOption(tx, input.organizationId, `${input.kind}-status`, { code: input.statusCode }, application[`${input.kind}StatusId`]);
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid status.");
-    const visaDates = input.kind === "visa" ? visaEntryDate(application, status.code, input.receivedOn) : {};
+    const visaDates = input.kind === "visa" ? visaEntryDate(application, ruleCode(status)!, input.receivedOn) : {};
     await tx.collegeApplication.update({ where: { id: application.id, organizationId: input.organizationId }, data: {
       ...applicationTravelStatusData(input.kind, status.id),
       // Undefined leaves the stored value as it is.
@@ -689,20 +722,20 @@ export const updateApplicationTravelStatus = (input: { organizationId: string; u
     await tx.collegeApplicationHistory.create({ data: { organizationId: input.organizationId, applicationId: application.id, changedById: input.userId, eventType: `${input.kind.toUpperCase()}_UPDATED`, newValue: status.code, studentMessage: message } });
     const recipients = [application.student.userId, application.student.lead?.assignedToId].filter((id): id is string => Boolean(id));
     if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: `admission.${input.kind}_updated`, payload: { applicationId: application.id, collegeName: application.college.name, message } })) });
-    return { id: application.id, status };
+    return { id: application.id, status: viewOption(status) };
   });
 
 export const updateStudentTicket = (input: { organizationId: string; userId: string; studentId: string; isManager: boolean; canUpdateAssignedCollege?: boolean; data: { airline: string; flightNumber: string; fromAirport: string; toAirport: string; departureAt: Date; ticketRef: string; statusCode: string } }) =>
   tenantTransaction(input.organizationId, async (tx) => {
-    const student = await tx.student.findFirst({ where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null, ...REGISTRATION_ELIGIBLE, ...(input.isManager ? {} : { applications: { some: { organizationId: input.organizationId, withdrawnAt: null, ...(input.canUpdateAssignedCollege ? { college: officerApplicationAccess(input.organizationId, input.userId).college } : officerApplicationAccess(input.organizationId, input.userId)) } } }) }, select: { id: true, userId: true, lead: { select: { assignedToId: true } } } });
+    const student = await tx.student.findFirst({ where: { id: input.studentId, organizationId: input.organizationId, cancelledAt: null, ...REGISTRATION_ELIGIBLE, ...(input.isManager ? {} : { applications: { some: { organizationId: input.organizationId, withdrawnAt: null, ...(input.canUpdateAssignedCollege ? { college: officerApplicationAccess(input.organizationId, input.userId).college } : officerApplicationAccess(input.organizationId, input.userId)) } } }) }, select: { id: true, userId: true, ticketStatusId: true, lead: { select: { assignedToId: true } } } });
     if (!student) throw new ApiError(404, "NOT_FOUND", "Student not found.");
-    const status = await tx.lookupValue.findFirst({ where: { organizationId: input.organizationId, category: "TICKET_STATUS", code: input.data.statusCode, isActive: true }, select: { id: true, code: true } });
+    const status = await findChosenOption(tx, input.organizationId, "flight-ticket-status", { code: input.data.statusCode }, student.ticketStatusId);
     if (!status) throw new ApiError(400, "VALIDATION_ERROR", "Choose a valid flight status.");
     await tx.student.update({ where: { id: student.id, organizationId: input.organizationId }, data: { airline: input.data.airline, flightNumber: input.data.flightNumber, fromAirport: input.data.fromAirport, toAirport: input.data.toAirport, departureAt: input.data.departureAt, ticketRef: input.data.ticketRef, ticketStatusId: status.id } });
     await tx.auditLog.create({ data: { organizationId: input.organizationId, actorUserId: input.userId, action: "admission.flight_ticket_updated", recordType: "Student", recordId: student.id, metadata: { status: status.code } } });
     const recipients = [student.userId, student.lead?.assignedToId].filter((id): id is string => Boolean(id));
     if (recipients.length) await tx.notification.createMany({ data: [...new Set(recipients)].map((userId) => ({ organizationId: input.organizationId, userId, type: "admission.flight_ticket_updated", payload: { studentId: student.id, status: status.code, message: "Your flight ticket details were updated." } })) });
-    return { id: student.id, status: status.code };
+    return { id: student.id, status: ruleCode(status) };
   });
 
 export const assignApplicationInTransaction = async (tx: Tx, input: {

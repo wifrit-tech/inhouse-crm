@@ -29,11 +29,11 @@ All are under `/api/organization/admission-cell`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/applications` | List: `choice` (`1` or `2`, required), `search`, `collegeIds`, `countries`, `branchIds`, `counsellorIds`, `status`, `sort`, `order`, `page`, `pageSize` |
-| GET | `/reference-data` | Colleges, branches and counsellors that occur in applications the person can see |
+| GET | `/reference-data` | Colleges, branches and counsellors that occur in applications the person can see, and the application statuses for the filter |
 
 ## 4. Business rules & edge cases
 - 1st and 2nd come from `CollegeApplication.preference`. The database accepts only 1 and 2, and one active application of each per student, so two active applications are the maximum.
-- An application counts as soon as the college is chosen and the registration fee is complete. The status shows whether it was sent to the college. An application without a status counts as `CREATED`.
+- An application counts as soon as the college is chosen and the registration fee is complete. The status shows whether it was sent to the college. An application without a status counts as `CREATED`. Rows have the built-in code (`status`) and the name of the chosen option (`statusLabel`), the same for the exam and the 1st college.
 - "Registration fee complete" is `Student.registrationCompletedAt`, through the shared `REGISTRATION_PAID` in `batches/student-list.ts`. It is set when the full ₹20,000 is verified, and was set by migration for students verified earlier.
 - A rejected 1st application stays the 1st. Another college that the student adds is the 2nd.
 - After Withdraw and Replace, the new college takes the number of the withdrawn one. Withdrawn applications are not listed.

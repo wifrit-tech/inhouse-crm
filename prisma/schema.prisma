@@ -376,6 +376,8 @@ model Organization {
   studentRefunds                        StudentRefund[]
   consultancyRemarks                    ConsultancyRemark[]
   consultancyReceiptCounter             ConsultancyReceiptCounter?
+  customFields                          CustomField[]
+  customFieldValues                     CustomFieldValue[]
 
   @@unique([workspaceType], map: "Organization_single_internal_workspace_idx", where: raw("\"workspaceType\" = 'INTERNAL'"))
 }
@@ -812,6 +814,11 @@ model Lead {
   callLogs            CallLog[]
   callRecordings      CallRecording[]
   contact             Contact?
+  /// The chosen option when it is one the workspace added. Empty means the built-in option of lifecycleStatus or purpose.
+  statusOptionId      String?
+  purposeOptionId     String?
+  statusOption        LookupValue?            @relation("LeadStatusOption", fields: [statusOptionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  purposeOption       LookupValue?            @relation("LeadPurposeOption", fields: [purposeOptionId, organizationId], references: [id, organizationId], onDelete: Restrict)
   youTuberId          String?
   youTuber            YouTuber?               @relation(fields: [youTuberId, organizationId], references: [id, organizationId], onDelete: Restrict)
   studentProfiles     Student[]
@@ -822,6 +829,7 @@ model Lead {
   lastClashAt         DateTime?
   clashAttempts       LeadClashAttempt[]
   reminders           LeadReminder[]
+  customFieldValues   CustomFieldValue[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, normalizedPhone])
@@ -838,6 +846,8 @@ model Lead {
   @@index([organizationId, nextFollowUpAt])
   @@index([organizationId, youTuberId])
   @@index([organizationId, lastClashAt])
+  @@index([organizationId, statusOptionId])
+  @@index([organizationId, purposeOptionId])
 }
 
 /// A reminder on a lead for the employee who created it. INTERNAL workspaces only.
@@ -1224,6 +1234,9 @@ model LeadSource {
   name           String
   code           String
   isActive       Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  /// The built-in source an added source counts as. Empty on built-in sources.
+  worksLike      LeadSourceKind?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   leads          Lead[]
 
@@ -1697,6 +1710,8 @@ model LookupValue {
   isActive                           Boolean               @default(true)
   systemKey                          String?
   behavior                           String?
+  /// The code of the built-in option an added option works like. Empty on built-in options.
+  worksLike                          String?
   isSystem                           Boolean               @default(false)
   isRequired                         Boolean               @default(false)
   createdAt                          DateTime              @default(now())
@@ -1723,6 +1738,9 @@ model LookupValue {
   paymentLedgerStages                PaymentLedger[]       @relation("PaymentLedgerStage")
   studentUpdateTypes                 StudentUpdate[]       @relation("StudentUpdateType")
   branchTypes                        Branch[]              @relation("BranchType")
+  leadStatusOptions                  Lead[]                @relation("LeadStatusOption")
+  leadPurposeOptions                 Lead[]                @relation("LeadPurposeOption")
+  paymentModeOptions                 ConsultancyEntry[]    @relation("ConsultancyModeOption")
 
   @@unique([id, organizationId])
   @@unique([organizationId, category, code])
@@ -2160,6 +2178,7 @@ model CollegeApplication {
   histories          CollegeApplicationHistory[]
   studentUpdates     StudentUpdate[]
   assignmentHistory  CollegeApplicationAssignmentHistory[]
+  customFieldValues  CustomFieldValue[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, collegeId], map: "CollegeApplication_organizationId_studentId_collegeId_key", where: raw("\"withdrawnAt\" IS NULL"))
@@ -2411,6 +2430,8 @@ model ConsultancyEntry {
   narration       String?                 @db.VarChar(500)
   receiptNumber   Int?
   mode            ConsultancyPaymentMode?
+  /// The chosen mode when it is one the workspace added. Empty means the built-in option of mode.
+  modeOptionId    String?
   ledgerId        String?
   utr             String?                 @db.VarChar(100)
   fileKeys        String[]                @default([])
@@ -2439,11 +2460,13 @@ model ConsultancyEntry {
   createdAt       DateTime                @default(now())
   organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   account         ConsultancyAccount      @relation(fields: [studentId, organizationId], references: [studentId, organizationId], onDelete: Restrict)
+  modeOption      LookupValue?            @relation("ConsultancyModeOption", fields: [modeOptionId, organizationId], references: [id, organizationId], onDelete: Restrict)
   ledger          ConsultancyLedger?      @relation(fields: [ledgerId, organizationId], references: [id, organizationId], onDelete: Restrict)
   createdBy       User                    @relation("ConsultancyEntryCreator", fields: [createdById, organizationId], references: [id, organizationId], onDelete: Restrict)
   chequeStatusBy   User?                    @relation("ConsultancyChequeStatusChanger", fields: [chequeStatusById, organizationId], references: [id, organizationId], onDelete: Restrict)
   reverses        ConsultancyEntry?       @relation("ConsultancyEntryReversal", fields: [reversesEntryId, studentId, organizationId], references: [id, studentId, organizationId], onDelete: Restrict)
   reversal        ConsultancyEntry?       @relation("ConsultancyEntryReversal")
+  customFieldValues CustomFieldValue[]
 
   @@unique([id, studentId, organizationId])
   @@unique([reversesEntryId, studentId, organizationId])
@@ -2451,6 +2474,7 @@ model ConsultancyEntry {
   @@unique([organizationId, requestId, type])
   @@index([organizationId, studentId, entryDate])
   @@index([organizationId, ledgerId])
+  @@index([organizationId, modeOptionId])
 }
 
 model ConsultancyRemark {
@@ -2472,4 +2496,69 @@ model ConsultancyReceiptCounter {
   nextReceiptNumber Int          @default(1)
   updatedAt         DateTime     @default(now())
   organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
+enum CustomFieldForm {
+  LEAD
+  APPLICATION
+  CONSULTANCY_PAYMENT
+}
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  DROPDOWN
+  CHECKBOX
+}
+
+/// A field an administrator added to a form. INTERNAL workspaces only.
+model CustomField {
+  id             String             @id @default(cuid())
+  organizationId String
+  form           CustomFieldForm
+  type           CustomFieldType
+  label          String             @db.VarChar(100)
+  /// The name without capitals, spaces and signs. Hidden fields keep theirs, so a name is never used twice.
+  nameKey        String             @db.VarChar(100)
+  hint           String?            @db.VarChar(200)
+  isRequired     Boolean            @default(false)
+  /// Only for DROPDOWN: id, label and isActive of each option, in order.
+  options        Json?
+  sortOrder      Int                @default(0)
+  /// Set when a field with saved values was deleted. It can be restored.
+  hiddenAt       DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  values         CustomFieldValue[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, form, nameKey])
+}
+
+/// What was entered in a custom field of one lead, application or payment. An empty field has no row.
+model CustomFieldValue {
+  id             String              @id @default(cuid())
+  organizationId String
+  fieldId        String
+  /// Exactly one of leadId, applicationId and entryId is set.
+  leadId         String?
+  applicationId  String?
+  entryId        String?
+  /// Only with entryId.
+  studentId      String?
+  value          String              @db.VarChar(500)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  field          CustomField         @relation(fields: [fieldId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  lead           Lead?               @relation(fields: [leadId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  application    CollegeApplication? @relation(fields: [applicationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entry          ConsultancyEntry?   @relation(fields: [entryId, studentId, organizationId], references: [id, studentId, organizationId], onDelete: Restrict)
+
+  @@unique([leadId, fieldId])
+  @@unique([applicationId, fieldId])
+  @@unique([entryId, fieldId])
+  @@index([organizationId, fieldId])
 }

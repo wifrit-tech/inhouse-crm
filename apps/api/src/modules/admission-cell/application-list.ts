@@ -7,6 +7,7 @@ import { REGISTRATION_PAID } from "../batches/student-list.js";
 import { studentWhere } from "../consultancy/filters.js";
 import { readStudentPage, STUDENT_FROM, type ConsultancyPerson } from "../consultancy/student-list.js";
 import { inList } from "../documents/progress.js";
+import { listFormOptions, ruleCodeSql } from "../dropdowns/options.js";
 import type { AdmissionCellUser } from "./access.js";
 
 /** 1 is the 1st College Apply, 2 the optional 2nd. The database accepts no other `preference`. */
@@ -37,18 +38,27 @@ export interface AdmissionCellRow extends ConsultancyPerson {
   college: string;
   /** The country of this college. `country` holds those of both choices. */
   collegeCountry: string;
+  /** The built-in code, and the name of the chosen option. */
   status: string;
+  statusLabel: string | null;
   examStatus: string;
+  examStatusLabel: string | null;
   officer: string | null;
   /** The student's 1st choice. Filled on the 2nd list only. */
   firstCollege: string | null;
   firstStatus: string | null;
+  firstStatusLabel: string | null;
 }
 
 /** An application without a status was just created, as in the Admission portal. */
-const statusCode = (status: Prisma.Sql) => Prisma.sql`coalesce(${status}."code", 'CREATED')`;
+const statusCode = (status: Prisma.Sql) => Prisma.sql`coalesce(${ruleCodeSql(status)}, 'CREATED')`;
 const STATUS = statusCode(Prisma.sql`st`);
-const EXAM_STATUS = Prisma.sql`coalesce(ex."code", 'PENDING')`;
+const EXAM_STATUS = Prisma.sql`coalesce(${ruleCodeSql(Prisma.sql`ex`)}, 'PENDING')`;
+
+/** The name of the chosen option, or of the one an application without a status counts as. */
+const optionName = (option: Prisma.Sql, category: string, code: string) => Prisma.sql`coalesce(${option}."label",
+  (SELECT d."label" FROM "LookupValue" d WHERE d."organizationId" = ap."organizationId" AND d."category" = ${category} AND d."code" = ${code}))`;
+const statusName = (status: Prisma.Sql) => optionName(status, "college_application.status", "CREATED");
 
 /**
  * One row for each active application. A student has at most one active application of each choice (unique index), so on
@@ -86,7 +96,7 @@ const applicationWhere = (user: AdmissionCellUser, f: ApplicationFilters) =>
     ...(user.officer ? [officerMayOpen(user)] : []),
     ...oneOf(Prisma.sql`ap."collegeId"`, f.collegeIds),
     ...oneOf(Prisma.sql`apc."country"`, f.countries),
-    ...(f.status ? [Prisma.sql`${STATUS} = ${f.status}`] : []),
+    ...(f.status ? [Prisma.sql`(${STATUS} = ${f.status} OR st."code" = ${f.status})`] : []),
   ]);
 
 /** The newest application first, unless another order is chosen. */
@@ -110,8 +120,8 @@ export const listAdmissionCellApplications = (user: AdmissionCellUser, { choice,
           ...(choice === 2 ? { choiceOne: [Prisma.sql`fstc."name"`], firstStatus: [FIRST_STATUS] } : {}),
         },
         columns: Prisma.sql`ap."id" AS "applicationId", ap."slug", ap."createdAt" AS "appliedAt", apc."name" AS "college",
-          apc."country" AS "collegeCountry", ${STATUS} AS "status", ${EXAM_STATUS} AS "examStatus", oc."name" AS "officer",
-          ${choice === 2 ? Prisma.sql`fstc."name" AS "firstCollege", ${FIRST_STATUS} AS "firstStatus"` : Prisma.sql`NULL AS "firstCollege", NULL AS "firstStatus"`}`,
+          apc."country" AS "collegeCountry", ${STATUS} AS "status", ${statusName(Prisma.sql`st`)} AS "statusLabel", ${EXAM_STATUS} AS "examStatus", ${optionName(Prisma.sql`ex`, "college_application.exam_status", "PENDING")} AS "examStatusLabel", oc."name" AS "officer",
+          ${choice === 2 ? Prisma.sql`fstc."name" AS "firstCollege", ${FIRST_STATUS} AS "firstStatus", ${statusName(Prisma.sql`fsts`)} AS "firstStatusLabel"` : Prisma.sql`NULL AS "firstCollege", NULL AS "firstStatus", NULL AS "firstStatusLabel"`}`,
       },
     ),
   );
@@ -127,5 +137,6 @@ export const admissionCellReferenceData = (user: AdmissionCellUser) =>
         SELECT DISTINCT br."id", br."branchName" AS "name" ${rows} ORDER BY "name", br."id"`,
       counsellors: await tx.$queryRaw<Array<{ id: string; name: string }>>`
         SELECT DISTINCT co."id", co."name" ${rows} AND co."id" IS NOT NULL ORDER BY co."name", co."id"`,
+      statuses: (await listFormOptions(tx, user.organizationId, ["application-status"]))["application-status"],
     };
   });

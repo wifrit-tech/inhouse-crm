@@ -94,7 +94,7 @@ export function BranchFormModal({ open, branch, reference, onClose, onSaved }: {
         <Select label="State" required placeholder="Select state" options={states} {...field("stateId")} />
         <Input label="City" maxLength={120} {...field("city")} />
         <Input label="Opening Date" placeholder="DD-MM-YYYY" inputMode="numeric" maxLength={10} {...field("openingDate")} />
-        <Select label="Branch Type" placeholder="Select type" hint={types.length ? undefined : "Add types under Lookups, category branch_type."} options={types} {...field("branchTypeId")} />
+        <Select label="Branch Type" placeholder="Select type" hint={types.length ? undefined : "Add types in Settings, under Dropdowns."} options={types} {...field("branchTypeId")} />
         <Input label="Pincode" maxLength={20} {...field("pincode")} />
         <Select label="Manager" placeholder="No manager" options={managers} {...field("managerId")} />
       </div>

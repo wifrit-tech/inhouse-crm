@@ -77,6 +77,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/by-slug\/[^/]+$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/portal\/students\/[^/]+$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(status|exam|invitation|visa)$/.test(path)) return true;
+  if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/custom-fields$/.test(path)) return true;
   if (method === "PATCH" && /^\/api\/organization\/admissions\/applications\/[^/]+\/documents\/[^/]+\/review$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/[^/]+\/(letter|invitation|visa)\/file$/.test(path)) return true;
   if (method === "GET" && /^\/api\/organization\/admissions\/applications\/[^/]+\/documents\/[^/]+\/file$/.test(path)) return true;

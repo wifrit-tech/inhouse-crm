@@ -126,6 +126,16 @@ const STAFF_PAGES: Record<string, PageRule> = {
     ],
   },
   "/integrations": { roles: [ORG_ADMIN] },
+  "/settings/dropdowns": {
+    allPermissions: ["dropdowns:view"],
+    internalOnly: true,
+    wholeOrganization: true,
+  },
+  "/settings/custom-fields": {
+    allPermissions: ["custom-fields:view"],
+    internalOnly: true,
+    wholeOrganization: true,
+  },
   "/settings/security": { permissions: ["security:mfa", "security:sessions"] },
   "/platform": { roles: [ORG_ADMIN] },
 };
@@ -180,18 +190,24 @@ export const BATCH_PERMISSION_LABELS: Record<string, string> = {
   "batches:export": "Export",
 };
 
-/** Batches have no owner, so a permission counts only for the whole organization. Admins always have access. */
-export function canUseBatches(
+/** For things without an owner, where a permission counts only for the whole organization. Admins always have access. */
+export function canUseForAll(
   { session }: Pick<Access, "session">,
   ...permissions: string[]
 ): boolean {
   if (session?.workspaceType !== "INTERNAL") return false;
   return (
     isOrgAdmin(session) ||
-    ["batches:read", ...permissions].every(
-      (permission) => session.permissions[permission] === "ALL",
-    )
+    permissions.every((permission) => session.permissions[permission] === "ALL")
   );
+}
+
+/** Every action in Batches also needs its View permission. */
+export function canUseBatches(
+  access: Pick<Access, "session">,
+  ...permissions: string[]
+): boolean {
+  return canUseForAll(access, "batches:read", ...permissions);
 }
 
 const CONSULTANCY_PERMISSION_LABELS: Record<string, string> = {
@@ -257,12 +273,30 @@ const DOCUMENT_PERMISSION_LABELS: Record<string, string> = {
   "documents:view-hiv": "View HIV Report",
 };
 
+const DROPDOWN_PERMISSION_LABELS: Record<string, string> = {
+  "dropdowns:view": "View",
+  "dropdowns:add": "Add",
+  "dropdowns:edit": "Edit",
+  "dropdowns:delete": "Delete",
+};
+
+const CUSTOM_FIELD_PERMISSION_LABELS: Record<string, string> = {
+  "custom-fields:view": "View",
+  "custom-fields:add": "Add",
+  "custom-fields:edit": "Edit",
+  "custom-fields:delete": "Delete",
+};
+
 /** The name shown on the roles screens. Other permissions are shown by their code. */
 export function permissionLabel(permission: string): string {
   if (permission === "leads:clash-view") return "Clash Leads: View";
   const documentLabel = DOCUMENT_PERMISSION_LABELS[permission];
   if (documentLabel) return `Documents: ${documentLabel}`;
   if (permission === "admission-cell:read") return "Admission Cell: View";
+  const dropdownLabel = DROPDOWN_PERMISSION_LABELS[permission];
+  if (dropdownLabel) return `Dropdowns: ${dropdownLabel}`;
+  const customFieldLabel = CUSTOM_FIELD_PERMISSION_LABELS[permission];
+  if (customFieldLabel) return `Custom Fields: ${customFieldLabel}`;
   const consultancyLabel = CONSULTANCY_PERMISSION_LABELS[permission];
   if (consultancyLabel) return `Consultancy: ${consultancyLabel}`;
   const batchLabel = BATCH_PERMISSION_LABELS[permission];
@@ -294,7 +328,7 @@ export function canOpenPath(access: Access, path: string): boolean {
   if (
     allPermissions &&
     !(wholeOrganization
-      ? canUseBatches(access, ...allPermissions)
+      ? canUseForAll(access, ...allPermissions)
       : allPermissions.every(access.can))
   )
     return false;

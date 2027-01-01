@@ -1,6 +1,6 @@
 import type { BadgeTone } from "@/components/ui/Badge";
-import { humanizeEnum } from "@/lib/cn";
-import type { LeadReportRow, LeadReportStatus } from "@/lib/types";
+import type { LeadOption, LeadReportRow, LeadReportStatus } from "@/lib/types";
+import { optionName } from "./leadOptions";
 
 export const REPORT_STATUS: Record<LeadReportStatus, { label: string; tone: BadgeTone }> = {
   FOLLOW_UP: { label: "In Follow-up", tone: "sky" },
@@ -31,8 +31,9 @@ export const uploadDate = (value: string) =>
   new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(value)).replaceAll("/", "-");
 
 /** The lead's own status, shown only when the card name does not already say it. */
-export const statusDetail = ({ status, leadStatus }: LeadReportRow) =>
-  (status === "FOLLOW_UP" && leadStatus !== "FOLLOW_UP") || status === "CANCELLED" ? humanizeEnum(leadStatus) : "";
+export const statusDetail = ({ status, leadStatus, statusOption }: LeadReportRow, statuses: LeadOption[] | undefined) =>
+  statusOption && status !== "REGISTERED" ? statusOption.label
+    : (status === "FOLLOW_UP" && leadStatus !== "FOLLOW_UP") || status === "CANCELLED" ? optionName(statuses, leadStatus) : "";
 
 const HEADERS = ["#", "Lead ID", "Counsellor", "Source", "Branch", "Student Name", "Father Name", "Mobile", "Country", "State", "Upload Date", "Status"];
 
