@@ -6,6 +6,7 @@
 - Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/`. `prisma.config.ts` reads every `.prisma` file there, so a new model goes into its own file (as `hard-copies.prisma`) and only its relation fields into `schema.prisma`.
 - API routes and services live in `apps/api/src/modules`; API tests are colocated as `*.test.ts`.
 - Workspace commands: `npm run build`, `npm run lint`, and `npm test --workspace=apps/api`.
+- The web dev server uses Turbopack (since 2027-01-01); `next build` still uses webpack. Run only one web dev server at a time, also on another port: they share `apps/web/.next`, and pages can then answer 404 or 500.
 
 ## Employee permission overrides
 - Organization Admins can edit another same-organization employee's effective permissions using `PUT /api/organization/employees/:employeeId/permissions`. ALLOW is stored only when enabling a permission absent from the active role; DENY is stored only when disabling a role grant. Matching role defaults create no override row and preserve SELF/TEAM scope. Reset removes all overrides. ALLOW resolves to ALL inside the organization; platform permissions and `roles:manage` cannot be granted.

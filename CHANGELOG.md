@@ -19,6 +19,7 @@
 - INTERNAL workspaces only: every payment on that page has View Details. For online payments it also shows the time, method, bank reference and Razorpay payment ID. If Razorpay does not answer within 5 seconds, the saved details are shown. New `GET /api/student/me/payments/:paymentId/online-details`, for the student's own payments only. No migration. See [Student portal](docs/features/student-portal.md).
 
 ## 2027-01-01
+- Development only: `npm run dev` now starts the web app with Turbopack, so a page opens faster the first time it is visited. The first page after a start can take longer. The production build is unchanged.
 - INTERNAL workspaces only: added Settings > Custom Fields (phase 4 of 6). The Organization Admin, and people given the new permissions for the whole organization, can add text, number, date, dropdown and checkbox fields to the lead, application and Cons Fee payment forms, and change, reorder, delete and restore them. A field with values is only hidden when deleted. Without added fields everything works as before. See [Custom fields](docs/features/custom-fields.md).
 - INTERNAL workspaces only: applications have a tab Additional Details when such fields exist. Admission staff can save it for the applications they can open.
 - INTERNAL workspaces only: a student cannot leave a college while its application has a filled custom field. Students never see the fields.
