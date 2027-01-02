@@ -2,40 +2,67 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { HardCopyStatus } from "@crm/shared/hard-copies";
+import { FileClock, FolderCheck, FolderX, Users } from "lucide-react";
+import { HARD_COPY_STATUSES, type HardCopyStatus } from "@crm/shared/hard-copies";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Tabs } from "@/components/ui/Tabs";
 import { useBatchList } from "@/features/batches/hooks";
 import { EMPTY_FILTERS } from "@/features/batches/types";
 import { useDocumentData } from "@/features/documents/useDocumentData";
 import type { BatchQuery } from "@/lib/api";
-import { unwrapList } from "@/lib/api-client";
 import { HardCopyFilters } from "./HardCopyFilters";
 import { HardCopyList } from "./HardCopyList";
 import { HardCopySummary } from "./HardCopySummary";
+import { paperPortal } from "./nav";
 import { ReceiveModal } from "./ReceiveModal";
-import { hardCopiesApi, NO_PAPER_FILTERS, paperQuery, type HardCopyReference, type HardCopyRow, type PaperFilters, type TabCounts } from "./types";
+import { StatCards } from "./StatCards";
+import { hardCopiesApi, NO_PAPER_FILTERS, paperQuery, type HardCopyReference, type HardCopyRow, type HardCopyStats, type PaperFilters } from "./types";
 
-const TABS = { "not-received": "NOT_RECEIVED", received: "RECEIVED", report: "" } as const;
-type Tab = keyof typeof TABS;
+const VIEWS = {
+  "not-received": { status: "NOT_RECEIVED", title: "Hard Copy: Not Received", subtitle: "Students whose Passport or 12th Marksheet is not with us yet." },
+  received: { status: "RECEIVED", title: "Hard Copy: Received", subtitle: "Students whose Passport and 12th Marksheet are with us. Optional documents can still be added." },
+  report: { status: "", title: "Hard Copy: Report", subtitle: "All active students, with the date and the receiver of each document." },
+} as const;
+export type HardCopyView = keyof typeof VIEWS;
 
-/** Hard Copy: Not Received, Received and the report. The tab is in the address, so a page refresh keeps it. */
-export function HardCopyPage() {
-  const router = useRouter(), pathname = usePathname(), asked = useSearchParams().get("tab");
-  const tab: Tab = asked && Object.hasOwn(TABS, asked) ? (asked as Tab) : "not-received";
-  const [reportStatus, setReportStatus] = useState<HardCopyStatus | "">("");
+/** One of the three Hard Copy pages, with the numbers that lead to the others. */
+export function HardCopyPage({ view }: { view: HardCopyView }) {
+  const base = `${paperPortal(usePathname())}/hard-copies`, asked = useSearchParams().get("status");
+  const reportStatus = view === "report" ? (HARD_COPY_STATUSES.find((status) => status === asked) ?? "") : "";
+  // Each card opens its list without filters, also when that list is already on the screen.
+  const [round, setRound] = useState(0);
+  const { data: stats, error, reload } = useDocumentData<HardCopyStats>(hardCopiesApi.stats);
+  const { data: reference } = useDocumentData<HardCopyReference>(hardCopiesApi.referenceData);
+  const report = (status: string) => `${base}/report${status ? `?status=${status}` : ""}`;
+  return (
+    <>
+      <PageHeader title={VIEWS[view].title} subtitle={VIEWS[view].subtitle} />
+      <StatCards
+        label="Hard Copy numbers"
+        current={view === "report" ? report(reportStatus) : `${base}/${view}`}
+        failed={Boolean(error)}
+        onOpen={() => setRound((count) => count + 1)}
+        cards={[
+          { label: "Total Students", value: stats?.total, hint: "Active registrations", icon: Users, tone: "indigo", href: report("") },
+          { label: "Received", value: stats?.received, hint: "Mandatory complete", icon: FolderCheck, tone: "emerald", href: `${base}/received` },
+          { label: "Not Received", value: stats?.notReceived, hint: stats?.handedOver ? `${stats.handedOver} already handed over` : "Mandatory missing", icon: FileClock, tone: "amber", href: `${base}/not-received` },
+          { label: "Cancelled, Documents With Us", value: stats?.cancelled, hint: "To be given back", icon: FolderX, tone: "rose", href: report("CANCELLED") },
+        ]}
+      />
+      <Students key={round} view={view} base={base} reportStatus={reportStatus} reference={reference} onChanged={() => void reload()} />
+    </>
+  );
+}
+
+function Students({ view, base, reportStatus, reference, onChanged }: { view: HardCopyView; base: string; reportStatus: HardCopyStatus | ""; reference: HardCopyReference | null; onChanged: () => void }) {
+  const router = useRouter();
   const [paper, setPaper] = useState<PaperFilters>(NO_PAPER_FILTERS);
-  const [counts, setCounts] = useState<TabCounts | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<HardCopyRow | null>(null);
-  const report = tab === "report", status = report ? reportStatus : TABS[tab];
-  const { data: reference } = useDocumentData<HardCopyReference>(hardCopiesApi.referenceData);
-
+  const report = view === "report", status = report ? reportStatus : VIEWS[view].status;
   const chosen = useMemo((): BatchQuery => ({ ...paperQuery(paper), ...(status ? { status } : {}) }), [paper, status]);
   const fetchPage = useCallback(async (query: BatchQuery) => {
     try {
       const reply = await hardCopiesApi.list({ ...query, ...chosen });
-      setCounts((unwrapList(reply).meta?.counts as TabCounts | undefined) ?? null);
       setFailed(false);
       return reply;
     } catch (error) {
@@ -43,28 +70,15 @@ export function HardCopyPage() {
       throw error;
     }
   }, [chosen]);
-  const list = useBatchList<HardCopyRow>(fetchPage);
-  const { filters, setFilters, setPage } = list;
+  const list = useBatchList<HardCopyRow>(fetchPage), { filters, setFilters, setPage } = list;
   const conditions = useMemo(() => ({ ...list.conditions, ...chosen }), [chosen, list.conditions]);
-
-  const items = [
-    { id: "not-received", label: "Not Received", count: counts?.NOT_RECEIVED },
-    { id: "received", label: "Received", count: counts?.RECEIVED },
-    { id: "report", label: "Report" },
-  ];
+  // The status is in the address, so a refresh keeps it and a card can open it.
+  const setStatus = (value: HardCopyStatus | "") => {
+    router.replace(`${base}/report${value ? `?status=${value}` : ""}`, { scroll: false });
+    setPage(1);
+  };
   return (
     <>
-      <PageHeader title="Hard Copy" subtitle="The paper documents the office received from registered students. A document can be received only after its soft copy is verified." />
-      <Tabs
-        className="mb-4"
-        variant="underline"
-        items={items}
-        active={tab}
-        onChange={(id) => {
-          setPage(1);
-          router.replace(`${pathname}?tab=${id}`, { scroll: false });
-        }}
-      />
       <HardCopyFilters
         reference={reference}
         filters={filters}
@@ -75,19 +89,26 @@ export function HardCopyPage() {
           setPage(1);
         }}
         status={status}
-        onStatus={report ? (value) => {
-          setReportStatus(value);
-          setPage(1);
-        } : undefined}
+        onStatus={report ? setStatus : undefined}
         onClear={() => {
           setFilters(EMPTY_FILTERS);
           setPaper(NO_PAPER_FILTERS);
-          setReportStatus("");
+          if (reportStatus) setStatus("");
         }}
       />
       {report && <HardCopySummary conditions={conditions} />}
-      <HardCopyList key={tab} list={list} status={status} report={report} failed={failed} conditions={conditions} onOpen={setOpen} />
-      {open && <ReceiveModal studentId={open.studentId} name={open.fullName} onClose={() => setOpen(null)} onChanged={() => void list.reload()} />}
+      <HardCopyList list={list} status={status} report={report} failed={failed} conditions={conditions} base={base} onOpen={setOpen} />
+      {open && (
+        <ReceiveModal
+          studentId={open.studentId}
+          name={open.fullName}
+          onClose={() => setOpen(null)}
+          onChanged={() => {
+            void list.reload();
+            onChanged();
+          }}
+        />
+      )}
     </>
   );
 }

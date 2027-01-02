@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { HARD_COPY_DOCUMENTS, istDay } from "@crm/shared";
+import { HARD_COPY_DOCUMENTS, istDay, OPTIONAL_HARD_COPIES } from "@crm/shared";
 import { prisma } from "../../lib/prisma.js";
 import { call, ids, inOrg, orgA, students, users } from "../consultancy/consultancy-test-setup.js";
-import { detail, list as hardCopies, ok, receive, refused, ROOT as HARD_COPY, shown as hardCopyIds, withUs } from "../hard-copies/hard-copies-test-setup.js";
+import { detail, list as hardCopies, ok, receive, refused, remove, ROOT as HARD_COPY, shown as hardCopyIds, stats as hardCopyStats, withUs } from "../hard-copies/hard-copies-test-setup.js";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
 import { sha256 } from "./save.js";
-import { addPaper, clearAll, form, give, handIn, handovers, papers, PARENT_SIGNATURE, png, prepareHandovers, receipt, ROOT, STUDENT_SIGNATURE } from "./handover-test-setup.js";
+import { addPaper, clearAll, form, give, handIn, handovers, papers, PARENT_SIGNATURE, png, prepareHandovers, receipt, ROOT, stats, STUDENT_SIGNATURE } from "./handover-test-setup.js";
+import { handoverStats } from "./stats.js";
 
 test("Document Handover: giving papers back", async (t) => {
   await prepareHandovers(t);
@@ -16,12 +17,17 @@ test("Document Handover: giving papers back", async (t) => {
   const shown = async (query = "") => (await listed(query)).data.map(({ studentId }: any) => studentId).sort();
   const history = async (query = "") => (await call("admin", "GET", `${ROOT}/history?pageSize=100${query}`)).json.data as any[];
 
-  await t.test("the list has every student with a paper in the office, cancelled ones too", async () => {
+  await t.test("the list has students with both mandatory papers, and every cancelled student with a paper", async () => {
     assert.deepEqual(await shown(), []);
-    await handIn("mine", "PASSPORT", "AADHAAR", "TEN_MARKSHEET");
+    await handIn("mine", "PASSPORT", ...OPTIONAL_HARD_COPIES.slice(0, 1));
+    assert.deepEqual([await shown(), await shown("&status=INCOMPLETE")], [[], ids("mine")]);
+    await handIn("mine", "TWELFTH_MARKSHEET");
     await ok(receive("direct", ["AADHAAR"], { rackCollegeId: null }));
-    await addPaper("cancelled", "PASSPORT");
-    assert.deepEqual(await shown(), ids("mine", "direct", "cancelled"));
+    await addPaper("cancelled", "AADHAAR");
+    assert.deepEqual([await shown(), await shown("&status=INCOMPLETE")], [ids("mine", "cancelled"), ids("direct")]);
+    const { ready, cancelled, incomplete, handedOverTotal } = await stats();
+    assert.deepEqual([ready, cancelled, incomplete, handedOverTotal], [2, 1, 1, 0]);
+    assert.equal((await call("admin", "GET", `${ROOT}?status=ALL`)).status, 400);
     const row = (await listed("&search=Student%20mine")).data[0];
     assert.deepEqual([row.received, row.rack, row.lastReceivedOn, row.fatherName, row.cancelled], [3, "Samara University", istDay(new Date()), "Father mine", false]);
     const { racks } = await ok(call("admin", "GET", `${ROOT}/reference-data`));
@@ -31,12 +37,14 @@ test("Document Handover: giving papers back", async (t) => {
 
   await t.test("the popup has only the papers that are with us", async () => {
     const data = await ok(call("admin", "GET", `${ROOT}/students/${students.mine}`));
-    assert.deepEqual(data.papers.map(({ document }: any) => document).sort(), ["AADHAAR", "PASSPORT", "TEN_MARKSHEET"]);
+    assert.deepEqual(data.papers.map(({ document }: any) => document).sort(), ["PASSPORT", "TEN_MARKSHEET", "TWELFTH_MARKSHEET"]);
     assert.deepEqual([data.student.fullName, data.student.fatherName, data.rack], ["Student mine", "Father mine", "Samara University"]);
   });
 
   await t.test("every rule is checked again by the API, and nothing is saved or left in the storage", async () => {
-    const all = (await papers("mine")).map(({ receiptId }) => receiptId), other = (await papers("direct"))[0]!.receiptId;
+    const held = await papers("mine"), all = held.map(({ receiptId }) => receiptId);
+    const idsOf = (wanted: (document: string) => boolean) => held.filter(({ document }) => wanted(document)).map(({ receiptId }) => receiptId).join(",");
+    const other = (await papers("direct"))[0]!.receiptId;
     for (const [changes, status, code] of [
       [{ studentSignature: null }, 400, "SIGNATURE_REQUIRED"],
       [{ parentSignature: null }, 400, "SIGNATURE_REQUIRED"],
@@ -50,7 +58,9 @@ test("Document Handover: giving papers back", async (t) => {
       [{ parentRelation: null }, 400, "VALIDATION_ERROR"],
       [{ requestId: "1" }, 400, "VALIDATION_ERROR"],
       [{ receiptIds: "" }, 400, "VALIDATION_ERROR"],
-      [{ receiptIds: all.slice(1).join(",") }, 409, "DOCUMENTS_CHANGED"],
+      // Without the passport, without the 12th marksheet, and only the optional one.
+      ...["PASSPORT", "TWELFTH_MARKSHEET"].map((document) => [{ receiptIds: idsOf((item) => item !== document) }, 409, "MANDATORY_NOT_CHOSEN"] as const),
+      [{ receiptIds: idsOf((item) => item === "TEN_MARKSHEET") }, 409, "MANDATORY_NOT_CHOSEN"],
       [{ receiptIds: [...all.slice(1), other].join(",") }, 409, "DOCUMENTS_CHANGED"],
       [{ receiptIds: [...all, other].join(",") }, 409, "DOCUMENTS_CHANGED"],
     ] as const)
@@ -68,10 +78,11 @@ test("Document Handover: giving papers back", async (t) => {
     const body = await form("mine");
     storage.duringUpload = async () => {
       storage.duringUpload = undefined;
-      await ok(receive("mine", ["TWELFTH_MARKSHEET"]));
+      await ok(remove("mine", "TEN_MARKSHEET"));
     };
     await refused(call("admin", "POST", `${ROOT}/students/${students.mine}`, body), 409, "DOCUMENTS_CHANGED");
-    assert.deepEqual([(await withUs("mine")).length, (await handovers("mine")).length, storage.files.size], [4, 0, 0]);
+    assert.deepEqual([(await withUs("mine")).length, (await handovers("mine")).length, storage.files.size], [2, 0, 0]);
+    await handIn("mine", "TEN_MARKSHEET", "AADHAAR");
   });
 
   let handoverId = "";
@@ -99,12 +110,14 @@ test("Document Handover: giving papers back", async (t) => {
   });
 
   await t.test("the student leaves the list, and Hard Copy says when the papers were handed over", async () => {
-    assert.deepEqual(await shown(), ids("direct", "cancelled"));
+    assert.deepEqual([await shown(), await shown("&status=INCOMPLETE")], [ids("cancelled"), ids("direct")]);
+    const { ready, handedOverToday, handedOverThisMonth, handedOverTotal } = await stats();
+    assert.deepEqual([ready, handedOverToday, handedOverThisMonth, handedOverTotal, (await hardCopyStats()).handedOver], [1, 1, 1, 1, 1]);
     assert.ok((await hardCopyIds("admin", "&status=NOT_RECEIVED")).includes(students.mine));
     const of = async (name: string) => (await hardCopies("admin", `&search=${encodeURIComponent(`Student ${name}`)}`)).data[0];
     assert.equal((await of("mine")).handedOverOn, istDay(new Date()));
     assert.equal((await of("direct")).handedOverOn, null);
-    assert.ok((await detail("mine")).history.every(({ removal }: any) => removal === "RETURNED"));
+    assert.equal((await detail("mine")).history.filter(({ removal }: any) => removal === "RETURNED").length, 4);
     await refused(give("mine", { receiptIds: randomUUID() }), 409, "ALREADY_HANDED_OVER");
   });
 
@@ -161,6 +174,89 @@ test("Document Handover: giving papers back", async (t) => {
     assert.equal((await hardCopies("admin", "&search=Student%20mine")).data[0].handedOverOn, null);
     await ok(give("mine"));
     assert.deepEqual((await handovers("mine")).map(({ papers: items }) => items.length).sort(), [1, 4]);
+  });
+
+  await t.test("an active student without all mandatory papers can also get them back, against signatures", async () => {
+    await refused(give("direct", { studentSignature: null }), 400, "SIGNATURE_REQUIRED");
+    await ok(give("direct"));
+    assert.deepEqual([(await withUs("direct")).length, (await stats()).incomplete], [0, 0]);
+  });
+
+  await t.test("today and this month change at midnight in India", async () => {
+    await clearAll();
+    const add = (createdAt: string) =>
+      inOrg(orgA, (tx) =>
+        tx.documentHandover.create({
+          data: {
+            organizationId: orgA, studentId: students.mine, receiptNo: `HND-${randomUUID().slice(0, 8)}`, requestId: randomUUID(), createdAt: new Date(createdAt),
+            handedOverOn: new Date(`${istDay(new Date(createdAt))}T00:00:00Z`), handedOverById: users.admin.id, studentName: "Student mine", staffName: "admin",
+            parentName: "Ramesh Kumar", parentRelation: "FATHER", studentSignatureKey: "a", studentSignatureHash: "a".repeat(64), parentSignatureKey: "b", parentSignatureHash: "b".repeat(64),
+          },
+        }),
+      );
+    // 23:59:59 on 31 January and 00:00 on 1 February in India. Both are 31 January in UTC.
+    await add("2027-01-31T18:29:59Z");
+    await add("2027-01-31T18:30:00Z");
+    const at = async (now: string) => {
+      const { handedOverToday, handedOverThisMonth, handedOverTotal, today, monthStart } = await handoverStats({ organizationId: orgA, userId: users.admin.id, ownOnly: false, reaches: [{ kind: "ALL" }] }, new Date(now));
+      return [handedOverToday, handedOverThisMonth, handedOverTotal, today, monthStart];
+    };
+    assert.deepEqual(await at("2027-01-31T18:29:59Z"), [1, 1, 2, "2027-01-31", "2027-01-01"]);
+    assert.deepEqual(await at("2027-01-31T18:30:00Z"), [1, 1, 2, "2027-02-01", "2027-02-01"]);
+    assert.deepEqual(await at("2027-02-02T06:00:00Z"), [0, 1, 2, "2027-02-02", "2027-02-01"]);
+    assert.equal((await history("&from=2027-02-01&to=2027-02-28")).length, 1);
+  });
+
+  await t.test("an optional paper that is not ticked stays as a record, and the student is complete all the same", async () => {
+    await clearAll();
+    const only = async (student: "mine" | "cancelled", ...documents: string[]) =>
+      (await papers(student)).filter(({ document }) => documents.includes(document)).map(({ receiptId }) => receiptId).join(",");
+    const row = async () => (await hardCopies("admin", "&search=Student%20mine")).data[0];
+    const inNoList = async () => {
+      assert.deepEqual([await shown(), await shown("&status=INCOMPLETE")], [[], []]);
+      const { ready, cancelled, incomplete } = await stats();
+      assert.deepEqual([ready, cancelled, incomplete], [0, 0, 0]);
+    };
+    await handIn("mine", "PASSPORT", "TWELFTH_MARKSHEET", "AADHAAR", "TEN_MARKSHEET");
+    const saved = await ok(give("mine", { receiptIds: await only("mine", "PASSPORT", "TWELFTH_MARKSHEET", "TEN_MARKSHEET") }));
+    await inNoList();
+    assert.deepEqual([(await row()).handoverComplete, (await row()).handedOverOn, Object.keys((await row()).documents)], [true, istDay(new Date()), ["AADHAAR"]]);
+    assert.ok((await hardCopyIds("admin", "&status=NOT_RECEIVED")).includes(students.mine));
+    assert.equal((await hardCopyStats()).handedOver, 1);
+    // The receipt and the history have only the ticked ones, and the log says what stayed.
+    assert.deepEqual((await history())[0].documents.sort(), ["PASSPORT", "TEN_MARKSHEET", "TWELFTH_MARKSHEET"]);
+    assert.deepEqual((await handovers("mine"))[0].papers.map(({ document }: any) => document).sort(), ["PASSPORT", "TEN_MARKSHEET", "TWELFTH_MARKSHEET"]);
+    assert.equal((await receipt(saved.handoverId)).status, 200);
+    const [log] = await inOrg<any[]>(orgA, (tx) => tx.auditLog.findMany({ where: { recordId: students.mine, action: "hard_copy.handed_over" }, orderBy: { createdAt: "desc" } }));
+    assert.deepEqual(log.metadata.stillWithUs, ["AADHAAR"]);
+    // No second handover for what stayed, and one more optional paper changes nothing.
+    await refused(give("mine"), 409, "ALREADY_HANDED_OVER");
+    await handIn("mine", "PASSPORT_SIZE_PHOTO");
+    await inNoList();
+    assert.equal((await handovers("mine")).length, 1);
+    // A mandatory paper that comes in again starts a new round.
+    await handIn("mine", "PASSPORT");
+    assert.deepEqual([await shown("&status=INCOMPLETE"), (await row()).handoverComplete], [ids("mine"), false]);
+
+    // Without any optional paper, and for a cancelled student, it is the same.
+    await clearAll();
+    await handIn("mine", "PASSPORT", "TWELFTH_MARKSHEET");
+    await ok(give("mine"));
+    for (const document of ["PASSPORT", "TWELFTH_MARKSHEET", "AADHAAR"] as const) await addPaper("cancelled", document);
+    assert.deepEqual(await shown(), ids("cancelled"));
+    await ok(give("cancelled", { receiptIds: await only("cancelled", "PASSPORT", "TWELFTH_MARKSHEET") }));
+    await inNoList();
+    assert.equal((await row()).handoverComplete, true);
+  });
+
+  await t.test("without both mandatory papers the rest can still go back later", async () => {
+    await clearAll();
+    await handIn("mine", "PASSPORT", "AADHAAR");
+    const passport = (await papers("mine")).find(({ document }) => document === "PASSPORT")!.receiptId;
+    await ok(give("mine", { receiptIds: passport }));
+    assert.deepEqual(await shown("&status=INCOMPLETE"), ids("mine"));
+    await ok(give("mine"));
+    assert.deepEqual([await shown("&status=INCOMPLETE"), (await withUs("mine")).length, (await hardCopyStats()).handedOver], [[], 0, 1]);
   });
 
   await t.test("two people at the same moment: one handover, and the files of the other are removed", async () => {

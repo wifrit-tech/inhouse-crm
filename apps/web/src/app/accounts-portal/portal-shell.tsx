@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CreditCard, Landmark, LayoutDashboard, ListChecks, LogOut, UserCheck, Wallet } from "lucide-react";
@@ -10,9 +10,8 @@ import { Badge } from "@/components/ui/Badge";
 import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
 import { consultancyLinks } from "@/features/consultancy/nav";
-import { handoverLinks } from "@/features/document-handover/nav";
 import { documentLinks } from "@/features/documents/nav";
-import { hardCopyLinks } from "@/features/hard-copies/nav";
+import { PAPERS, paperLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
 
 const items: Array<{ label: string; href: string; icon: typeof Wallet; permission?: string }> = [
@@ -30,11 +29,11 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
   const allowed =
     session?.workspaceType === "INTERNAL" && session.user.role.toUpperCase() === "ACCOUNTS";
   // These open the shared staff pages, and only when an Organization Admin has allowed them.
-  const sharedGroups = [
-    { title: "CRM", links: [...hardCopyLinks({ session }, "/hard-copies"), ...handoverLinks({ session }, "/document-handover")] },
+  const sharedGroups: Array<{ title: string; links: Array<{ label: string; href: string; icon: typeof Wallet; section?: string }> }> = [
     { title: "Accounts – Consultancy", links: consultancyLinks({ session }) },
     { title: "Batch", links: batchLinks({ session }, "/batches") },
     { title: "Documents", links: documentLinks({ session }, "/documents") },
+    { title: PAPERS, links: paperLinks({ session }, "") },
     { title: ADMISSION_CELL, links: admissionCellLinks({ session }, "/admission-cell") },
   ].filter(({ links }) => links.length > 0);
   const title = items.find(({ href }) => href === pathname)?.label ?? "Dashboard";
@@ -84,11 +83,14 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
           {sharedGroups.map(({ title: heading, links }) => (
             <div key={heading} className="space-y-1">
               <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{heading}</p>
-              {links.map(({ label, href, icon: Icon }) => (
-                <Link key={href} href={href} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50">
-                  <Icon className="h-4 w-4 shrink-0 text-slate-400" />
-                  <span>{label}</span>
-                </Link>
+              {links.map(({ label, href, icon: Icon, section }, index) => (
+                <Fragment key={href}>
+                  {section && section !== heading && section !== links[index - 1]?.section && <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-slate-500">{section}</p>}
+                  <Link href={href} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50">
+                    <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{label}</span>
+                  </Link>
+                </Fragment>
               ))}
             </div>
           ))}

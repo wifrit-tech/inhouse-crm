@@ -26,10 +26,24 @@ export interface SavedHandover { handoverId: string; receiptNo: string }
 type Named = Array<{ id: string; name: string }>;
 export interface HandoverReference { branches: Named; racks: Named }
 
+/** All students this person sees, without filters. The days are those the numbers were counted for, in India. */
+export interface HandoverStats {
+  ready: number;
+  /** Those in `ready` whose registration is cancelled. */
+  cancelled: number;
+  incomplete: number;
+  handedOverToday: number;
+  handedOverThisMonth: number;
+  handedOverTotal: number;
+  today: string;
+  monthStart: string;
+}
+
 const BASE = "/api/organization/document-handovers";
 const student = (studentId: string) => `${BASE}/students/${encodeURIComponent(studentId)}`;
 export const handoverApi = {
   withUs: (query: BatchQuery) => apiRequest(BASE, { query }),
+  stats: () => apiRequest(`${BASE}/stats`),
   history: (query: BatchQuery) => apiRequest(`${BASE}/history`, { query }),
   referenceData: () => apiRequest(`${BASE}/reference-data`),
   student: (studentId: string) => apiRequest(student(studentId)),

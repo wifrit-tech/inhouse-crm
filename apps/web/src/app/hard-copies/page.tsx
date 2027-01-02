@@ -1,13 +1,7 @@
-import { Suspense } from "react";
-import { AppShell } from "@/components/layout/AppShell";
-import { HardCopyPage } from "@/features/hard-copies/HardCopyPage";
+import { redirect } from "next/navigation";
 
-export default function HardCopiesPage() {
-  return (
-    <AppShell>
-      <Suspense>
-        <HardCopyPage />
-      </Suspense>
-    </AppShell>
-  );
+/** The pages have their own addresses. This keeps older links and bookmarks working. */
+export default async function HardCopiesRedirect({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
+  const { tab } = await searchParams;
+  redirect(`/hard-copies/${tab === "received" || tab === "report" ? tab : "not-received"}`);
 }

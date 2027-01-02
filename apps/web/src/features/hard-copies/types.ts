@@ -1,4 +1,4 @@
-import type { HardCopyDocument, HardCopyRemoval, HardCopyStatus } from "@crm/shared/hard-copies";
+import type { HardCopyDocument, HardCopyRemoval } from "@crm/shared/hard-copies";
 import type { ConsultancyPerson } from "@/features/consultancy/types";
 import type { BatchQuery } from "@/lib/api";
 import { apiRequest } from "@/lib/api-client";
@@ -13,10 +13,20 @@ export interface HardCopyRow extends ConsultancyPerson {
   documents: Partial<Record<HardCopyDocument, { receivedOn: string; by: string | null }>>;
   received: number;
   lastReceivedOn: string | null;
-  /** The day all documents were handed over, while none is with us. */
+  /** All mandatory documents went back to the student. */
+  handoverComplete: boolean;
+  /** The day of the last handover, when it was complete or no document is with us. */
   handedOverOn: string | null;
 }
-export type TabCounts = Record<HardCopyStatus, number>;
+/** All students this person sees, without filters. */
+export interface HardCopyStats {
+  total: number;
+  received: number;
+  notReceived: number;
+  /** Those in `notReceived` that show "Handed over on". */
+  handedOver: number;
+  cancelled: number;
+}
 
 export interface HardCopyStudent {
   student: { studentId: string; registrationId: string; fullName: string; fatherName: string | null; college: string | null; cancelled: boolean };
@@ -64,6 +74,7 @@ const BASE = "/api/organization/hard-copies";
 const student = (studentId: string) => `${BASE}/students/${encodeURIComponent(studentId)}`;
 export const hardCopiesApi = {
   list: (query: BatchQuery) => apiRequest(BASE, { query }),
+  stats: () => apiRequest(`${BASE}/stats`),
   summary: (query: BatchQuery) => apiRequest(`${BASE}/summary`, { query }),
   referenceData: () => apiRequest(`${BASE}/reference-data`),
   student: (studentId: string) => apiRequest(student(studentId)),

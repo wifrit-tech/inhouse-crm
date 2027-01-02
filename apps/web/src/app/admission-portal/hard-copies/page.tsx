@@ -1,10 +1,7 @@
-import { Suspense } from "react";
-import { HardCopyPage } from "@/features/hard-copies/HardCopyPage";
+import { redirect } from "next/navigation";
 
-export default function AdmissionHardCopiesPage() {
-  return (
-    <Suspense>
-      <HardCopyPage />
-    </Suspense>
-  );
+/** The pages have their own addresses. This keeps older links and bookmarks working. */
+export default async function AdmissionHardCopiesRedirect({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
+  const { tab } = await searchParams;
+  redirect(`/admission-portal/hard-copies/${tab === "received" || tab === "report" ? tab : "not-received"}`);
 }

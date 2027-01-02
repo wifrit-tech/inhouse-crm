@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HARD_COPY_DOCUMENTS } from "@crm/shared";
+import { HARD_COPY_DOCUMENTS, hardCopyProgress, MANDATORY_HARD_COPIES, OPTIONAL_HARD_COPIES } from "@crm/shared";
 import {
   branches,
   call,
@@ -20,6 +20,7 @@ import {
   dayFrom,
   list,
   shown,
+  stats,
   detail,
   receive,
   remove,
@@ -55,6 +56,13 @@ test("a paper waits for every soft copy it needs", () => {
   );
 });
 
+test("only the passport and the 12th marksheet are mandatory", () => {
+  assert.deepEqual([...MANDATORY_HARD_COPIES], ["PASSPORT", "TWELFTH_MARKSHEET"]);
+  assert.deepEqual([...OPTIONAL_HARD_COPIES], ["TEN_MARKSHEET", "AADHAAR", "PASSPORT_SIZE_PHOTO"]);
+  assert.deepEqual(hardCopyProgress(["PASSPORT", ...OPTIONAL_HARD_COPIES]), { mandatory: 1, optional: 3, complete: false });
+  assert.deepEqual(hardCopyProgress(["PASSPORT", "TWELFTH_MARKSHEET"]), { mandatory: 2, optional: 0, complete: true });
+});
+
 test("Hard Copy: receiving and removing", async (t) => {
   await prepareHardCopies(t);
 
@@ -83,7 +91,13 @@ test("Hard Copy: receiving and removing", async (t) => {
           /Label PASSPORT_BACK/,
         );
         assert.equal((await withUs("mine")).length, 0);
+        // An optional paper has the same lock.
+        await softCopy("mine", "PASSPORT_SIZE_PHOTO", state);
+        const photo = (await detail("mine")).documents.find(({ document }: any) => document === "PASSPORT_SIZE_PHOTO");
+        assert.match(photo.blocked, /^Label PASSPORT_SIZE_PHOTO: /, String(state));
+        await refused(receive("mine", ["PASSPORT_SIZE_PHOTO"]), 409, "SOFT_COPY_NOT_VERIFIED");
       }
+      await softCopy("mine", "PASSPORT_SIZE_PHOTO", "VERIFIED");
       // A verified translation, or a verified file that was replaced, is not the document.
       await softCopy("mine", "PASSPORT_BACK", "VERIFIED", {
         kind: "TRANSLATION",
@@ -168,16 +182,10 @@ test("Hard Copy: receiving and removing", async (t) => {
   );
 
   await t.test(
-    "a student moves to Received with the fifth document, and back when one was a mistake",
+    "a student moves to Received with both mandatory documents, and back when one of them was a mistake",
     async () => {
       const tabs = async () => {
-        const { meta } = await list("admin");
-        for (const status of ["NOT_RECEIVED", "RECEIVED", "CANCELLED"])
-          assert.equal(
-            (await list("admin", `&status=${status}`)).meta.total,
-            meta.counts[status],
-            status,
-          );
+        await stats();
         return [
           await shown("admin", "&status=NOT_RECEIVED"),
           await shown("admin", "&status=RECEIVED"),
@@ -186,17 +194,20 @@ test("Hard Copy: receiving and removing", async (t) => {
       assert.deepEqual(await tabs(), [ids("mine", "others", "direct"), []]);
       assert.deepEqual(
         await ok(
-          receive("mine", HARD_COPY_DOCUMENTS.slice(0, 4), {
+          receive("mine", ["TEN_MARKSHEET", "AADHAAR", "PASSPORT"], {
             receivedOn: dayFrom(-3),
           }),
         ),
-        { studentId: students.mine, received: 4, complete: false },
+        { studentId: students.mine, received: 3, complete: false },
       );
       assert.deepEqual(await tabs(), [ids("mine", "others", "direct"), []]);
       assert.equal(
-        (await ok(receive("mine", ["PASSPORT_SIZE_PHOTO"]))).complete,
+        (await ok(receive("mine", ["TWELFTH_MARKSHEET"]))).complete,
         true,
       );
+      assert.deepEqual(await tabs(), [ids("others", "direct"), ids("mine")]);
+      // An optional paper can come later, and taking it away changes no list.
+      await ok(receive("mine", ["PASSPORT_SIZE_PHOTO"]));
       assert.deepEqual(await tabs(), [ids("others", "direct"), ids("mine")]);
 
       const row = (await list("admin", "&status=RECEIVED")).data[0];
@@ -281,6 +292,7 @@ test("Hard Copy: receiving and removing", async (t) => {
         "hard_copy.received",
         "hard_copy.received",
         "hard_copy.received",
+        "hard_copy.received",
         "hard_copy.removed",
       ]);
       assert.ok(
@@ -294,7 +306,7 @@ test("Hard Copy: receiving and removing", async (t) => {
   );
 
   await t.test(
-    "filters, the document-wise counts and the export agree",
+    "filters, the document-wise numbers and the export agree",
     async () => {
       await ok(receive("others", ["AADHAAR"], { receivedOn: dayFrom(-10) }));
       assert.deepEqual(
@@ -342,6 +354,8 @@ test("Hard Copy: receiving and removing", async (t) => {
         "college",
         "rack",
         "received",
+        "mandatory",
+        "optional",
         "lastReceivedOn",
         "phone",
         "nothing",
@@ -381,12 +395,12 @@ test("Hard Copy: receiving and removing", async (t) => {
         await request(
           "admin",
           "GET",
-          `${ROOT}/export?format=csv&status=NOT_RECEIVED&columns=registrationId,received,AADHAAR`,
+          `${ROOT}/export?format=csv&status=NOT_RECEIVED&columns=registrationId,mandatory,optional,AADHAAR`,
         )
       ).text();
-      assert.match(csv, /Student ID.*Received.*Aadhaar/);
+      assert.match(csv, /Student ID.*Mandatory.*Optional.*Aadhaar/);
       assert.ok(
-        csv.includes("1 of 5") &&
+        csv.includes("0 of 2") && csv.includes("1 of 3") &&
           csv.includes(
             `${dayFrom(-10).split("-").reverse().join("-")} (admin)`,
           ) &&
@@ -535,6 +549,7 @@ test("Hard Copy: receiving and removing", async (t) => {
         await shown("admin", "&status=CANCELLED"),
         ids("cancelled"),
       );
+      assert.equal((await stats()).cancelled, 1);
       for (const query of ["", "&status=NOT_RECEIVED", "&status=RECEIVED"])
         assert.ok(
           !(await shown("admin", query)).includes(students.cancelled),
@@ -545,4 +560,16 @@ test("Hard Copy: receiving and removing", async (t) => {
       assert.deepEqual(await shown("admin", "&status=CANCELLED"), []);
     },
   );
+
+  await t.test("every combination of papers is in the right list", async () => {
+    for (let bits = 0; bits < 2 ** HARD_COPY_DOCUMENTS.length; bits += 1) {
+      const documents = HARD_COPY_DOCUMENTS.filter((_, i) => bits & (1 << i));
+      await clear();
+      if (documents.length) await ok(receive("mine", documents));
+      const complete = documents.includes("PASSPORT") && documents.includes("TWELFTH_MARKSHEET");
+      assert.equal((await shown("admin", "&status=RECEIVED")).includes(students.mine), complete, documents.join());
+      assert.equal((await shown("admin", "&status=NOT_RECEIVED")).includes(students.mine), !complete, documents.join());
+    }
+    await clear();
+  });
 });

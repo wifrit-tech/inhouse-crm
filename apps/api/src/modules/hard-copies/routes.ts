@@ -9,7 +9,7 @@ import { exportQuery, listQuery, summaryQuery } from "./filters.js";
 import { receiveHardCopies, receiveSchema, removeHardCopy, removeSchema } from "./receive.js";
 import { exportHardCopies, hardCopySummary } from "./report.js";
 import { getHardCopyStudent } from "./student-detail.js";
-import { countTabs, hardCopyReferenceData, listHardCopies } from "./student-list.js";
+import { hardCopyReferenceData, hardCopyStats, listHardCopies } from "./student-list.js";
 
 /**
  * Hard Copy: the paper documents the office received. Every route also needs leads:read, which `hardCopyUser` checks.
@@ -24,7 +24,15 @@ hardCopyRouter.get(
     const user = await hardCopyUser(req);
     const query = parseQuery(listQuery, req);
     const { rows, total } = await listHardCopies(user, query, { limit: query.pageSize, offset: (query.page - 1) * query.pageSize });
-    sendResponse(res, 200, "Students retrieved.", rows, { ...pageMeta(total, query), counts: await countTabs(user, query) });
+    sendResponse(res, 200, "Students retrieved.", rows, pageMeta(total, query));
+  }),
+);
+
+hardCopyRouter.get(
+  "/stats",
+  withTenant(HARD_COPY_VIEW),
+  asyncRoute(async (req, res) => {
+    sendResponse(res, 200, "Numbers retrieved.", await hardCopyStats(await hardCopyUser(req)));
   }),
 );
 

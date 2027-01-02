@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
 import { deflateSync } from "node:zlib";
@@ -47,6 +48,19 @@ export const png = ({ from = 40, to = 300, width = 400, height = 200, filter = 0
 };
 export const STUDENT_SIGNATURE = png(), PARENT_SIGNATURE = png({ from: 100, to: 350, channels: 3 });
 
+/** The cards, after checking that each number is the total of the list it opens. */
+export const stats = async (who: Who = "admin") => {
+  const numbers = await ok(call(who, "GET", `${ROOT}/stats`));
+  for (const [path, value] of [
+    ["?status=READY", numbers.ready],
+    ["?status=INCOMPLETE", numbers.incomplete],
+    [`/history?from=${numbers.today}&to=${numbers.today}`, numbers.handedOverToday],
+    [`/history?from=${numbers.monthStart}&to=${numbers.today}`, numbers.handedOverThisMonth],
+    ["/history", numbers.handedOverTotal],
+  ] as const)
+    assert.equal((await call(who, "GET", ROOT + path)).json.meta.total, value, `${who} ${path}`);
+  return numbers as Record<"ready" | "cancelled" | "incomplete" | "handedOverToday" | "handedOverThisMonth" | "handedOverTotal", number> & Record<"today" | "monthStart", string>;
+};
 /** The papers in the office as the popup shows them. */
 export const papers = async (student: Student, who: Who = "admin"): Promise<Array<{ receiptId: string; document: HardCopyDocument }>> =>
   (await ok(call(who, "GET", `${ROOT}/students/${students[student]}`))).papers;

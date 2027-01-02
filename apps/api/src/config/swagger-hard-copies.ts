@@ -1,4 +1,4 @@
-import { HARD_COPY_DOCUMENTS, HARD_COPY_STATUSES } from "@crm/shared";
+import { HARD_COPY_DOCUMENTS, HARD_COPY_STATUSES, MANDATORY_HARD_COPIES } from "@crm/shared";
 
 /** API documentation of the Hard Copy page. It is published together with the Documents module. */
 type Json = Record<string, unknown>;
@@ -7,7 +7,7 @@ const query = (name: string, description: string, schema: Json = { type: "string
 const day = { type: "string", format: "date" };
 const FILTERS = [
   query("search", "Lead ID, student ID, student or father's name, or mobile."),
-  query("status", "Tab. CANCELLED: cancelled registrations whose documents are still with us. All active students when left out.", { type: "string", enum: HARD_COPY_STATUSES }),
+  query("status", `RECEIVED: all mandatory documents are with us (${MANDATORY_HARD_COPIES.join(", ")}). NOT_RECEIVED: one of them is missing. CANCELLED: cancelled registrations whose documents are still with us. All active students when left out.`, { type: "string", enum: HARD_COPY_STATUSES }),
   query("branchIds", "Comma-separated branch IDs from the reference data."),
   query("collegeIds", "Comma-separated IDs of colleges the student selected."),
   query("rackIds", "Comma-separated college IDs of the racks the documents lie in."),
@@ -46,7 +46,8 @@ const READ = "hard-copies:read", MANAGE = "hard-copies:read and hard-copies:mana
 const base = "/api/organization/hard-copies";
 
 export const hardCopyPaths: Record<string, Record<string, unknown>> = {
-  [base]: { get: operation("Registered students with their paper documents, and the number of students for each tab", READ, { parameters: [...FILTERS, ...PAGE] }) },
+  [base]: { get: operation("Registered students with their paper documents", READ, { parameters: [...FILTERS, ...PAGE] }) },
+  [`${base}/stats`]: { get: operation("The numbers of the cards: total, received, notReceived, handedOver and cancelled. Each is the total of its list", READ) },
   [`${base}/summary`]: { get: operation("How many students handed in each document", READ, { parameters: FILTERS }) },
   [`${base}/reference-data`]: { get: operation("Branches, colleges and racks for the filters", READ) },
   [`${base}/export`]: {

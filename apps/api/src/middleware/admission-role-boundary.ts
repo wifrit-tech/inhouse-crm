@@ -65,7 +65,7 @@ const isAdmissionCellApiAllowed = (method: string, path: string) =>
  */
 const isAdmissionHardCopyApiAllowed = (method: string, path: string) => {
   const base = "/api/organization/hard-copies";
-  if (method === "GET") return [base, `${base}/summary`, `${base}/reference-data`, `${base}/export`].includes(path)
+  if (method === "GET") return [base, `${base}/stats`, `${base}/summary`, `${base}/reference-data`, `${base}/export`].includes(path)
     || /^\/api\/organization\/hard-copies\/students\/[^/]+$/.test(path);
   return method === "POST" && /^\/api\/organization\/hard-copies\/students\/[^/]+\/(receive|remove)$/.test(path);
 };
@@ -74,7 +74,7 @@ const isAdmissionHardCopyApiAllowed = (method: string, path: string) => {
 const isAdmissionHandoverApiAllowed = (method: string, path: string) => {
   const base = "/api/organization/document-handovers";
   const isStudent = /^\/api\/organization\/document-handovers\/students\/[^/]+$/.test(path);
-  if (method === "GET") return isStudent || [base, `${base}/history`, `${base}/reference-data`].includes(path)
+  if (method === "GET") return isStudent || [base, `${base}/stats`, `${base}/history`, `${base}/reference-data`].includes(path)
     || /^\/api\/organization\/document-handovers\/[^/]+\/receipt$/.test(path);
   return method === "POST" && isStudent;
 };

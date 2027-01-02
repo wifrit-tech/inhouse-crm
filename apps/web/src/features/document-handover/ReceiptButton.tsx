@@ -9,7 +9,7 @@ import { saveBlob } from "@/lib/api-client";
 import { handoverApi, type SavedHandover } from "./types";
 
 /** Downloads the signed receipt. */
-export function ReceiptButton({ handover, label = "Receipt", size = "sm" }: { handover: SavedHandover; label?: string; size?: ButtonSize }) {
+export function ReceiptButton({ handover, label = "Receipt", size = "sm", className }: { handover: SavedHandover; label?: string; size?: ButtonSize; className?: string }) {
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const download = async () => {
@@ -22,5 +22,5 @@ export function ReceiptButton({ handover, label = "Receipt", size = "sm" }: { ha
       setLoading(false);
     }
   };
-  return <Button size={size} variant="soft" loading={loading} icon={<Download className="h-3.5 w-3.5" />} aria-label={`Receipt ${handover.receiptNo}`} onClick={() => void download()}>{label}</Button>;
+  return <Button size={size} variant="soft" className={className} loading={loading} icon={<Download className="h-3.5 w-3.5" />} aria-label={`Receipt ${handover.receiptNo}`} onClick={() => void download()}>{label}</Button>;
 }

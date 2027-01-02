@@ -1,13 +1,7 @@
-import { Suspense } from "react";
-import { AppShell } from "@/components/layout/AppShell";
-import { HandoverPage } from "@/features/document-handover/HandoverPage";
+import { redirect } from "next/navigation";
 
-export default function DocumentHandoverPage() {
-  return (
-    <AppShell>
-      <Suspense>
-        <HandoverPage />
-      </Suspense>
-    </AppShell>
-  );
+/** The pages have their own addresses. This keeps older links and bookmarks working. */
+export default async function DocumentHandoverRedirect({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
+  const { tab } = await searchParams;
+  redirect(`/document-handover/${tab === "history" ? "history" : "give"}`);
 }

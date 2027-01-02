@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   HARD_COPY_DOCUMENTS,
   HARD_COPY_LABELS,
+  hardCopyProgress,
   istDay,
   type HardCopyDocument,
   type HardCopyRemoval,
@@ -171,11 +172,11 @@ export const receiveHardCopies = (
         to: rackCollegeId,
       });
     }
-    const received = withUs.length + documents.length;
+    const received = [...withUs.map(({ document }) => document), ...documents];
     return {
       studentId,
-      received,
-      complete: received === HARD_COPY_DOCUMENTS.length,
+      received: received.length,
+      complete: hardCopyProgress(received).complete,
     };
   });
 

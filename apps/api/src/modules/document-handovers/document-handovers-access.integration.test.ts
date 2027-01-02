@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOCUMENT_HANDOVER_PERMISSIONS } from "@crm/shared";
 import { call, ids, inOrg, orgA, request, students, users, type Who } from "../consultancy/consultancy-test-setup.js";
-import { ALL as HARD_COPY, LEADS, ok, setPermissions, type Student } from "../hard-copies/hard-copies-test-setup.js";
+import { ALL as HARD_COPY, LEADS, ok, setPermissions, stats as hardCopyStats, type Student } from "../hard-copies/hard-copies-test-setup.js";
 import { useFakeCloudinary } from "../student/cloudinary-test-fake.js";
 import { documentHandoverRouter } from "./routes.js";
-import { ALL, form, give, handIn, MANAGE, papers, prepareHandovers, receipt, ROOT, VIEW } from "./handover-test-setup.js";
+import { ALL, form, give, handIn, MANAGE, papers, prepareHandovers, receipt, ROOT, stats, VIEW } from "./handover-test-setup.js";
 
 const ROUTES: Record<string, string[]> = {
   "GET /": [LEADS, VIEW],
+  "GET /stats": [LEADS, VIEW],
   "GET /history": [LEADS, VIEW],
   "GET /reference-data": [LEADS, VIEW],
   "GET /students/:studentId": [LEADS, VIEW],
@@ -19,8 +20,8 @@ const ROUTES: Record<string, string[]> = {
 test("Document Handover: who may see and do what", async (t) => {
   await prepareHandovers(t);
   const storage = useFakeCloudinary(t);
-  await handIn("mine", "PASSPORT");
-  await handIn("others", "PASSPORT");
+  await handIn("mine", "PASSPORT", "TWELFTH_MARKSHEET");
+  await handIn("others", "PASSPORT", "TWELFTH_MARKSHEET");
   /** Without a form nothing changes, so a route that lets the person in answers 200, 400 or 404. */
   const opened = async (who: Who, headers = {}) => {
     const statuses = await Promise.all(Object.keys(ROUTES).map(async (route) => {
@@ -55,6 +56,7 @@ test("Document Handover: who may see and do what", async (t) => {
     assert.deepEqual(await opened("student"), []);
     await setPermissions("student");
     assert.deepEqual(await shown("foreignAdmin"), []);
+    assert.deepEqual([(await stats("foreignAdmin")).ready, (await hardCopyStats("foreignAdmin")).total], [0, 0]);
     assert.equal((await call("foreignAdmin", "GET", `${ROOT}/students/${students.mine}`)).status, 404);
     assert.equal((await give("mine", {}, "foreignAdmin")).status, 404);
   });
@@ -63,13 +65,18 @@ test("Document Handover: who may see and do what", async (t) => {
     await setPermissions("counsellor", ...ALL);
     await setPermissions("otherCounsellor", LEADS, VIEW);
     assert.deepEqual(await shown("counsellor"), ids("mine"));
+    assert.deepEqual([(await stats("counsellor")).ready, (await stats()).ready], [1, 2]);
+    await setPermissions("counsellor", ...HARD_COPY);
+    assert.deepEqual([(await hardCopyStats("counsellor")).total, (await hardCopyStats()).total], [1, 3]);
+    await setPermissions("counsellor", ...ALL);
     assert.equal((await give("others", {}, "counsellor")).status, 404);
     assert.equal((await call("otherCounsellor", "POST", `${ROOT}/students/${students.others}`, await form("others"))).status, 403, "read only");
     assert.equal(storage.files.size, 0);
-    assert.equal((await papers("others")).length, 1);
+    assert.equal((await papers("others")).length, 2);
 
     const { handoverId } = await ok(give("mine", {}, "counsellor"));
     const sees = async (who: Who, ...names: Student[]) => {
+      assert.equal((await stats(who)).handedOverTotal, names.length, who);
       assert.deepEqual(await shown(who, "/history"), ids(...names), who);
       assert.equal((await receipt(handoverId, who)).status, names.length ? 200 : 404, who);
     };

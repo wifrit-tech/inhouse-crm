@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { HARD_COPY_DOCUMENTS, HARD_COPY_LABELS, HARD_COPY_REMOVAL_LABELS, type HardCopyDocument } from "@crm/shared/hard-copies";
+import { HARD_COPY_LABELS, HARD_COPY_REMOVAL_LABELS, hardCopyProgress, MANDATORY_HARD_COPIES, OPTIONAL_HARD_COPIES, type HardCopyDocument } from "@crm/shared/hard-copies";
 import { istDay } from "@crm/shared/ist";
 import { useAuth } from "@/components/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
@@ -13,10 +13,15 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { calendarDay, errorText, momentDay } from "@/features/batches/types";
 import { LoadError } from "@/features/documents/LoadError";
 import { useDocumentData } from "@/features/documents/useDocumentData";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, unwrapData } from "@/lib/api-client";
 import { canUseHardCopies } from "@/lib/nav-access";
 import { RemoveForm } from "./RemoveForm";
 import { hardCopiesApi, type HardCopyStudent } from "./types";
+
+const GROUPS = [
+  { title: "Mandatory", note: "needed for Received", documents: MANDATORY_HARD_COPIES, tone: "amber" },
+  { title: "Optional", note: "can be added any time", documents: OPTIONAL_HARD_COPIES, tone: "slate" },
+] as const;
 
 function Detail({ label, value }: { label: string; value: string | null }) {
   return (
@@ -58,8 +63,9 @@ export function ReceiveModal({ studentId, name, onClose, onChanged }: { studentI
     if (rackError || (documents.length && dateError)) return;
     setSaving(true);
     try {
-      await hardCopiesApi.receive(studentId, { ...(documents.length ? { receivedOn: date } : {}), rackCollegeId: rack || null, documents });
-      toast.success(documents.length ? `${documents.length} ${documents.length === 1 ? "document" : "documents"} received` : "Rack changed");
+      const wasComplete = hardCopyProgress(data!.documents.filter((item) => item.received).map(({ document }) => document)).complete;
+      const { complete } = unwrapData<{ complete: boolean }>(await hardCopiesApi.receive(studentId, { ...(documents.length ? { receivedOn: date } : {}), rackCollegeId: rack || null, documents }));
+      toast.success(documents.length ? `${documents.length} ${documents.length === 1 ? "document" : "documents"} received` : "Rack changed", complete && !wasComplete ? "Both mandatory documents are with us. The student is now in Received." : undefined);
       onChanged();
       onClose();
     } catch (failure) {
@@ -121,50 +127,61 @@ export function ReceiveModal({ studentId, name, onClose, onChanged }: { studentI
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">The documents are in the rack of {current.name}, which is not a selected college any more.{editable && " Choose the new rack and save."}</p>
           )}
 
-          <ul className="divide-y divide-borderline rounded-lg border border-borderline">
-            {data.documents.map(({ document, blocked, received }) => {
-              const label = HARD_COPY_LABELS[document], id = `hard-copy-${document}`;
-              return (
-                <li key={document} className="p-3">
-                  <div className="flex items-start gap-3">
-                    <input
-                      id={id}
-                      type="checkbox"
-                      checked={Boolean(received) || documents.includes(document)}
-                      disabled={!editable || saving || Boolean(received) || Boolean(blocked)}
-                      onChange={(event) => setTicked((items) => (event.target.checked ? [...items, document] : items.filter((item) => item !== document)))}
-                      aria-describedby={`${id}-note`}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand/25 disabled:opacity-50"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <label htmlFor={id} className="text-sm font-medium text-ink">{label}</label>
-                      <p id={`${id}-note`} className="mt-0.5 text-xs text-ink-muted">
-                        {received ? `Received on ${calendarDay(received.receivedOn)} by ${received.by}` : blocked ? `Soft copy not verified. ${blocked}` : "Soft copy verified"}
-                      </p>
-                    </div>
-                    {received ? (
-                      canManage && removing !== document ? (
-                        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${label}`} onClick={() => setRemoving(document)}>Remove</Button>
-                      ) : <Badge tone="emerald">Received</Badge>
-                    ) : blocked && <Badge>Locked</Badge>}
-                  </div>
-                  {removing === document && received && (
-                    <RemoveForm
-                      studentId={studentId}
-                      document={document}
-                      onSaving={setSaving}
-                      onCancel={() => setRemoving(null)}
-                      onRemoved={() => {
-                        setRemoving(null);
-                        refresh();
-                      }}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <p className="text-xs text-ink-muted">A student moves to Received when all {HARD_COPY_DOCUMENTS.length} documents are marked. Remove is only for a mark made by mistake. To return documents, use Document Handover.</p>
+          {GROUPS.map((group) => {
+            const received = data.documents.filter((item) => item.received && group.documents.includes(item.document)).length;
+            return (
+              <section key={group.title} aria-label={group.title}>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-ink">{group.title} <span className="font-normal text-ink-muted">{group.note}</span></h3>
+                  <Badge tone={received === group.documents.length ? "emerald" : group.tone}>{received}/{group.documents.length} received</Badge>
+                </div>
+              <ul className="divide-y divide-borderline rounded-lg border border-borderline">
+                {data.documents.filter(({ document }) => group.documents.includes(document)).map(({ document, blocked, received }) => {
+                  const label = HARD_COPY_LABELS[document], id = `hard-copy-${document}`;
+                  return (
+                    <li key={document} className="p-3">
+                      <div className="flex items-start gap-3">
+                        <input
+                          id={id}
+                          type="checkbox"
+                          checked={Boolean(received) || documents.includes(document)}
+                          disabled={!editable || saving || Boolean(received) || Boolean(blocked)}
+                          onChange={(event) => setTicked((items) => (event.target.checked ? [...items, document] : items.filter((item) => item !== document)))}
+                          aria-describedby={`${id}-note`}
+                          className="mt-0.5 h-5 w-5 rounded border-slate-300 text-brand focus:ring-brand/25 disabled:opacity-50"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <label htmlFor={id} className="text-sm font-medium text-ink">{label}</label>
+                          <p id={`${id}-note`} className="mt-0.5 text-xs text-ink-muted">
+                            {received ? `Received on ${calendarDay(received.receivedOn)} by ${received.by}` : blocked ? `Soft copy not verified. ${blocked}` : "Soft copy verified"}
+                          </p>
+                        </div>
+                        {received ? (
+                          canManage && removing !== document ? (
+                            <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${label}`} onClick={() => setRemoving(document)}>Remove</Button>
+                          ) : <Badge tone="emerald">Received</Badge>
+                        ) : blocked && <Badge>Locked</Badge>}
+                      </div>
+                      {removing === document && received && (
+                        <RemoveForm
+                          studentId={studentId}
+                          document={document}
+                          onSaving={setSaving}
+                          onCancel={() => setRemoving(null)}
+                          onRemoved={() => {
+                            setRemoving(null);
+                            refresh();
+                          }}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              </section>
+            );
+          })}
+          <p className="text-xs text-ink-muted">A student moves to Received when both mandatory documents are marked. Remove is only for a mark made by mistake. To return documents, use Document Handover.</p>
 
           {data.history.length > 0 && (
             <section>

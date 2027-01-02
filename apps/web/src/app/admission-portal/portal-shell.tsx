@@ -8,12 +8,13 @@ import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
-import { handoverLinks } from "@/features/document-handover/nav";
 import { documentLinks } from "@/features/documents/nav";
-import { hardCopyLinks } from "@/features/hard-copies/nav";
+import { PAPERS, paperLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
 
-const portalItems = [
+interface PortalLink { label: string; href: string; icon: typeof Users; section?: string; title?: string }
+
+const portalItems: PortalLink[] = [
   { label: "Dashboard", href: "/admission-portal", icon: LayoutDashboard },
   { label: "Applications", href: "/admission-portal/applications", icon: FileText },
   { label: "Agent Students", href: "/admission-portal/agent-students", icon: Users },
@@ -25,13 +26,17 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const router = useRouter();
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
-  // The CRM, Admission Cell, Batch and Documents links appear only when an Organization Admin has allowed them.
-  const crmItems = [...hardCopyLinks({ session }, "/admission-portal/hard-copies"), ...handoverLinks({ session }, "/admission-portal/document-handover")];
-  const cellItems = admissionCellLinks({ session }, "/admission-portal/admission-cell");
-  const batchItems = batchLinks({ session }, "/admission-portal/batches");
-  const documentItems = documentLinks({ session }, "/admission-portal/documents");
-  const items = [...portalItems.slice(0, -1), ...crmItems, ...cellItems, ...batchItems, ...documentItems, ...portalItems.slice(-1)];
-  const title = items.find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href))?.label ?? "Dashboard";
+  // These groups appear only when an Organization Admin has allowed them.
+  const groups: Array<{ heading?: string; links: PortalLink[] }> = [
+    { links: portalItems.slice(0, -1) },
+    { heading: ADMISSION_CELL, links: admissionCellLinks({ session }, "/admission-portal/admission-cell") },
+    { heading: "Batch", links: batchLinks({ session }, "/admission-portal/batches") },
+    { heading: "Documents", links: documentLinks({ session }, "/admission-portal/documents") },
+    { heading: PAPERS, links: paperLinks({ session }, "/admission-portal") },
+    { links: portalItems.slice(-1) },
+  ];
+  const open = groups.flatMap(({ links }) => links).find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href));
+  const title = open?.title ?? open?.label ?? "Dashboard";
 
   useEffect(() => {
     if (loading) return;
@@ -48,18 +53,18 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
           <GraduationCap className="h-7 w-7 text-brand" />
           <span className="text-lg font-semibold tracking-tight text-ink">EduFlow CRM</span>
         </div>
-        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col lg:gap-1 lg:overflow-visible lg:py-6">
-          {items.map(({ label, href, icon: Icon }) => {
+        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col lg:gap-1 lg:overflow-y-auto lg:overflow-x-hidden lg:py-6">
+          {groups.flatMap(({ heading, links }) => links.map(({ label, title: fullLabel, href, icon: Icon, section }, index) => {
             const active = href === "/admission-portal" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
             return <Fragment key={href}>
-              {href === crmItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">CRM</p>}
-              {href === cellItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">{ADMISSION_CELL}</p>}
-              {href === batchItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Batch</p>}
-              {href === documentItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Documents</p>}
-              <Link href={href} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
-              <Icon className="h-4 w-4" /><span>{label}</span>
+              {heading && index === 0 && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">{heading}</p>}
+              {section && section !== heading && section !== links[index - 1]?.section && <p className="hidden px-3 pb-1 pt-1.5 text-xs font-medium text-ink-secondary lg:block">{section}</p>}
+              <Link href={href} aria-current={active ? "page" : undefined} className={cn("flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors", active ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink")}>
+              <Icon className="h-4 w-4 shrink-0" />
+              {/* A phone has no headings, so the link names its page in full there. */}
+              {fullLabel ? <><span className="lg:hidden">{fullLabel}</span><span className="hidden lg:inline">{label}</span></> : <span>{label}</span>}
             </Link></Fragment>;
-          })}
+          }))}
         </nav>
         <button onClick={logout} className="flex shrink-0 items-center gap-3 border-t border-borderline px-5 py-4 text-sm text-ink-secondary hover:text-ink"><LogOut className="h-4 w-4" />Log Out</button>
       </aside>

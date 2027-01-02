@@ -31,6 +31,7 @@ export type Student = keyof typeof students;
 /** Every route, with all the permissions it needs. */
 export const ROUTES: Record<string, string[]> = {
   "GET /": [LEADS, VIEW],
+  "GET /stats": [LEADS, VIEW],
   "GET /summary": [LEADS, VIEW],
   "GET /reference-data": [LEADS, VIEW],
   "GET /export": [LEADS, VIEW, EXPORT],
@@ -101,6 +102,19 @@ export const list = async (who: Who, query = "") => {
 };
 export const shown = async (who: Who, query = "") =>
   (await list(who, query)).data.map(({ studentId }) => studentId).sort();
+/** The cards, after checking that each number is the total of its list. */
+export const stats = async (who: Who = "admin") => {
+  const numbers = await ok(call(who, "GET", `${ROOT}/stats`));
+  for (const [query, value] of [
+    ["", numbers.total],
+    ["&status=RECEIVED", numbers.received],
+    ["&status=NOT_RECEIVED", numbers.notReceived],
+    ["&status=CANCELLED", numbers.cancelled],
+  ] as const)
+    assert.equal((await list(who, query)).meta.total, value, `${who} ${query}`);
+  assert.equal(numbers.received + numbers.notReceived, numbers.total);
+  return numbers as Record<"total" | "received" | "notReceived" | "handedOver" | "cancelled", number>;
+};
 export const detail = async (student: Student, who: Who = "admin") => {
   const { status, json } = await call(
     who,

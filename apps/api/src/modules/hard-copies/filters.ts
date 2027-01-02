@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   HARD_COPY_DOCUMENTS,
+  MANDATORY_HARD_COPIES,
+  OPTIONAL_HARD_COPIES,
   HARD_COPY_STATUSES,
   type HardCopyDocument,
   type HardCopyStatus,
@@ -54,6 +56,19 @@ export const RECEIVED_COUNT = countWithUs();
 const isDocument = (documents: readonly HardCopyDocument[]) =>
   Prisma.sql`h."document" IN (${Prisma.join(documents.map((document) => Prisma.sql`${document}::"HardCopyDocument"`))})`;
 
+export const MANDATORY_COUNT = countWithUs([isDocument(MANDATORY_HARD_COPIES)]);
+export const OPTIONAL_COUNT = countWithUs([isDocument(OPTIONAL_HARD_COPIES)]);
+/** All mandatory papers are with us: the SQL form of `complete` in `hardCopyProgress`. */
+export const IS_COMPLETE = Prisma.sql`${MANDATORY_COUNT} = ${MANDATORY_HARD_COPIES.length}::int`;
+
+/**
+ * One handover gave all mandatory papers back, and none of them came in again. The student is then complete, whatever
+ * optional paper is still with us.
+ */
+export const HANDOVER_COMPLETE = Prisma.sql`(${MANDATORY_COUNT} = 0 AND EXISTS (SELECT 1 FROM "HardCopyReceipt" h
+  WHERE h."organizationId" = s."organizationId" AND h."studentId" = s."id" AND h."handoverId" IS NOT NULL AND ${isDocument(MANDATORY_HARD_COPIES)}
+  GROUP BY h."handoverId" HAVING count(DISTINCT h."document") = ${MANDATORY_HARD_COPIES.length}::int))`;
+
 /** Everything that depends on the papers. Nothing is stored about the tabs, so a student is always in the right one. */
 const paperConditions = (
   { documents, rackIds, from, to }: HardCopyFilters,
@@ -72,12 +87,8 @@ const paperConditions = (
     status === "CANCELLED"
       ? Prisma.sql`s."cancelledAt" IS NOT NULL AND ${RECEIVED_COUNT} > 0`
       : Prisma.sql`s."cancelledAt" IS NULL`,
-    ...(status === "RECEIVED"
-      ? [Prisma.sql`${RECEIVED_COUNT} = ${HARD_COPY_DOCUMENTS.length}::int`]
-      : []),
-    ...(status === "NOT_RECEIVED"
-      ? [Prisma.sql`${RECEIVED_COUNT} < ${HARD_COPY_DOCUMENTS.length}::int`]
-      : []),
+    ...(status === "RECEIVED" ? [IS_COMPLETE] : []),
+    ...(status === "NOT_RECEIVED" ? [Prisma.sql`NOT (${IS_COMPLETE})`] : []),
     ...(missing
       ? [
           Prisma.sql`${countWithUs([isDocument(missing)])} < ${new Set(missing).size}::int`,
@@ -103,6 +114,6 @@ export const registeredStudents = (
 export const hardCopyWhere = (user: HardCopyUser, filters: HardCopyFilters) =>
   registeredStudents(user, filters, paperConditions(filters, filters.status));
 
-/** For counting several tabs at once. */
-export const inTab = (filters: HardCopyFilters, status: HardCopyStatus) =>
-  Prisma.sql`(${Prisma.join(paperConditions(filters, status), " AND ")})`;
+/** The condition of a list without other filters, for counting several lists at once. Without a status: all active students. */
+export const inTab = (status?: HardCopyStatus) =>
+  Prisma.sql`(${Prisma.join(paperConditions({ order: "asc" }, status), " AND ")})`;

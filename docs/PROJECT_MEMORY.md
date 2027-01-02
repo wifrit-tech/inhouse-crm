@@ -85,16 +85,19 @@
 - Visa / Apostille is not built. Do not guess its pages; the owner will send screenshots.
 
 ## Hard Copy (since 2027-01-02)
-- INTERNAL only, in `apps/api/src/modules/hard-copies`, under CRM in the menus. See `docs/features/hard-copies.md`.
+- INTERNAL only, in `apps/api/src/modules/hard-copies`, under "Documents Hard Copy" in the menus. See `docs/features/hard-copies.md`.
 - `hardCopyUser()` in `access.ts` is the check of every route: `leads:read` and `hard-copies:read`, plus `manage` or `export`, for everybody, the Admin too. Never let a role name open it. A new route also goes into `admission-role-boundary.ts`.
 - Who sees which student is the CRM rule, `leadReach` in `leads/visibility.ts`. `leadScopeWhere` uses the same function, and `withinReach` is its SQL form for this page. Change the rule only in `leadReach`.
+- Only the Passport and the 12th Marksheet are mandatory (`MANDATORY_HARD_COPIES` in `packages/shared/src/hard-copies.ts`, since 2027-01-02). They alone decide Received, Not Received and who is ready for Document Handover. Use `hardCopyProgress` in code and `IS_COMPLETE` in SQL, never a count of documents.
+- The cards of Hard Copy and Document Handover must use the same conditions as the lists they open (`inTab`, `hasPapers`, `handedOverBetween`). `paperLinks` in `apps/web/src/features/hard-copies/nav.ts` has the links for all three sidebars.
 - A document needs every soft copy in `HARD_COPY_SOFT_COPIES` (`packages/shared/src/hard-copies.ts`) to be `VERIFIED`. `HardCopyReceipt` has one active row per student and document; a removed mark keeps its row as history, and the app has no right to delete rows.
 - `20270102120000_hard_copies` was applied to `crm_permissions_test` on 2027-01-02, with the grant for `test` from `docs/features/hard-copies.md`. It was applied to local `crm_dev` the same day, not to the live database. Apply it with the code, or the page does not work.
 
 ## Document Handover (since 2027-01-02)
-- INTERNAL only, in `apps/api/src/modules/document-handovers`, under CRM in the menus. See `docs/features/document-handover.md`. It is the only way to return a paper: the Hard Copy page removes only mistakes.
+- INTERNAL only, in `apps/api/src/modules/document-handovers`, under "Documents Hard Copy" in the menus. See `docs/features/document-handover.md`. It is the only way to return a paper: the Hard Copy page removes only mistakes.
 - `handoverUser()` is the check of every route: `leads:read` and `document-handovers:read`, plus `manage`. Students follow the CRM rule, through `withinReach`. A new route also goes into `admission-role-boundary.ts`.
 - `takeMarksAway` in `hard-copies/receive.ts` is the only code that takes marks away, always after `lockStudent`. The check `HardCopyReceipt_handover_check` ties `RETURNED` to a `handoverId`. It is `NOT VALID` on purpose, because older returned rows have no handover.
+- Optional papers never hold up a handover: after one handover of both mandatory papers the student is complete (`HANDOVER_COMPLETE` in `hard-copies/filters.ts`), even when an optional paper stayed with us. That paper keeps its active mark and is in the audit log as `stillWithUs`. Do not list it as pending.
 - A `DocumentHandover` is never changed or deleted: `crm_app` has only SELECT and INSERT, and a restrictive policy locks its `HardCopyReceipt` rows. An update of such a row changes 0 rows without an error.
 - Signatures are in the student's Cloudinary folder with a SHA-256 hash in the database. Never send their location to the browser, and never show one whose hash does not match.
 - `20270102180000_document_handovers` was applied to `crm_permissions_test` (with the grant for `test`) and local `crm_dev` on 2027-01-02, not to the live database. Apply it together with the code: the earlier code cannot mark a paper as returned after it.

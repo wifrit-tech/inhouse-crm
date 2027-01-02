@@ -9,6 +9,7 @@ import { readHandoverForm } from "./form.js";
 import { historyQuery, listHandovers, listStudentsWithPapers, withUsQuery } from "./list.js";
 import { createReceipt } from "./receipt-pdf.js";
 import { handOver } from "./save.js";
+import { handoverStats } from "./stats.js";
 import { getHandoverStudent } from "./student.js";
 
 /**
@@ -27,6 +28,14 @@ documentHandoverRouter.get(
     const query = parseQuery(withUsQuery, req);
     const { rows, total } = await listStudentsWithPapers(user, query, slice(query));
     sendResponse(res, 200, "Students retrieved.", rows, pageMeta(total, query));
+  }),
+);
+
+documentHandoverRouter.get(
+  "/stats",
+  withTenant(HANDOVER_VIEW),
+  asyncRoute(async (req, res) => {
+    sendResponse(res, 200, "Numbers retrieved.", await handoverStats(await handoverUser(req)));
   }),
 );
 

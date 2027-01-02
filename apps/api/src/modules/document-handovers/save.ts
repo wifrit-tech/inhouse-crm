@@ -1,9 +1,10 @@
 import { createHash, randomInt } from "node:crypto";
-import { istDay } from "@crm/shared";
+import { canHandOver, istDay } from "@crm/shared";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import type { HardCopyUser } from "../hard-copies/access.js";
+import { HANDOVER_COMPLETE } from "../hard-copies/filters.js";
 import { lockStudent, takeMarksAway } from "../hard-copies/receive.js";
 import { findStudent } from "../hard-copies/student-detail.js";
 import { removeStoredFile, storeStudentFile } from "../student/stored-file.js";
@@ -23,7 +24,7 @@ const findSaved = (tx: Tx, organizationId: string, requestId: string) =>
 const shown = ({ id, receiptNo, studentId }: { id: string; receiptNo: string; studentId: string }) => ({ handoverId: id, receiptNo, studentId });
 
 /**
- * Gives every paper of a student back: the handover, both signatures, the returned marks and the audit log, or none of them.
+ * Gives the chosen papers of a student back: the handover, both signatures, the returned marks and the audit log, or none of them.
  * The signatures are uploaded before the transaction because that can be slow, and removed again when nothing was saved.
  */
 export const handOver = async (user: HardCopyUser, studentId: string, form: HandoverForm) => {
@@ -34,15 +35,21 @@ export const handOver = async (user: HardCopyUser, studentId: string, form: Hand
     const saved = await findSaved(tx, organizationId, form.requestId);
     if (saved) {
       if (saved.studentId !== studentId) throw new ApiError(400, "VALIDATION_ERROR", "The form could not be read. Refresh the page and try again.");
-      return { saved, student, papers: [] };
+      return { saved, student, papers: [], left: [] };
     }
     const papers = await readPapers(tx, organizationId, studentId);
+    const [complete] = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Student" s WHERE s."id" = ${studentId} AND s."organizationId" = ${organizationId} AND ${HANDOVER_COMPLETE}`;
+    if (complete) throw new ApiError(409, "ALREADY_HANDED_OVER", "The handover of this student is already complete. See the Handover History.");
     if (!papers.length)
       throw new ApiError(409, "ALREADY_HANDED_OVER", "No document of this student is with us any more. Somebody else may have handed them over. Check the Handover History.");
     // Both people signed for exactly these papers.
-    if (papers.length !== form.receiptIds.length || papers.some(({ id }) => !form.receiptIds.includes(id)))
+    const chosen = papers.filter(({ id }) => form.receiptIds.includes(id));
+    if (chosen.length !== new Set(form.receiptIds).size)
       throw new ApiError(409, "DOCUMENTS_CHANGED", "The documents of this student have changed. Nothing was saved. Check the list and let both people sign again.");
-    return { saved: null, student, papers };
+    const documents = (items: typeof papers) => items.map(({ document }) => document);
+    if (!canHandOver(documents(papers), documents(chosen)))
+      throw new ApiError(409, "MANDATORY_NOT_CHOSEN", "The Passport and the 12th Marksheet that are with us must be given back. Nothing was saved. Tick them and let both people sign again.");
+    return { saved: null, student, papers: chosen, left: documents(papers.filter((paper) => !chosen.includes(paper))) };
   };
 
   const earlier = await tenantTransaction(organizationId, check);
@@ -64,7 +71,7 @@ export const handOver = async (user: HardCopyUser, studentId: string, form: Hand
       // Two people cannot hand over at once: the second one waits here, and then finds no papers.
       await findStudent(tx, user, studentId);
       await lockStudent(tx, organizationId, studentId);
-      const { saved, student, papers } = await check(tx);
+      const { saved, student, papers, left } = await check(tx);
       if (saved) return { handover: saved, isNew: false };
       const staff = await tx.user.findFirstOrThrow({ where: { id: userId, organizationId }, select: { name: true } });
       const receiptNo = newReceiptNo();
@@ -103,7 +110,7 @@ export const handOver = async (user: HardCopyUser, studentId: string, form: Hand
           action: "hard_copy.handed_over",
           recordType: "Student",
           recordId: studentId,
-          metadata: { handoverId: created.id, receiptNo, documents: papers.map(({ document }) => document) },
+          metadata: { handoverId: created.id, receiptNo, documents: papers.map(({ document }) => document), ...(left.length ? { stillWithUs: left } : {}) },
         },
       });
       return { handover: created, isNew: true };

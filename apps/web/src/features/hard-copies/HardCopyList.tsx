@@ -1,35 +1,35 @@
 "use client";
 
 import React, { useState } from "react";
-import { HARD_COPY_DOCUMENTS, HARD_COPY_LABELS, type HardCopyDocument, type HardCopyStatus } from "@crm/shared/hard-copies";
+import Link from "next/link";
+import { HARD_COPY_DOCUMENTS, HARD_COPY_LABELS, hardCopyProgress, type HardCopyDocument, type HardCopyStatus } from "@crm/shared/hard-copies";
 import { useAuth } from "@/components/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
-import { DataTable } from "@/components/ui/DataTable";
+import { Button } from "@/components/ui/Button";
 import { Pagination } from "@/components/ui/Pagination";
 import { BatchTableToolbar, type BatchColumn } from "@/features/batches/BatchTableToolbar";
 import { numberColumn } from "@/features/batches/columns";
 import type { useBatchList } from "@/features/batches/hooks";
 import { calendarDay } from "@/features/batches/types";
 import { personColumns, text } from "@/features/consultancy/columns";
-import { emptyText } from "@/features/documents/useDocumentList";
 import type { BatchQuery } from "@/lib/api";
-import { cn } from "@/lib/cn";
 import { canUseHardCopies } from "@/lib/nav-access";
-import { ActionsMenu } from "./ActionsMenu";
+import { PaperProgress, papersOf } from "./PaperProgress";
+import { CardTitle, ResponsiveList } from "./ResponsiveList";
 import { hardCopiesApi, type HardCopyRow } from "./types";
 
-const TOTAL = HARD_COPY_DOCUMENTS.length;
-
-function Progress({ row }: { row: HardCopyRow }) {
-  const missing = HARD_COPY_DOCUMENTS.filter((document) => !row.documents[document]).map((document) => HARD_COPY_LABELS[document]);
-  return (
-    <div className="min-w-32">
-      <Badge tone={row.received >= TOTAL ? "emerald" : row.received ? "amber" : "slate"}>{row.received}/{TOTAL}</Badge>
-      {row.handedOverOn && <p className="mt-1 text-xs text-emerald-700">Handed over on {calendarDay(row.handedOverOn)}</p>}
-      {missing.length > 0 && missing.length < TOTAL && <p className="mt-1 text-xs text-ink-muted">Missing: {missing.join(", ")}</p>}
-    </div>
-  );
-}
+/** The mandatory and optional documents, and the day they went back to the student. */
+const Progress = ({ row }: { row: HardCopyRow }) => (
+  <PaperProgress withUs={papersOf(row.documents)} handedOver={row.handoverComplete}>
+    {row.handedOverOn && <p className="mt-1.5 text-emerald-700">Handed over on {calendarDay(row.handedOverOn)}</p>}
+  </PaperProgress>
+);
+const Rack = ({ row }: { row: HardCopyRow }) => (
+  <>
+    {row.rack ?? <span className="text-ink-muted">{row.received ? "Rack not set" : "—"}</span>}
+    {!row.rackMatches && !row.cancelled && <p className="mt-1 text-xs text-amber-700">Does not match the selected college</p>}
+  </>
+);
 
 const COLUMNS: BatchColumn<HardCopyRow>[] = [
   personColumns.registrationId,
@@ -37,18 +37,8 @@ const COLUMNS: BatchColumn<HardCopyRow>[] = [
   personColumns.fatherName,
   { key: "college", header: "College", sortKey: "college", render: (r) => <span className="line-clamp-2 min-w-32">{text(r.college)}</span> },
   personColumns.branch,
-  {
-    key: "rack",
-    header: "Rack",
-    sortKey: "rack",
-    render: (r) => (
-      <div className="min-w-28">
-        {r.rack ?? <span className="text-ink-muted">{r.received ? "Rack not set" : "—"}</span>}
-        {!r.rackMatches && !r.cancelled && <p className="mt-1 text-xs text-amber-700">Does not match the selected college</p>}
-      </div>
-    ),
-  },
-  { key: "received", header: "Received", sortKey: "received", render: (r) => <Progress row={r} /> },
+  { key: "rack", header: "Rack", sortKey: "rack", render: (r) => <div className="min-w-28"><Rack row={r} /></div> },
+  { key: "documents", header: "Documents", sortKey: "mandatory", exportKeys: ["mandatory", "optional"], render: (r) => <Progress row={r} /> },
   { key: "lastReceivedOn", header: "Last Received", sortKey: "lastReceivedOn", className: "whitespace-nowrap", render: (r) => calendarDay(r.lastReceivedOn) },
 ];
 const documentColumn = (document: HardCopyDocument): BatchColumn<HardCopyRow> => ({
@@ -61,28 +51,41 @@ const documentColumn = (document: HardCopyDocument): BatchColumn<HardCopyRow> =>
   },
 });
 
-/** The table of every tab. The report also shows when each document came, who received it, and the export. */
-export function HardCopyList({ list, status, report, failed, conditions, onOpen }: {
+/** The list of every page. The report also shows when each document came, who received it, and the export. */
+export function HardCopyList({ list, status, report, failed, conditions, base, onOpen }: {
   list: ReturnType<typeof useBatchList<HardCopyRow>>;
   status: HardCopyStatus | "";
   report: boolean;
   failed: boolean;
   conditions: BatchQuery;
+  /** The address of the Hard Copy pages in this portal. */
+  base: string;
   onOpen: (row: HardCopyRow) => void;
 }) {
   const auth = useAuth(), canManage = canUseHardCopies(auth, "hard-copies:manage");
   const [hidden, setHidden] = useState<string[]>([]);
+  /** What the row still needs. Everybody else, and cancelled students, only have the details. */
+  const open = (r: HardCopyRow, size: "sm" | "lg") => {
+    const label = !canManage || r.cancelled ? "View Details" : r.handoverComplete || r.received === HARD_COPY_DOCUMENTS.length ? "Update" : hardCopyProgress(papersOf(r.documents)).complete ? "Add Documents" : "Receive";
+    return <Button size={size} variant={label === "Receive" ? "primary" : "secondary"} className={size === "lg" ? "w-full" : undefined} aria-label={`${label}: ${r.fullName}`} onClick={() => onOpen(r)}>{label}</Button>;
+  };
   const columns: BatchColumn<HardCopyRow>[] = [
     numberColumn(list.page, list.pageSize),
     ...COLUMNS,
     ...(report ? [personColumns.phone, personColumns.counsellor, ...HARD_COPY_DOCUMENTS.map(documentColumn)] : []),
-    {
-      key: "actions",
-      header: "Actions",
-      fixed: true,
-      render: (r) => <ActionsMenu label={`Actions for ${r.fullName}`} items={[{ label: !canManage || r.cancelled ? "View Details" : "Received", onSelect: () => onOpen(r) }]} />,
-    },
+    { key: "actions", header: "Action", fixed: true, render: (r) => open(r, "sm") },
   ];
+  // Everything in `conditions` besides the status and the order is a filter.
+  const filtered = Object.entries(conditions).some(([key, value]) => value && !["status", "sort", "order"].includes(key));
+  const empty = failed
+    ? { title: "The list could not be loaded", description: "Check your connection. The list tries again on its own every few seconds.", action: <Button size="sm" variant="secondary" onClick={() => void list.reload()}>Try Again</Button> }
+    : filtered
+      ? { title: "No students found", description: "Change the filters and try again." }
+      : status === "NOT_RECEIVED"
+        ? { title: "Nothing is missing", description: "The mandatory documents of every student are with us." }
+        : status === "RECEIVED"
+          ? { title: "No student is complete yet", description: "Students move here when their Passport and 12th Marksheet are marked as received.", action: <Link href={`${base}/not-received`} className="text-sm font-medium text-brand hover:underline">Open Not Received</Link> }
+          : { title: "No students here", description: status === "CANCELLED" ? "No document of a cancelled student is with us." : "Students appear here after their registration is complete." };
   return (
     <>
       <BatchTableToolbar
@@ -94,16 +97,22 @@ export function HardCopyList({ list, status, report, failed, conditions, onOpen 
         total={list.total}
         canExport={report && canUseHardCopies(auth, "hard-copies:export")}
       />
-      <DataTable
-        columns={columns.filter(({ key }) => !hidden.includes(key)).map((column) => ({ ...column, className: cn("px-2.5", column.className) }))}
+      <ResponsiveList
+        columns={columns.filter(({ key }) => !hidden.includes(key))}
         rows={list.rows}
         rowKey={({ studentId }) => studentId}
         loading={list.loading}
         sort={list.sort}
         onSort={list.toggleSort}
-        {...(status === "NOT_RECEIVED" && !failed
-          ? { emptyTitle: "Nothing is missing", emptyDescription: "No student with missing documents matches these filters." }
-          : emptyText(failed, "students"))}
+        empty={empty}
+        card={(r) => (
+          <>
+            <CardTitle name={r.fullName} lines={[r.registrationId, r.fatherName && `Father: ${r.fatherName}`, r.college, r.branch]} badge={r.cancelled && <Badge tone="rose">Cancelled</Badge>} />
+            <Progress row={r} />
+            {r.received > 0 && <div className="text-xs text-ink-secondary">Rack: <Rack row={r} /><p className="mt-0.5">Last received on {calendarDay(r.lastReceivedOn)}</p></div>}
+            {open(r, "lg")}
+          </>
+        )}
       />
       <Pagination page={list.page} pageSize={list.pageSize} total={list.total} onPage={list.setPage} onPageSize={list.setPageSize} />
     </>

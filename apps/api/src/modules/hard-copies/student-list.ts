@@ -1,8 +1,4 @@
-import {
-  HARD_COPY_STATUSES,
-  type HardCopyDocument,
-  type HardCopyStatus,
-} from "@crm/shared";
+import type { HardCopyDocument } from "@crm/shared";
 import { Prisma } from "../../generated/prisma/client.js";
 import { tenantTransaction } from "../../lib/prisma.js";
 import {
@@ -14,8 +10,11 @@ import {
 } from "../consultancy/student-list.js";
 import type { HardCopyUser } from "./access.js";
 import {
+  HANDOVER_COMPLETE,
   hardCopyWhere,
   inTab,
+  MANDATORY_COUNT,
+  OPTIONAL_COUNT,
   RECEIVED_COUNT,
   registeredStudents,
   WITH_US,
@@ -34,7 +33,9 @@ export interface HardCopyRow extends ConsultancyPerson {
   >;
   received: number;
   lastReceivedOn: string | null;
-  /** The day the papers went back to the student, while none of them is with us. */
+  /** All mandatory papers went back to the student. An optional one may still be with us. */
+  handoverComplete: boolean;
+  /** The day of the last handover, when it was complete or no paper is with us. */
   handedOverOn: string | null;
 }
 
@@ -52,14 +53,15 @@ export const RACK_COLLEGES = Prisma.sql`SELECT c."id", c."name", a."preference" 
 const RACK = Prisma.sql`(SELECT c."name" FROM "HardCopyReceipt" h
   JOIN "College" c ON c."id" = h."rackCollegeId" AND c."organizationId" = h."organizationId" WHERE ${WITH_US} LIMIT 1)`;
 const LAST = Prisma.sql`(SELECT max(h."receivedOn") FROM "HardCopyReceipt" h WHERE ${WITH_US})`;
+const HANDED_OVER = Prisma.sql`"DocumentHandover" dh WHERE dh."organizationId" = s."organizationId" AND dh."studentId" = s."id"`;
 const COLUMNS = Prisma.sql`${COLLEGE} AS "college", s."cancelledAt" IS NOT NULL AS "cancelled", ${RACK} AS "rack",
   NOT EXISTS (SELECT 1 FROM "HardCopyReceipt" h WHERE ${WITH_US} AND h."rackCollegeId" IS NOT NULL
     AND h."rackCollegeId" NOT IN (SELECT racks."id" FROM (${RACK_COLLEGES}) racks)) AS "rackMatches",
   (SELECT coalesce(json_object_agg(h."document", json_build_object('receivedOn', to_char(h."receivedOn", 'YYYY-MM-DD'), 'by', u."name")), '{}'::json)
     FROM "HardCopyReceipt" h LEFT JOIN "User" u ON u."id" = h."receivedById" AND u."organizationId" = h."organizationId" WHERE ${WITH_US}) AS "documents",
   ${RECEIVED_COUNT}::int AS "received", to_char(${LAST}, 'YYYY-MM-DD') AS "lastReceivedOn",
-  CASE WHEN ${RECEIVED_COUNT} = 0 THEN (SELECT to_char(max(dh."handedOverOn"), 'YYYY-MM-DD') FROM "DocumentHandover" dh
-    WHERE dh."organizationId" = s."organizationId" AND dh."studentId" = s."id") END AS "handedOverOn"`;
+  ${HANDOVER_COMPLETE} AS "handoverComplete",
+  CASE WHEN ${RECEIVED_COUNT} = 0 OR ${HANDOVER_COMPLETE} THEN (SELECT to_char(max(dh."handedOverOn"), 'YYYY-MM-DD') FROM ${HANDED_OVER}) END AS "handedOverOn"`;
 
 /** One page of a tab or of the report. Document Handover has its own `where`. */
 export const listHardCopies = (
@@ -81,6 +83,8 @@ export const listHardCopies = (
           college: [COLLEGE],
           rack: [RACK],
           received: [RECEIVED_COUNT],
+          mandatory: [MANDATORY_COUNT],
+          optional: [OPTIONAL_COUNT],
           lastReceivedOn: [LAST],
         },
         columns: COLUMNS,
@@ -88,17 +92,24 @@ export const listHardCopies = (
     ),
   );
 
-/** How many students each tab would show with these filters. */
-export const countTabs = (user: HardCopyUser, filters: HardCopyFilters) =>
+export interface HardCopyStats {
+  total: number;
+  received: number;
+  notReceived: number;
+  /** Those in `notReceived` with "Handed over on": the handover was complete, or no paper is with us any more. */
+  handedOver: number;
+  cancelled: number;
+}
+/** The cards: all students this person reaches, without filters. Each number is the total of the list with that status. */
+export const hardCopyStats = (user: HardCopyUser) =>
   tenantTransaction(user.organizationId, async (tx) => {
-    const [row] = await tx.$queryRaw<Array<Record<HardCopyStatus, number>>>`
-      SELECT ${Prisma.join(
-        // The names come from the fixed list of tabs, never from input.
-        HARD_COPY_STATUSES.map(
-          (status) =>
-            Prisma.sql`(count(*) FILTER (WHERE ${inTab(filters, status)}))::int AS ${Prisma.raw(`"${status}"`)}`,
-        ),
-      )} ${STUDENT_FROM} ${registeredStudents(user, filters)}`;
+    const count = (condition: Prisma.Sql) =>
+      Prisma.sql`(count(*) FILTER (WHERE ${condition}))::int`;
+    const [row] = await tx.$queryRaw<HardCopyStats[]>`
+      SELECT ${count(inTab())} AS "total", ${count(inTab("RECEIVED"))} AS "received", ${count(inTab("NOT_RECEIVED"))} AS "notReceived",
+        ${count(Prisma.sql`${inTab()} AND (${HANDOVER_COMPLETE} OR (${RECEIVED_COUNT} = 0 AND EXISTS (SELECT 1 FROM ${HANDED_OVER})))`)} AS "handedOver",
+        ${count(inTab("CANCELLED"))} AS "cancelled"
+      ${STUDENT_FROM} ${registeredStudents(user, {})}`;
     return row!;
   });
 

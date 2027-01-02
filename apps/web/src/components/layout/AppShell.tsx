@@ -10,11 +10,9 @@ import {
   CopyX,
   CreditCard,
   FileSpreadsheet,
-  FolderCheck,
   GraduationCap,
   Handshake,
   LayoutDashboard,
-  PackageCheck,
   ListChecks,
   ListPlus,
   Columns3,
@@ -35,6 +33,7 @@ import { admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
 import { consultancyLinks } from "@/features/consultancy/nav";
 import { documentLinks } from "@/features/documents/nav";
+import { PAPERS, paperLinks } from "@/features/hard-copies/nav";
 import { canOpenPath } from "@/lib/nav-access";
 import { Badge } from "@/components/ui/Badge";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -66,8 +65,6 @@ const navGroups: NavGroup[] = [
       { label: "Lead Report", href: "/leads/report", icon: <BarChart3 className="h-4 w-4" /> },
       { label: "Clash Leads", href: "/clash-leads", icon: <CopyX className="h-4 w-4" /> },
       { label: "Follow-ups", href: "/follow-ups", icon: <CalendarClock className="h-4 w-4" /> },
-      { label: "Hard Copy", href: "/hard-copies", icon: <FolderCheck className="h-4 w-4" /> },
-      { label: "Document Handover", href: "/document-handover", icon: <PackageCheck className="h-4 w-4" /> },
       { label: "CSV Import", href: "/leads/import", icon: <FileSpreadsheet className="h-4 w-4" /> },
     ],
   },
@@ -167,10 +164,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       title: "Documents",
       items: documentLinks({ session }, "/documents").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
     };
+    const paperGroup: NavGroup = {
+      title: PAPERS,
+      items: paperLinks({ session }, "").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> })),
+    };
     const admissionCellItems: NavItem[] = admissionCellLinks({ session }, "/admission-cell").map(({ icon: Icon, ...link }) => ({ ...link, icon: <Icon className="h-4 w-4" /> }));
     const groups = navGroups.map((group) => (group.title === "Admissions" ? { ...group, items: [...group.items, ...admissionCellItems] } : group));
     const organization = groups.length - 1;
-    return [...groups.slice(0, organization), consultancyGroup, batchGroup, documentGroup, ...groups.slice(organization)]
+    return [...groups.slice(0, organization), consultancyGroup, batchGroup, documentGroup, paperGroup, ...groups.slice(organization)]
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => canOpenPath({ session, can }, item.href)),

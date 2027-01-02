@@ -1,6 +1,9 @@
 import {
   HARD_COPY_DOCUMENTS,
   HARD_COPY_LABELS,
+  hardCopyProgress,
+  MANDATORY_HARD_COPIES,
+  OPTIONAL_HARD_COPIES,
   type HardCopyDocument,
 } from "@crm/shared";
 import { tenantTransaction } from "../../lib/prisma.js";
@@ -37,6 +40,10 @@ export const hardCopySummary = (user: HardCopyUser, filters: HardCopyFilters) =>
     };
   });
 
+const progressOf = (row: HardCopyRow) =>
+  hardCopyProgress(
+    HARD_COPY_DOCUMENTS.filter((document) => row.documents[document]),
+  );
 const shownDay = (day: string) => day.split("-").reverse().join("-");
 const COLUMNS: ExportColumn<HardCopyRow>[] = [
   person.registrationId,
@@ -48,10 +55,17 @@ const COLUMNS: ExportColumn<HardCopyRow>[] = [
   person.counsellor,
   { key: "rack", header: "Rack", width: 20, value: (r) => r.rack },
   {
-    key: "received",
-    header: "Received",
+    key: "mandatory",
+    header: "Mandatory",
+    width: 11,
+    value: (r) =>
+      `${progressOf(r).mandatory} of ${MANDATORY_HARD_COPIES.length}`,
+  },
+  {
+    key: "optional",
+    header: "Optional",
     width: 10,
-    value: (r) => `${r.received} of ${HARD_COPY_DOCUMENTS.length}`,
+    value: (r) => `${progressOf(r).optional} of ${OPTIONAL_HARD_COPIES.length}`,
   },
   ...HARD_COPY_DOCUMENTS.map(
     (document): ExportColumn<HardCopyRow> => ({
