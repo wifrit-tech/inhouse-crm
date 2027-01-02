@@ -8,7 +8,7 @@ import { unwrapData } from "@/lib/api-client";
 import { formatDateTime, humanizeEnum } from "@/lib/cn";
 import type { OnlinePaymentRecord } from "@/lib/types";
 
-const METHODS: Record<string, string> = { upi: "UPI", card: "Card", netbanking: "Net banking", wallet: "Wallet", emi: "EMI", paylater: "Pay later" };
+export const METHODS: Record<string, string> = { upi: "UPI", card: "Card", netbanking: "Net banking", wallet: "Wallet", emi: "EMI", paylater: "Pay later" };
 
 /** The API allows the same two roles. This only hides a button that would be refused. */
 export const canViewOnlineDetails = (role?: string) =>

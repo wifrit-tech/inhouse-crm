@@ -71,6 +71,9 @@ export const paymentPaths: Record<string, Record<string, unknown>> = {
     }, { "201": reply("Receipt saved. The same receipt sent twice within a minute is saved once."), "409": { description: "The fee is fully verified, the amount is above what remains, the UTR was used before, the form is not saved, or the registration is cancelled." }, "413": { description: "The file is too large." }, "415": { description: "The file is not a PDF, JPG or PNG." } }),
   },
   [`${own}/{paymentId}/proof`]: { get: page("Receipt of an own registration payment", { parameters: [path("paymentId", "Payment ID."), download] }, ownFile) },
+  [`${own}/{paymentId}/online-details`]: {
+    get: page("Time, method, bank reference and Razorpay payment ID of an own online payment. Razorpay has 5 seconds to answer; after that only the saved details are returned and razorpayReachable is false", { parameters: [path("paymentId", "Payment ID.")] }, { "404": { description: "This is not an online payment, or it belongs to another student." }, "429": { description: "More than 30 requests in a minute." } }),
+  },
   [`${own}/consultancy/{entryId}/files/{index}`]: { get: page("File of an own payment that Accounts recorded. Files of a reversed payment are not available", { parameters: [path("entryId", "Payment entry ID."), path("index", "File number, from 0."), download] }, ownFile) },
   [`${own}/refunds/{refundId}/proof`]: { get: page("Proof of an own refund, once Accounts has recorded it", { parameters: [path("refundId", "Refund ID."), download] }, ownFile) },
 

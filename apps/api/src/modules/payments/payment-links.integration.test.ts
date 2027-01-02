@@ -9,7 +9,7 @@ import type { PaymentLinkGateway, RemotePaymentLink } from "./razorpay-client.js
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl?.includes("/crm_permissions_test"), "API test DATABASE_URL must target crm_permissions_test");
-const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRouter }, { paymentsRouter }, links, { sweepPaymentLinks }, { createIntegrationWebhookRouter }, { notifyCounsellorOfStudentLogin }, { savePreferences, getStudentPortal }, { studentRouter }, { razorpayGateway, razorpayPayments, remotePaymentSchema }, { startPayment }] = await Promise.all([
+const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRouter }, { paymentsRouter }, links, { sweepPaymentLinks }, { createIntegrationWebhookRouter }, { notifyCounsellorOfStudentLogin }, { savePreferences, getStudentPortal }, { studentRouter }, { razorpayGateway, razorpayPayments, remotePaymentSchema }, { startPayment }, { STUDENT_WAIT_MS, withinTime }] = await Promise.all([
   import("../../lib/tokens.js"),
   import("../../lib/prisma.js"),
   import("../../lib/errors.js"),
@@ -23,6 +23,7 @@ const [{ accessToken }, { prisma }, { ApiError, errorHandler }, { studentStaffRo
   import("../student/routes.js"),
   import("./razorpay-client.js"),
   import("./attempt-service.js"),
+  import("./online-details.js"),
 ]);
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 const orgA = randomUUID();
@@ -347,6 +348,52 @@ test("online registration payments", async (t) => {
     const proofPayment = await inOrg<{ id: string }>(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REMAINING", amount: 5, proofFileKey: "proof", attemptNo: 1, status: "PENDING" } }));
     assert.equal((await request("accounts", `/organization/payments/${proofPayment.id}/online-details`)).status, 404);
     assert.equal(fetchPayment.mock.callCount(), calls, "Razorpay is not asked for a refused request");
+  });
+
+  await t.test("a student reads the online details of their own payment, and only the needed fields", async (st) => {
+    const student = await addStudent(), other = await addStudent();
+    const link = await openLink(student.id, 900);
+    pay(link.id);
+    await sync(link.id);
+    const { payments: [payment] } = await recordsFor(student.id);
+    const read = async (userId: string, paymentId: string) => {
+      const response = await fetch(`${baseUrl}/student/me/payments/${paymentId}/online-details`, { headers: { Cookie: await studentCookie(userId) } });
+      return { status: response.status, text: await response.text() };
+    };
+    const paidAt = new Date("2026-12-27T06:30:00.000Z");
+    const fetchPayment = st.mock.method(razorpayPayments, "fetch", async () => remotePaymentSchema.parse({ method: "upi", created_at: paidAt.getTime() / 1000, email: "payer@test.invalid", contact: "+919999999999", vpa: "payer@bank", card: { last4: "1111" }, acquirer_data: { rrn: "412345678901" } }));
+    const own = await read(student.userId, payment.id);
+    assert.equal(own.status, 200, own.text);
+    assert.deepEqual(JSON.parse(own.text).data, { paidAt: paidAt.toISOString(), method: "upi", bankReference: "412345678901", razorpayPaymentId: `pay_${link.id}`, razorpayReachable: true });
+    assert.equal(/payer|9999999999|1111|counsellor/.test(own.text), false);
+    assert.equal(fetchPayment.mock.callCount(), 1);
+
+    // Ownership is checked first, so Razorpay hears nothing about a refused request.
+    const receipt = await inOrg<{ id: string }>(orgA, (tx) => tx.payment.create({ data: { organizationId: orgA, studentId: student.id, stage: "REGISTRATION", amount: 5, proofFileKey: "proof", attemptNo: 50, status: "PENDING" } }));
+    for (const [userId, paymentId] of [[other.userId, payment.id], [student.userId, receipt.id], [student.userId, randomUUID()]] as const)
+      assert.equal((await read(userId, paymentId)).status, 404);
+    for (const who of ["admin", "accounts", "counsellor", "foreignAdmin"] as const)
+      assert.equal((await request(who, `/student/me/payments/${payment.id}/online-details`)).status, 403, who);
+    assert.equal(fetchPayment.mock.callCount(), 1);
+
+    const saved = { paidAt: payment.verifiedAt.toISOString(), method: null, bankReference: null, razorpayPaymentId: `pay_${link.id}`, razorpayReachable: false };
+    fetchPayment.mock.mockImplementation(async () => { throw new ApiError(502, "PAYMENT_SERVICE_UNAVAILABLE", "down"); });
+    assert.deepEqual(JSON.parse((await read(student.userId, payment.id)).text).data, saved);
+
+    // Razorpay never answers: the saved details come after 5 seconds.
+    fetchPayment.mock.mockImplementation(() => new Promise<never>(() => undefined));
+    const started = Date.now();
+    const late = await read(student.userId, payment.id);
+    const waited = Date.now() - started;
+    assert.deepEqual([late.status, JSON.parse(late.text).data], [200, saved]);
+    assert.equal(STUDENT_WAIT_MS, 5_000);
+    assert.ok(waited >= 4_900 && waited < 7_500, `waited ${waited} ms`);
+  });
+
+  await t.test("the time limit covers all requests together, not each one", async () => {
+    const step = () => new Promise<void>((resolve) => { setTimeout(resolve, 150); });
+    assert.equal(await withinTime(220, (async () => { await step(); await step(); return "done"; })()), null);
+    assert.equal(await withinTime(2_000, (async () => { await step(); await step(); return "done"; })()), "done");
   });
 
   await t.test("the reads that screens repeat every 15 seconds never ask Razorpay", async (st) => {

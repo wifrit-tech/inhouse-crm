@@ -8,6 +8,7 @@ import { sendResponse } from "../../lib/response.js";
 import { checkOwnPaymentLink } from "../payments/link-service.js";
 import { checkPayment, getRegistrationPayment, reportFailure, retryPayment, startPayment } from "../payments/attempt-service.js";
 import { findAttemptQr, submitAttemptProof } from "../payments/attempt-proof.js";
+import { getOwnOnlineDetails } from "../payments/online-details.js";
 import { addPaymentProof } from "./payment-proof.js";
 import { findOwnConsultancyFile, findOwnRefundFile, getStudentPayments } from "./payments-page.js";
 import * as service from "./service.js";
@@ -381,17 +382,31 @@ studentRouter.get(
   }),
 );
 
-const paymentCheckLimiter = rateLimit({
+const limitPerStudent = (limit: number, message: string) => rateLimit({
   windowMs: 60_000,
-  limit: 12,
+  limit,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { success: false, error: "TOO_MANY_REQUESTS", message: "Your payment was checked several times. Wait a minute and try again." },
+  message: { success: false, error: "TOO_MANY_REQUESTS", message },
   keyGenerator: (req) => {
     const auth = (req as AuthRequest).auth;
     return auth ? `${auth.organizationId}:${auth.userId}` : ipKeyGenerator(req.ip ?? "unknown");
   },
 });
+const paymentCheckLimiter = limitPerStudent(12, "Your payment was checked several times. Wait a minute and try again.");
+/** Counted apart, so opening details never uses up the checks of a payment. */
+const onlineDetailsLimiter = limitPerStudent(30, "Payment details were opened many times. Wait a minute and try again.");
+
+/** Asks Razorpay, so it is read only when the student opens the details, never on a timer. */
+studentRouter.get(
+  "/me/payments/:paymentId/online-details",
+  withTenant(),
+  onlineDetailsLimiter,
+  asyncRoute(async (req, res) => {
+    requireInternalWorkspace(req);
+    sendResponse(res, 200, "Online payment details retrieved.", await getOwnOnlineDetails(actor(req), String(req.params.paymentId)));
+  }),
+);
 
 /** Reads nothing from the request: Razorpay's own record decides the result. */
 studentRouter.post(

@@ -1,5 +1,5 @@
 # Student Portal
-**Status:** In progress | **Last updated:** 2027-01-01 | **Owner area:** Student portal
+**Status:** In progress | **Last updated:** 2027-01-02 | **Owner area:** Student portal
 
 ## 1. What it does
 Provides a student-only dashboard, an Updates page, a Payments page with receipt upload, registration form, document upload and preview, downloads, and a Coming soon help desk.
@@ -21,6 +21,7 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 | GET | `/api/student/me/payments` | Student session | No | Totals, every payment and its files, for the Payments page |
 | POST | `/api/student/me/payments/proof` | Student session | Yes | Send a receipt for the unpaid part of the ₹20,000 |
 | GET | `/api/student/me/payments/:id/proof` | Student session | No | Own receipt; `?download=1` saves it |
+| GET | `/api/student/me/payments/:paymentId/online-details` | Student session | No | Time, method, bank reference and Razorpay payment ID of an own online payment; 30 a minute |
 | GET | `/api/student/me/payments/consultancy/:entryId/files/:index` | Student session | No | File of an own payment that Accounts recorded; `?download=1` saves it |
 | GET | `/api/student/me/payments/refunds/:refundId/proof` | Student session | No | Proof of an own refund; `?download=1` saves it |
 | GET | `/api/student/me/registration-letter` | Student session | No | Generate and download the registration letter |
@@ -41,6 +42,8 @@ Authenticated students use `/student-portal/*`. Student data and file endpoints 
 - Missing profile values display as unavailable. Download actions require a generated registration letter or an issued file key.
 - Student document upload limits and supported formats are unchanged. Payment receipt upload needs a valid file, an amount of at least ₹0.01, a UTR and the payment date.
 - Payments (`payments-page.ts`) shows total, paid, pending, remaining and excess of the ₹20,000 and, once Accounts has added the full fee, a second summary from `readFeeTotals`, so it always equals Fees Receivable. The full fee includes the registration payments.
+- Each summary is a card with a bar and badges. The rules are in `feeProgress` (`packages/shared/src/fee-progress.ts`): the bar stops at 100%, and Fully paid needs paid plus concession to reach the total with no receipt being checked and no cheque waiting to be cleared. What remains, Cheque not cleared, Being checked and Excess are separate badges. Zero amounts are left out, except Total Fee and Remaining.
+- View Details opens a popup for every payment, with its reference, receipt number and files. Download is also in the row. For an online payment the popup asks Razorpay once when it opens, never on a timer. All its requests together have 5 seconds (`STUDENT_WAIT_MS`); after that the saved details are shown. Ownership is checked before Razorpay is asked, and only five fields are returned: no card, phone, email, UPI ID or staff name.
 - Extra Amount on that page shows what happens to money above the ₹20,000: Pending decision, Approved for refund, Refunded (with date, UTR and proof) or Kept/Adjusted. Remarks, notes and staff names are never returned. See [Consultancy fees](consultancy.md).
 - The list has every receipt, online payment and payment that Accounts recorded. Open online payments are listed too, because they are part of Pending. Never returned: staff names, ledger, narration, sender, remarks on a verified payment, and the reason of a reversal. A reversed payment is listed without its reference and files, because it may have belonged to someone else. A receipt for a payment that is already in the list has `isRepeat` and a note that it is not counted again.
 - Remaining Fee Receipt is shown while less than ₹20,000 is verified, and the API refuses a receipt after that. It is switched off, with a message, while payments being checked cover the rest. See [Payment verification](payment-verification.md).
@@ -59,6 +62,7 @@ Existing student API validation, ownership, storage, and authorization errors ap
 - `apps/api/src/modules/student/routes.ts`
 - `apps/api/src/modules/student/service.ts`, `updates.ts`, `payments-page.ts`, `payment-proof.ts`
 - `apps/web/src/features/payments/student/`
+- `apps/api/src/modules/payments/online-details.ts`, `packages/shared/src/fee-progress.ts` (tested in `apps/api/src/modules/student/fee-progress.test.ts`)
 - `apps/api/src/modules/employees/permissions.integration.test.ts`
 
 ## 8. Data / DB tables
@@ -73,6 +77,7 @@ No client-supplied student or organization identifier is used for student profil
 3. Sign in as a student and verify each portal route, own document previews, receipt submission, and available downloads. Sign in as staff and verify existing dashboard and routes.
 
 ## 11. Change history
+- 2027-01-02: New look of the Payments page and View Details for every payment. No migration.
 - 2027-01-01: A filled custom field on an application locks that college choice.
 - 2026-12-31: The Payments page shows the current name of the payment mode, also of an added one, and "Bank Transfer" instead of "Bank transfer".
 - 2026-12-31: The Payments page shows refunds.

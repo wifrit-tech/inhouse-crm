@@ -26,6 +26,8 @@ interface StudentPaymentRow {
   /** This receipt is for a payment that is already in the list, so its amount is not counted again. */
   isRepeat: boolean;
   files: string[];
+  /** Paid in Razorpay, so the details popup can also read the method and bank reference. */
+  hasOnlineDetails: boolean;
 }
 const ONLINE = "Online (Razorpay)";
 /** For a workspace without its own names. */
@@ -42,13 +44,14 @@ const registrationRows = async (tx: Tx, organizationId: string, studentId: strin
   });
   return payments.map(({ amount, amountPaid, status, paymentAttempt, ...payment }) => {
     const counted = status === "VERIFIED" ? (amountPaid ?? amount) : amount;
+    const isOnline = Boolean(payment.paymentLink || paymentAttempt?.razorpayOrderId);
     return {
       id: payment.id,
       kind: "REGISTRATION",
       date: payment.paidOn ?? payment.createdAt,
       amount: Number(counted),
       submittedAmount: counted.equals(amount) ? null : Number(amount),
-      mode: payment.paymentLink || paymentAttempt?.razorpayOrderId ? ONLINE : (paymentAttempt?.account.name ?? "Receipt"),
+      mode: isOnline ? ONLINE : (paymentAttempt?.account.name ?? "Receipt"),
       reference: payment.utr,
       receiptNo: null,
       status,
@@ -56,6 +59,7 @@ const registrationRows = async (tx: Tx, organizationId: string, studentId: strin
       // Only closeRecordedReceipt verifies a receipt and leaves it out of the registration fee.
       isRepeat: status === "VERIFIED" && payment.stage === "REMAINING",
       files: payment.proofFileKey ? [`/api/student/me/payments/${payment.id}/proof`] : [],
+      hasOnlineDetails: isOnline,
     };
   });
 };
@@ -74,7 +78,7 @@ const unfinishedRows = async (tx: Tx, organizationId: string, studentId: string)
     }),
   ];
   const row = (id: string, amount: number, date: Date, status: string, mode: string, reference: string | null): StudentPaymentRow => ({
-    id, kind: "REGISTRATION", date, amount, submittedAmount: null, mode, reference, receiptNo: null, reason: null, isRepeat: false, files: [],
+    id, kind: "REGISTRATION", date, amount, submittedAmount: null, mode, reference, receiptNo: null, reason: null, isRepeat: false, files: [], hasOnlineDetails: false,
     status: status === "REVIEW" ? "CHECKING" : status === "PROCESSING" ? "PENDING" : "IN_PROGRESS",
   });
   return [
@@ -107,6 +111,7 @@ const consultancyRows = async (tx: Tx, organizationId: string, studentId: string
     reason: null,
     isRepeat: false,
     files: reversedAt ? [] : fileKeys.map((_key, index) => `/api/student/me/payments/consultancy/${id}/files/${index}`),
+    hasOnlineDetails: false,
   }));
 };
 

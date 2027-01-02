@@ -29,7 +29,11 @@ export interface StudentPayment {
   /** This receipt is for a payment that is already in the list. */
   isRepeat: boolean;
   files: string[];
+  /** Paid in Razorpay: the popup also reads the method and bank reference. */
+  hasOnlineDetails: boolean;
 }
+/** Read from Razorpay when the popup opens. `razorpayReachable` is false when only saved details could be returned. */
+export interface StudentOnlineDetails { paidAt: string | null; method: string | null; bankReference: string | null; razorpayPaymentId: string | null; razorpayReachable: boolean }
 /** What happens to money above the registration fee. */
 export type RefundStatus = "PENDING_DECISION" | "APPROVED" | "REFUNDED" | "KEPT";
 export const STUDENT_REFUND_STATUS: Record<RefundStatus, { label: string; tone: BadgeTone; text: string }> = {
@@ -52,6 +56,18 @@ export interface StudentPaymentsData {
 }
 
 export const readStudentPayments = async () => unwrapData<StudentPaymentsData>(await apiRequest("/api/student/me/payments"));
+
+export const readOnlineDetails = async (paymentId: string) => unwrapData<StudentOnlineDetails>(await apiRequest(`/api/student/me/payments/${paymentId}/online-details`));
+
+export const PAYMENT_KIND: Record<StudentPayment["kind"], string> = { REGISTRATION: "Registration fee", CONSULTANCY: "Consultancy fee" };
+
+/** The files of a payment, each with its name on the page and on the student's device. */
+export const paymentFiles = ({ files, receiptNo, date }: StudentPayment) =>
+  files.map((path, index) => ({
+    path,
+    label: files.length > 1 ? `File ${index + 1}` : "File",
+    saveAs: `Payment ${receiptNo ?? date.slice(0, 10)}${files.length > 1 ? ` ${index + 1}` : ""}`,
+  }));
 
 export const sendReceipt = ({ file, amount, utr, paidOn }: { file: File; amount: string; utr: string; paidOn: string }) => {
   const form = new FormData();

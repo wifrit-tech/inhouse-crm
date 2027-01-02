@@ -1,5 +1,5 @@
 # Razorpay payment links
-**Status:** Closed for new links | **Last updated:** 2026-12-30 | **Owner area:** Counsellors, Accounts and Admission
+**Status:** Closed for new links | **Last updated:** 2027-01-02 | **Owner area:** Counsellors, Accounts and Admission
 
 > Since 2026-12-30 no new links are created. Students pay inside the portal; see [Registration payment](registration-payment.md). Links that are still open can be paid, checked and cancelled as described here, and old payments stay. `POST /api/organization/students/:studentId/payment-links` answers 410 `PAYMENT_LINKS_CLOSED`.
 
@@ -37,6 +37,7 @@ Create takes `{ "amount": 15000 }`. The three staff routes return `{ id, stage, 
 - Links created before 2026-12-27 have no return address. Someone who pays without being signed in reaches the login page; the payment is still confirmed.
 - `payment.authorized`, `payment.captured`, `payment.failed` and `order.paid` belong to payments inside the portal. Every other event is acknowledged and ignored.
 - A registration is complete only when the whole ₹20,000 is verified, also when the money came through a link.
+- Accounts and the Organization Admin read the method and bank reference through `GET /api/organization/payments/:paymentId/online-details`. Students have their own route with fewer fields; see [Student portal](student-portal.md).
 - If a student pays before choosing a college, the handoff runs when they save their choice.
 
 ## 6. Error cases
@@ -72,6 +73,7 @@ Migration `20261226180000_razorpay_payment_links` adds `PaymentLink` with forced
 The local test login needs access to new tables: after applying this migration to `crm_permissions_test`, grant it on `PaymentLink`.
 
 ## 11. Change history
+- 2027-01-02: Students can open the details of their own online payments.
 - 2026-12-31: Money on an open link is recorded also when the fee is already paid.
 - 2026-12-30: Closed the creation of links.
 - 2026-12-27: Students return to the portal after paying, in the same tab, and the portal confirms the payment. No migration.
