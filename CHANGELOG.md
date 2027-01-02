@@ -1,5 +1,11 @@
 # Changelog
 
+## 2027-01-02
+- INTERNAL workspaces only: added CRM > Hard Copy for the paper documents the office receives from registered students: Passport, 10th Marksheet, 12th Marksheet, Aadhaar Card and Passport Size Photo. Three tabs: Not Received, Received (all five are with us) and Report, with filters, counts for each document and an export. A document can be received only after its soft copy passed Verification 1 and 2, and is kept in the rack of a college the student selected. Removing a mark needs a reason and stays in the history. See [Hard Copy](docs/features/hard-copies.md).
+- Hard Copy shows each person the students whose leads they see in the CRM. It needs `leads:read` and the new `hard-copies:read`; receiving needs `hard-copies:manage` and the export `hard-copies:export`. At first only the Organization Admin has the new permissions.
+- Migration `20270102120000_hard_copies` adds one empty table and the admin's three permissions, and changes no existing data. A rollback script is in its folder. Apply it before deploying the code.
+- Developers: Prisma now reads every `.prisma` file in `prisma/`, so a new model can have its own file. The rule for which leads a person sees moved to `leads/visibility.ts` and is unchanged.
+
 ## 2027-01-01
 - INTERNAL workspaces only: added Settings > Custom Fields (phase 4 of 6). The Organization Admin, and people given the new permissions for the whole organization, can add text, number, date, dropdown and checkbox fields to the lead, application and Cons Fee payment forms, and change, reorder, delete and restore them. A field with values is only hidden when deleted. Without added fields everything works as before. See [Custom fields](docs/features/custom-fields.md).
 - INTERNAL workspaces only: applications have a tab Additional Details when such fields exist. Admission staff can save it for the applications they can open.

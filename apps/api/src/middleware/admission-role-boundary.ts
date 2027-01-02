@@ -59,6 +59,17 @@ const isAdmissionDocumentApiAllowed = (method: string, path: string) => {
 const isAdmissionCellApiAllowed = (method: string, path: string) =>
   method === "GET" && ["/api/organization/admission-cell/applications", "/api/organization/admission-cell/reference-data"].includes(path);
 
+/**
+ * The Hard Copy page. Passing here gives no access: each route needs leads:read and its hard-copies permission, which an
+ * Organization Admin gives to that employee. The leads themselves stay closed.
+ */
+const isAdmissionHardCopyApiAllowed = (method: string, path: string) => {
+  const base = "/api/organization/hard-copies";
+  if (method === "GET") return [base, `${base}/summary`, `${base}/reference-data`, `${base}/export`].includes(path)
+    || /^\/api\/organization\/hard-copies\/students\/[^/]+$/.test(path);
+  return method === "POST" && /^\/api\/organization\/hard-copies\/students\/[^/]+\/(receive|remove)$/.test(path);
+};
+
 export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionRoleSecurityApiAllowed(method, path)) return true;
   if (method === "GET" && path === "/api/csrf") return true;
@@ -87,6 +98,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionBatchApiAllowed(method, path)) return true;
   if (isAdmissionDocumentApiAllowed(method, path)) return true;
   if (isAdmissionCellApiAllowed(method, path)) return true;
+  if (isAdmissionHardCopyApiAllowed(method, path)) return true;
   return ["GET", "POST"].includes(method) && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket\/file$/.test(path);
 };
 

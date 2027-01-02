@@ -11,6 +11,7 @@ import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/na
 import { batchLinks } from "@/features/batches/nav";
 import { consultancyLinks } from "@/features/consultancy/nav";
 import { documentLinks } from "@/features/documents/nav";
+import { hardCopyLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
 
 const items: Array<{ label: string; href: string; icon: typeof Wallet; permission?: string }> = [
@@ -29,6 +30,7 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
     session?.workspaceType === "INTERNAL" && session.user.role.toUpperCase() === "ACCOUNTS";
   // These open the shared staff pages, and only when an Organization Admin has allowed them.
   const sharedGroups = [
+    { title: "CRM", links: hardCopyLinks({ session }, "/hard-copies") },
     { title: "Accounts – Consultancy", links: consultancyLinks({ session }) },
     { title: "Batch", links: batchLinks({ session }, "/batches") },
     { title: "Documents", links: documentLinks({ session }, "/documents") },

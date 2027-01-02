@@ -76,6 +76,13 @@ test("Admission role boundary permits security, notifications, assigned applicat
     ["PATCH", "/api/organization/documents/verification/2/doc-a"],
     ["GET", "/api/organization/admission-cell/applications"],
     ["GET", "/api/organization/admission-cell/reference-data"],
+    ["GET", "/api/organization/hard-copies"],
+    ["GET", "/api/organization/hard-copies/summary"],
+    ["GET", "/api/organization/hard-copies/reference-data"],
+    ["GET", "/api/organization/hard-copies/export"],
+    ["GET", "/api/organization/hard-copies/students/student-a"],
+    ["POST", "/api/organization/hard-copies/students/student-a/receive"],
+    ["POST", "/api/organization/hard-copies/students/student-a/remove"],
   ] as const) assert.equal(isAdmissionRoleApiAllowed(method, path), true, `${method} ${path}`);
 });
 
@@ -103,6 +110,10 @@ test("Admission role boundary rejects non-admission modules and assignment/admin
     ["PATCH", "/api/organization/batches/batch-a"],
     ["GET", "/api/organization/documents"],
     ["GET", "/api/organization/admission-cell"],
+    ["POST", "/api/organization/hard-copies"],
+    ["GET", "/api/organization/hard-copies/students"],
+    ["GET", "/api/organization/hard-copies/students/student-a/receive"],
+    ["DELETE", "/api/organization/hard-copies/students/student-a"],
     ["POST", "/api/organization/admission-cell/applications"],
     ["GET", "/api/organization/admission-cell/applications/app-a"],
     ["PATCH", "/api/organization/documents/students/student-a"],

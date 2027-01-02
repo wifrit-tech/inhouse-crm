@@ -9,6 +9,7 @@ import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
 import { documentLinks } from "@/features/documents/nav";
+import { hardCopyLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
 
 const portalItems = [
@@ -23,11 +24,12 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const router = useRouter();
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
-  // The Admission Cell, Batch and Documents links appear only when an Organization Admin has allowed them.
+  // The CRM, Admission Cell, Batch and Documents links appear only when an Organization Admin has allowed them.
+  const crmItems = hardCopyLinks({ session }, "/admission-portal/hard-copies");
   const cellItems = admissionCellLinks({ session }, "/admission-portal/admission-cell");
   const batchItems = batchLinks({ session }, "/admission-portal/batches");
   const documentItems = documentLinks({ session }, "/admission-portal/documents");
-  const items = [...portalItems.slice(0, -1), ...cellItems, ...batchItems, ...documentItems, ...portalItems.slice(-1)];
+  const items = [...portalItems.slice(0, -1), ...crmItems, ...cellItems, ...batchItems, ...documentItems, ...portalItems.slice(-1)];
   const title = items.find(({ href }) => href !== "/admission-portal" && pathname.startsWith(href))?.label ?? "Dashboard";
 
   useEffect(() => {
@@ -49,6 +51,7 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
           {items.map(({ label, href, icon: Icon }) => {
             const active = href === "/admission-portal" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
             return <Fragment key={href}>
+              {href === crmItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">CRM</p>}
               {href === cellItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">{ADMISSION_CELL}</p>}
               {href === batchItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Batch</p>}
               {href === documentItems[0]?.href && <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-muted lg:block">Documents</p>}

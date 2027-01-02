@@ -91,6 +91,7 @@ const { batchRouter } = await import("./batches/routes.js");
 const { consultancyRouter } = await import("./consultancy/routes.js");
 const { documentRouter } = await import("./documents/routes.js");
 const { admissionCellRouter } = await import("./admission-cell/routes.js");
+const { hardCopyRouter } = await import("./hard-copies/routes.js");
 const { dropdownRouter } = await import("./dropdowns/routes.js");
 const { customFieldRouter } = await import("./custom-fields/routes.js");
 const { layoutRouter } = await import("./layouts/routes.js");
@@ -116,6 +117,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     consultancyRouter,
     documentRouter,
     admissionCellRouter,
+    hardCopyRouter,
     dropdownRouter,
     customFieldRouter,
     layoutRouter,
@@ -500,6 +502,21 @@ test("the Admission Cell exposes only its approved routes", () => {
     [
       "GET /api/organization/admission-cell/applications",
       "GET /api/organization/admission-cell/reference-data",
+    ].sort(),
+  );
+});
+
+test("the Hard Copy page exposes only its approved routes", () => {
+  assert.deepEqual(
+    routeRegistry(hardCopyRouter as unknown as RouterLike, "/api/organization/hard-copies"),
+    [
+      "GET /api/organization/hard-copies",
+      "GET /api/organization/hard-copies/export",
+      "GET /api/organization/hard-copies/reference-data",
+      "GET /api/organization/hard-copies/students/:studentId",
+      "GET /api/organization/hard-copies/summary",
+      "POST /api/organization/hard-copies/students/:studentId/receive",
+      "POST /api/organization/hard-copies/students/:studentId/remove",
     ].sort(),
   );
 });

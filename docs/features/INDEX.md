@@ -24,6 +24,7 @@
 | Accounts portal | In progress | Uses `/api/organization/payments/*` | [Accounts portal](accounts-portal.md) |
 | Consultancy fees (Student Consultancy List, Fees Receivable, Cons Fee, Manage Ledgers, Statement, Student Receipts, Refunds, Cancelled Students) | Built, not live yet | `/api/organization/consultancy/*` | [Consultancy fees](consultancy.md) |
 | Documents (two-level verification and reports; soft copies only) | Built, not live yet | `/api/organization/documents/*` | [Documents](documents.md) |
+| Hard Copy (paper documents of registered students) | Built, not live yet | `/api/organization/hard-copies/*` | [Hard Copy](hard-copies.md) |
 | Admission Cell (1st and 2nd College Apply) | Built, not live yet | `/api/organization/admission-cell/*` | [Admission Cell](admission-cell.md) |
 | Live refresh | In progress | None (web only) | [Live refresh](live-refresh.md) |
 | In-app notifications | In progress | `/api/notifications` | [Notifications](notifications.md) |

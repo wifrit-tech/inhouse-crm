@@ -1,6 +1,7 @@
 import { LEVEL_TABS } from "@crm/shared";
+import { hardCopyPaths } from "./swagger-hard-copies.js";
 
-/** API documentation of the Documents module. swagger.ts adds it to the published document. */
+/** API documentation of the Documents module, and of Hard Copy. swagger.ts adds it to the published document. */
 type Json = Record<string, unknown>;
 
 const query = (name: string, description: string, schema: Json = { type: "string" }) => ({ name, in: "query", description, schema });
@@ -98,6 +99,7 @@ const levelPaths = ([1, 2] as const).map((number): Record<string, Record<string,
 }));
 
 export const documentPaths: Record<string, Record<string, unknown>> = {
+  ...hardCopyPaths,
   [`${base}/reference-data`]: { get: operation("Branches, courses, batches and document types for the filters", ANY) },
   ...Object.assign({}, ...levelPaths),
   [`${base}/students`]: { get: operation("Student-wise report", READ, { parameters: [...STUDENT_FILTERS, ...PAGE] }) },

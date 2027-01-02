@@ -1,9 +1,9 @@
 # Project Memory
 
-**Updated:** 2026-12-30
+**Updated:** 2027-01-02
 
 ## Stack and layout
-- Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/schema.prisma`.
+- Multi-tenant CRM: Express API in `apps/api`, Next.js app in `apps/web`, shared Zod schemas in `packages/shared`, PostgreSQL with Prisma in `prisma/`. `prisma.config.ts` reads every `.prisma` file there, so a new model goes into its own file (as `hard-copies.prisma`) and only its relation fields into `schema.prisma`.
 - API routes and services live in `apps/api/src/modules`; API tests are colocated as `*.test.ts`.
 - Workspace commands: `npm run build`, `npm run lint`, and `npm test --workspace=apps/api`.
 
@@ -82,7 +82,14 @@
 - `documents:manage` opens only `POST /api/crm/leads/students/document`. Verifying needs `documents:verify-1` or `documents:verify-2`, and each works without `documents:read`.
 - `20261230120000_documents_export_permission` was applied to `crm_permissions_test` and local `crm_dev` on 2026-12-30, not to the live database.
 - `20261231120000_two_level_document_verification`: applied to `crm_permissions_test` and local `crm_dev` on 2026-12-31, not to the live database. On live, count the documents that move to Pending V2 first, and run `ANALYZE` on both tables afterwards: right after a bulk load the level lists ran for more than 90 seconds until the statistics were fresh.
-- Hard Copy and Visa / Apostille are not built. Do not guess their pages; the owner will send screenshots.
+- Visa / Apostille is not built. Do not guess its pages; the owner will send screenshots.
+
+## Hard Copy (since 2027-01-02)
+- INTERNAL only, in `apps/api/src/modules/hard-copies`, under CRM in the menus. See `docs/features/hard-copies.md`.
+- `hardCopyUser()` in `access.ts` is the check of every route: `leads:read` and `hard-copies:read`, plus `manage` or `export`, for everybody, the Admin too. Never let a role name open it. A new route also goes into `admission-role-boundary.ts`.
+- Who sees which student is the CRM rule, `leadReach` in `leads/visibility.ts`. `leadScopeWhere` uses the same function, and `withinReach` is its SQL form for this page. Change the rule only in `leadReach`.
+- A document needs every soft copy in `HARD_COPY_SOFT_COPIES` (`packages/shared/src/hard-copies.ts`) to be `VERIFIED`. `HardCopyReceipt` has one active row per student and document; a removed mark keeps its row as history, and the app has no right to delete rows.
+- `20270102120000_hard_copies` was applied to `crm_permissions_test` on 2027-01-02, with the grant for `test` from `docs/features/hard-copies.md`. It was applied to local `crm_dev` the same day, not to the live database. Apply it with the code, or the page does not work.
 
 ## Admission Cell (1st and 2nd College Apply)
 - INTERNAL only, read only, in `apps/api/src/modules/admission-cell`. See `docs/features/admission-cell.md`. `CollegeApplication.preference` (1 or 2) is the only thing that tells the first application from the second.

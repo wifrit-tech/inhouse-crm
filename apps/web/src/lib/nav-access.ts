@@ -34,6 +34,12 @@ const documentPages = (base: string): Record<string, PageRule> => ({
   [`${base}/reports`]: { allPermissions: ["documents:read"], internalOnly: true },
 });
 
+/** The students are those of the leads a person sees, so the page needs both. */
+const HARD_COPIES: PageRule = {
+  allPermissions: ["leads:read", "hard-copies:read"],
+  internalOnly: true,
+};
+
 /**
  * Who can open each staff page. The rules match the checks in the API, which
  * remains the real protection. Unlisted paths, such as the dashboard, sign-in
@@ -52,6 +58,9 @@ const STAFF_PAGES: Record<string, PageRule> = {
     internalOnly: true,
   },
   "/follow-ups": { permissions: ["leads:read"] },
+  "/hard-copies": HARD_COPIES,
+  // The Admission portal is open here otherwise, but this page needs the permissions.
+  "/admission-portal/hard-copies": HARD_COPIES,
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },
   "/students": {
@@ -271,6 +280,20 @@ export function canUseAdmissionCell({ session }: Pick<Access, "session">): boole
   );
 }
 
+/** Hard Copy, and the action on it when one is named. Any role with these permissions, as in the API. */
+export function canUseHardCopies(
+  access: Pick<Access, "session">,
+  action?: "hard-copies:manage" | "hard-copies:export",
+): boolean {
+  return canUseDocuments(access, "leads:read", "hard-copies:read", ...(action ? [action] : []));
+}
+
+const HARD_COPY_PERMISSION_LABELS: Record<string, string> = {
+  "hard-copies:read": "View",
+  "hard-copies:manage": "Receive and Remove",
+  "hard-copies:export": "Export",
+};
+
 const DOCUMENT_PERMISSION_LABELS: Record<string, string> = {
   "documents:export": "Export",
   "documents:verify-1": "Verification 1",
@@ -298,6 +321,8 @@ export function permissionLabel(permission: string): string {
   const documentLabel = DOCUMENT_PERMISSION_LABELS[permission];
   if (documentLabel) return `Documents: ${documentLabel}`;
   if (permission === "admission-cell:read") return "Admission Cell: View";
+  const hardCopyLabel = HARD_COPY_PERMISSION_LABELS[permission];
+  if (hardCopyLabel) return `Hard Copy: ${hardCopyLabel}`;
   const dropdownLabel = DROPDOWN_PERMISSION_LABELS[permission];
   if (dropdownLabel) return `Dropdowns: ${dropdownLabel}`;
   const customFieldLabel = CUSTOM_FIELD_PERMISSION_LABELS[permission];

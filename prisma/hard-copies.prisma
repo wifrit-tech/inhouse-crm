@@ -1,0 +1,39 @@
+/// The papers of the Hard Copy page. `HARD_COPY_DOCUMENTS` in packages/shared/src/hard-copies.ts is the same list.
+enum HardCopyDocument {
+  PASSPORT
+  TEN_MARKSHEET
+  TWELFTH_MARKSHEET
+  AADHAAR
+  PASSPORT_SIZE_PHOTO
+}
+
+enum HardCopyRemoval {
+  RETURNED
+  MISTAKE
+}
+
+/// One paper the office received. Taking the mark away fills the last four columns, and the row stays as history.
+model HardCopyReceipt {
+  id             String           @id @default(cuid())
+  organizationId String
+  studentId      String
+  document       HardCopyDocument
+  receivedOn     DateTime         @db.Date
+  /// Each college is a rack. All papers a student has with us are in one rack. Empty when no college is chosen yet.
+  rackCollegeId  String?
+  receivedById   String
+  createdAt      DateTime         @default(now())
+  removedAt      DateTime?
+  removedById    String?
+  removal        HardCopyRemoval?
+  removeReason   String?          @db.VarChar(500)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student        Student          @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  rackCollege    College?         @relation(fields: [rackCollegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  receivedBy     User             @relation("HardCopyReceivedBy", fields: [receivedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  removedBy      User?            @relation("HardCopyRemovedBy", fields: [removedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, studentId, document], map: "HardCopyReceipt_active_unique", where: raw("\"removedAt\" IS NULL"))
+  @@index([organizationId, studentId])
+}

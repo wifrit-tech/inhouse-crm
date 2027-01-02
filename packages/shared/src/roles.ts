@@ -136,6 +136,8 @@ export const CONSULTANCY_PERMISSIONS = [
   "consultancy:manage-ledgers",
   "consultancy:verify-receipts",
 ] as const;
+/** The Hard Copy page of the CRM. Each of them also needs leads:read. INTERNAL workspaces only. */
+export const HARD_COPY_PERMISSIONS = ["hard-copies:read", "hard-copies:manage", "hard-copies:export"] as const;
 /** Setting up dropdowns, custom fields, layouts and permissions. Only the Organization Admin holds them by role. INTERNAL workspaces only. */
 export const CONFIGURATION_PERMISSIONS = [
   "dropdowns:view",
@@ -198,6 +200,7 @@ export const CRM_PERMISSIONS = [
   "documents:verify-2",
   "documents:view-hiv",
   "admission-cell:read",
+  ...HARD_COPY_PERMISSIONS,
   "batches:read",
   "batches:manage",
   ...BATCH_ACTION_PERMISSIONS,

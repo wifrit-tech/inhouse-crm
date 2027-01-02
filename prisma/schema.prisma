@@ -374,6 +374,7 @@ model Organization {
   consultancyLedgers                    ConsultancyLedger[]
   consultancyEntries                    ConsultancyEntry[]
   studentRefunds                        StudentRefund[]
+  hardCopyReceipts                      HardCopyReceipt[]
   consultancyRemarks                    ConsultancyRemark[]
   consultancyReceiptCounter             ConsultancyReceiptCounter?
   customFields                          CustomField[]
@@ -590,6 +591,8 @@ model User {
   consultancyRemarks                        ConsultancyRemark[]                   @relation("ConsultancyRemarkCreator")
   refundDecisions                           StudentRefund[]                       @relation("StudentRefundDecidedBy")
   recordedRefunds                           StudentRefund[]                       @relation("StudentRefundRecordedBy")
+  receivedHardCopies                        HardCopyReceipt[]                     @relation("HardCopyReceivedBy")
+  removedHardCopies                         HardCopyReceipt[]                     @relation("HardCopyRemovedBy")
   publishedPageLayouts                      PageLayout[]                          @relation("PageLayoutPublisher")
 
   @@unique([id, organizationId])
@@ -1081,6 +1084,7 @@ model College {
   employeeAccess        EmployeeCollegeAccess[]
   employeeAccessHistory EmployeeCollegeAccessHistory[]
   applications          CollegeApplication[]
+  hardCopyRacks         HardCopyReceipt[]
   batches               Batch[]
   agents                Agent[]
   agentStudentCollegeSnapshots Student[] @relation("AgentStudentCollegeSnapshot")
@@ -1835,6 +1839,7 @@ model Student {
   agentCollegeSnapshot  College?             @relation("AgentStudentCollegeSnapshot", fields: [agentCollegeIdSnapshot, organizationId], references: [id, organizationId], onDelete: Restrict)
   documents             StudentDocument[]
   documentEvents        StudentDocumentEvent[]
+  hardCopies            HardCopyReceipt[]
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
   paymentLinks          PaymentLink[]

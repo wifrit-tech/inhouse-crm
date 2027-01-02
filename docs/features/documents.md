@@ -15,7 +15,7 @@ Every document a student uploads is checked twice: first in Verification 1, then
 
 All lists and reports filter by course, batch, document type, status, date range, student and branch. The three kinds of report export to Excel, CSV and PDF. Dates are the upload day in Verification 1 and 2, and the registration day in the other lists.
 
-Hard Copy and Visa / Apostille are not built. They wait for the owner's screenshots.
+Paper documents have their own page, see [Hard Copy](hard-copies.md). Visa / Apostille is not built. It waits for the owner's screenshots.
 
 ## 2. The flow
 | Status | Meaning | Student can upload |

@@ -6,7 +6,8 @@ const databaseUrl =
     : process.env.LOCAL_DATABASE_URL;
 
 export default defineConfig({
-  schema: "prisma/schema.prisma",
+  // The whole folder: schema.prisma, and one file for each newer module, such as hard-copies.prisma.
+  schema: "prisma",
   migrations: {
     path: "prisma/migrations",
     seed: "tsx prisma/seed.ts",

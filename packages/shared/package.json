@@ -11,6 +11,7 @@
     "./password": "./src/password.ts",
     "./ist": "./src/ist.ts",
     "./document-steps": "./src/document-steps.ts",
+    "./hard-copies": "./src/hard-copies.ts",
     "./layouts": "./src/layouts.ts"
   },
   "scripts": { "build": "tsc --noEmit", "lint": "tsc --noEmit" },
