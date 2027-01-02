@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BATCH_ACTION_PERMISSIONS, CONFIGURATION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS, HARD_COPY_PERMISSIONS } from "@crm/shared";
+import { BATCH_ACTION_PERMISSIONS, CONFIGURATION_PERMISSIONS, CONSULTANCY_PERMISSIONS, CRM_PERMISSIONS, DOCUMENT_HANDOVER_PERMISSIONS, HARD_COPY_PERMISSIONS } from "@crm/shared";
 import {
   assertPermissionsEnabledForWorkspace,
   filterPermissionsForWorkspace,
@@ -57,6 +57,15 @@ test("Admission Cell permission is available only to INTERNAL workspaces", () =>
 test("Hard Copy permissions are available only to INTERNAL workspaces", () => {
   assert.equal(HARD_COPY_PERMISSIONS.length, 3);
   for (const permission of HARD_COPY_PERMISSIONS) {
+    assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
+    assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);
+  }
+});
+
+test("Document Handover permissions are available only to INTERNAL workspaces", () => {
+  assert.equal(DOCUMENT_HANDOVER_PERMISSIONS.length, 2);
+  for (const permission of DOCUMENT_HANDOVER_PERMISSIONS) {
     assert.equal(CRM_PERMISSIONS.includes(permission), true, permission);
     assert.equal(isPermissionEnabledForWorkspace("INTERNAL", permission), true, permission);
     assert.equal(isPermissionEnabledForWorkspace("SAAS", permission), false, permission);

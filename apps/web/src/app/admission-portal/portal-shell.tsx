@@ -8,6 +8,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
+import { handoverLinks } from "@/features/document-handover/nav";
 import { documentLinks } from "@/features/documents/nav";
 import { hardCopyLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
@@ -25,7 +26,7 @@ export function AdmissionPortalShell({ children }: { children: React.ReactNode }
   const { session, loading, logout } = useAuth();
   const isAdmission = session?.user.role.toUpperCase() === "ADMISSION";
   // The CRM, Admission Cell, Batch and Documents links appear only when an Organization Admin has allowed them.
-  const crmItems = hardCopyLinks({ session }, "/admission-portal/hard-copies");
+  const crmItems = [...hardCopyLinks({ session }, "/admission-portal/hard-copies"), ...handoverLinks({ session }, "/admission-portal/document-handover")];
   const cellItems = admissionCellLinks({ session }, "/admission-portal/admission-cell");
   const batchItems = batchLinks({ session }, "/admission-portal/batches");
   const documentItems = documentLinks({ session }, "/admission-portal/documents");

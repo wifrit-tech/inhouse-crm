@@ -23,6 +23,7 @@ const [
   { documentRouter },
   { admissionCellRouter },
   { hardCopyRouter },
+  { documentHandoverRouter },
   { studentRouter },
 ] = await Promise.all([
   import("../../lib/tokens.js"),
@@ -34,6 +35,7 @@ const [
   import("../documents/routes.js"),
   import("../admission-cell/routes.js"),
   import("../hard-copies/routes.js"),
+  import("../document-handovers/routes.js"),
   import("../student/routes.js"),
 ]);
 const client = new PrismaClient({
@@ -100,6 +102,7 @@ app.use("/api/organization/students", studentStaffRouter);
 app.use("/api/organization/documents", documentRouter);
 app.use("/api/organization/admission-cell", admissionCellRouter);
 app.use("/api/organization/hard-copies", hardCopyRouter);
+app.use("/api/organization/document-handovers", documentHandoverRouter);
 app.use("/api/student", studentRouter);
 app.use(errorHandler);
 const server = app.listen(0);

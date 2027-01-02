@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/Badge";
 import { ADMISSION_CELL, admissionCellLinks } from "@/features/admission-cell/nav";
 import { batchLinks } from "@/features/batches/nav";
 import { consultancyLinks } from "@/features/consultancy/nav";
+import { handoverLinks } from "@/features/document-handover/nav";
 import { documentLinks } from "@/features/documents/nav";
 import { hardCopyLinks } from "@/features/hard-copies/nav";
 import { cn } from "@/lib/cn";
@@ -30,7 +31,7 @@ export function AccountsPortalShell({ children }: { children: React.ReactNode })
     session?.workspaceType === "INTERNAL" && session.user.role.toUpperCase() === "ACCOUNTS";
   // These open the shared staff pages, and only when an Organization Admin has allowed them.
   const sharedGroups = [
-    { title: "CRM", links: hardCopyLinks({ session }, "/hard-copies") },
+    { title: "CRM", links: [...hardCopyLinks({ session }, "/hard-copies"), ...handoverLinks({ session }, "/document-handover")] },
     { title: "Accounts – Consultancy", links: consultancyLinks({ session }) },
     { title: "Batch", links: batchLinks({ session }, "/batches") },
     { title: "Documents", links: documentLinks({ session }, "/documents") },

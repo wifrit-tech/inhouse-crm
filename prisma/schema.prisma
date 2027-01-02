@@ -375,6 +375,7 @@ model Organization {
   consultancyEntries                    ConsultancyEntry[]
   studentRefunds                        StudentRefund[]
   hardCopyReceipts                      HardCopyReceipt[]
+  documentHandovers                     DocumentHandover[]
   consultancyRemarks                    ConsultancyRemark[]
   consultancyReceiptCounter             ConsultancyReceiptCounter?
   customFields                          CustomField[]
@@ -593,6 +594,7 @@ model User {
   recordedRefunds                           StudentRefund[]                       @relation("StudentRefundRecordedBy")
   receivedHardCopies                        HardCopyReceipt[]                     @relation("HardCopyReceivedBy")
   removedHardCopies                         HardCopyReceipt[]                     @relation("HardCopyRemovedBy")
+  documentHandovers                         DocumentHandover[]                    @relation("DocumentHandoverBy")
   publishedPageLayouts                      PageLayout[]                          @relation("PageLayoutPublisher")
 
   @@unique([id, organizationId])
@@ -1840,6 +1842,7 @@ model Student {
   documents             StudentDocument[]
   documentEvents        StudentDocumentEvent[]
   hardCopies            HardCopyReceipt[]
+  documentHandovers     DocumentHandover[]
   payments              Payment[]
   paymentLedgers        PaymentLedger[]
   paymentLinks          PaymentLink[]

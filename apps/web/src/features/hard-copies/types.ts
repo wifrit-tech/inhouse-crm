@@ -13,6 +13,8 @@ export interface HardCopyRow extends ConsultancyPerson {
   documents: Partial<Record<HardCopyDocument, { receivedOn: string; by: string | null }>>;
   received: number;
   lastReceivedOn: string | null;
+  /** The day all documents were handed over, while none is with us. */
+  handedOverOn: string | null;
 }
 export type TabCounts = Record<HardCopyStatus, number>;
 
@@ -67,7 +69,7 @@ export const hardCopiesApi = {
   student: (studentId: string) => apiRequest(student(studentId)),
   receive: (studentId: string, body: { receivedOn?: string; rackCollegeId: string | null; documents: HardCopyDocument[] }) =>
     apiRequest(`${student(studentId)}/receive`, { method: "POST", body }),
-  remove: (studentId: string, body: { document: HardCopyDocument; removal: HardCopyRemoval; reason: string }) =>
+  remove: (studentId: string, body: { document: HardCopyDocument; reason: string }) =>
     apiRequest(`${student(studentId)}/remove`, { method: "POST", body }),
   exportPath: (query: BatchQuery) => {
     const params = new URLSearchParams();

@@ -91,6 +91,14 @@
 - A document needs every soft copy in `HARD_COPY_SOFT_COPIES` (`packages/shared/src/hard-copies.ts`) to be `VERIFIED`. `HardCopyReceipt` has one active row per student and document; a removed mark keeps its row as history, and the app has no right to delete rows.
 - `20270102120000_hard_copies` was applied to `crm_permissions_test` on 2027-01-02, with the grant for `test` from `docs/features/hard-copies.md`. It was applied to local `crm_dev` the same day, not to the live database. Apply it with the code, or the page does not work.
 
+## Document Handover (since 2027-01-02)
+- INTERNAL only, in `apps/api/src/modules/document-handovers`, under CRM in the menus. See `docs/features/document-handover.md`. It is the only way to return a paper: the Hard Copy page removes only mistakes.
+- `handoverUser()` is the check of every route: `leads:read` and `document-handovers:read`, plus `manage`. Students follow the CRM rule, through `withinReach`. A new route also goes into `admission-role-boundary.ts`.
+- `takeMarksAway` in `hard-copies/receive.ts` is the only code that takes marks away, always after `lockStudent`. The check `HardCopyReceipt_handover_check` ties `RETURNED` to a `handoverId`. It is `NOT VALID` on purpose, because older returned rows have no handover.
+- A `DocumentHandover` is never changed or deleted: `crm_app` has only SELECT and INSERT, and a restrictive policy locks its `HardCopyReceipt` rows. An update of such a row changes 0 rows without an error.
+- Signatures are in the student's Cloudinary folder with a SHA-256 hash in the database. Never send their location to the browser, and never show one whose hash does not match.
+- `20270102180000_document_handovers` was applied to `crm_permissions_test` (with the grant for `test`) and local `crm_dev` on 2027-01-02, not to the live database. Apply it together with the code: the earlier code cannot mark a paper as returned after it.
+
 ## Admission Cell (1st and 2nd College Apply)
 - INTERNAL only, read only, in `apps/api/src/modules/admission-cell`. See `docs/features/admission-cell.md`. `CollegeApplication.preference` (1 or 2) is the only thing that tells the first application from the second.
 - `admission-cell:read` opens it, never `applications:read`, which Admission staff hold by role. Use `admissionCellUser()` in every route. A new route also goes into `admission-role-boundary.ts`.

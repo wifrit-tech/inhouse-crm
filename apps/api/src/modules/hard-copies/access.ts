@@ -10,6 +10,7 @@ export const HARD_COPY_VIEW = "hard-copies:read";
 export const HARD_COPY_MANAGE = "hard-copies:manage";
 export const HARD_COPY_EXPORT = "hard-copies:export";
 
+/** Somebody who works with the papers, on the Hard Copy page or in Document Handover. */
 export interface HardCopyUser {
   organizationId: string;
   userId: string;
@@ -20,18 +21,17 @@ export interface HardCopyUser {
 }
 
 /**
- * Use after `withTenant(<permission of the route>)`. Everybody, the Organization Admin too, needs the permission to read
- * leads and the one for Hard Copy, plus `action`. The students are those whose leads this person sees in the CRM, narrowed
- * by the scope of each permission, so a Hard Copy permission alone never shows more students than the CRM does.
+ * Everybody, the Organization Admin too, needs the permission to read leads and all of `permissions`. The students are those whose leads this person sees in the CRM, narrowed
+ * by the scope of each permission, so these permissions alone never shows more students than the CRM does.
  */
-export const hardCopyUser = async (
+export const paperUser = async (
   req: Request,
-  action?: typeof HARD_COPY_MANAGE | typeof HARD_COPY_EXPORT,
+  permissions: readonly string[],
 ): Promise<HardCopyUser> => {
   const { organizationId, userId } = await account(req);
   const scopes = new Set(
     await Promise.all(
-      ["leads:read", HARD_COPY_VIEW, ...(action ? [action] : [])].map(
+      ["leads:read", ...permissions].map(
         (permission) =>
           getUserEffectivePermissionScope(
             tenantPrisma as unknown as PrismaClient,
@@ -64,6 +64,12 @@ export const hardCopyUser = async (
   });
   return { organizationId, userId, ownOnly: false, reaches };
 };
+
+/** Use after `withTenant(<permission of the route>)`, in every route of the Hard Copy page. */
+export const hardCopyUser = (
+  req: Request,
+  action?: typeof HARD_COPY_MANAGE | typeof HARD_COPY_EXPORT,
+) => paperUser(req, [HARD_COPY_VIEW, ...(action ? [action] : [])]);
 
 const isOneOf = (column: Prisma.Sql, values: readonly string[]) =>
   values.length

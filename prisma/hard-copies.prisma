@@ -7,12 +7,13 @@ enum HardCopyDocument {
   PASSPORT_SIZE_PHOTO
 }
 
+/// RETURNED is written only by Document Handover. MISTAKE is the only choice on the Hard Copy page.
 enum HardCopyRemoval {
   RETURNED
   MISTAKE
 }
 
-/// One paper the office received. Taking the mark away fills the last four columns, and the row stays as history.
+/// One paper the office received. Taking the mark away fills `removedAt`, `removedById`, `removal` and `removeReason`, and the row stays as history.
 model HardCopyReceipt {
   id             String           @id @default(cuid())
   organizationId String
@@ -27,13 +28,17 @@ model HardCopyReceipt {
   removedById    String?
   removal        HardCopyRemoval?
   removeReason   String?          @db.VarChar(500)
+  /// Set for papers returned with signatures. Such a row can never change again.
+  handoverId     String?
   organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   student        Student          @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
   rackCollege    College?         @relation(fields: [rackCollegeId, organizationId], references: [id, organizationId], onDelete: Restrict)
   receivedBy     User             @relation("HardCopyReceivedBy", fields: [receivedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  handover       DocumentHandover? @relation(fields: [handoverId, organizationId], references: [id, organizationId], onDelete: Restrict)
   removedBy      User?            @relation("HardCopyRemovedBy", fields: [removedById, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@unique([organizationId, studentId, document], map: "HardCopyReceipt_active_unique", where: raw("\"removedAt\" IS NULL"))
   @@index([organizationId, studentId])
+  @@index([organizationId, handoverId])
 }

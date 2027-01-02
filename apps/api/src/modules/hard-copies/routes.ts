@@ -86,7 +86,7 @@ hardCopyRouter.post(
     const user = await hardCopyUser(req, HARD_COPY_MANAGE);
     const parsed = removeSchema.safeParse(req.body);
     if (!parsed.success)
-      throw new ApiError(400, "VALIDATION_ERROR", "Choose why the document is removed and write a reason of up to 500 characters.");
+      throw new ApiError(400, "VALIDATION_ERROR", "Write why the mark is removed, in up to 500 characters. To return a document to the student, use Document Handover.");
     sendResponse(res, 200, "Mark removed.", await removeHardCopy(user, String(req.params.studentId), parsed.data));
   }),
 );

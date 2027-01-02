@@ -40,6 +40,12 @@ const HARD_COPIES: PageRule = {
   internalOnly: true,
 };
 
+/** Document Handover has its own permissions. Those of Hard Copy do not open it. */
+const DOCUMENT_HANDOVER: PageRule = {
+  allPermissions: ["leads:read", "document-handovers:read"],
+  internalOnly: true,
+};
+
 /**
  * Who can open each staff page. The rules match the checks in the API, which
  * remains the real protection. Unlisted paths, such as the dashboard, sign-in
@@ -61,6 +67,8 @@ const STAFF_PAGES: Record<string, PageRule> = {
   "/hard-copies": HARD_COPIES,
   // The Admission portal is open here otherwise, but this page needs the permissions.
   "/admission-portal/hard-copies": HARD_COPIES,
+  "/document-handover": DOCUMENT_HANDOVER,
+  "/admission-portal/document-handover": DOCUMENT_HANDOVER,
   "/admissions": { roles: [ORG_ADMIN], internalOnly: true },
   "/agents": { roles: [ORG_ADMIN], internalOnly: true },
   "/students": {
@@ -288,6 +296,14 @@ export function canUseHardCopies(
   return canUseDocuments(access, "leads:read", "hard-copies:read", ...(action ? [action] : []));
 }
 
+/** Document Handover, and giving documents back when `action` is named. Any role with these permissions, as in the API. */
+export function canUseHandovers(
+  access: Pick<Access, "session">,
+  action?: "document-handovers:manage",
+): boolean {
+  return canUseDocuments(access, "leads:read", "document-handovers:read", ...(action ? [action] : []));
+}
+
 const HARD_COPY_PERMISSION_LABELS: Record<string, string> = {
   "hard-copies:read": "View",
   "hard-copies:manage": "Receive and Remove",
@@ -323,6 +339,8 @@ export function permissionLabel(permission: string): string {
   if (permission === "admission-cell:read") return "Admission Cell: View";
   const hardCopyLabel = HARD_COPY_PERMISSION_LABELS[permission];
   if (hardCopyLabel) return `Hard Copy: ${hardCopyLabel}`;
+  if (permission === "document-handovers:read") return "Document Handover: View";
+  if (permission === "document-handovers:manage") return "Document Handover: Give Documents";
   const dropdownLabel = DROPDOWN_PERMISSION_LABELS[permission];
   if (dropdownLabel) return `Dropdowns: ${dropdownLabel}`;
   const customFieldLabel = CUSTOM_FIELD_PERMISSION_LABELS[permission];

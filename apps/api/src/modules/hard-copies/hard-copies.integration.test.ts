@@ -168,7 +168,7 @@ test("Hard Copy: receiving and removing", async (t) => {
   );
 
   await t.test(
-    "a student moves to Received with the fifth document, and back when one is returned",
+    "a student moves to Received with the fifth document, and back when one was a mistake",
     async () => {
       const tabs = async () => {
         const { meta } = await list("admin");
@@ -218,8 +218,9 @@ test("Hard Copy: receiving and removing", async (t) => {
       for (const body of [
         { reason: " " },
         { reason: undefined },
-        { removal: "LOST" },
-        { removal: undefined },
+        // Returning needs signatures, so it is only possible in Document Handover.
+        { removal: "RETURNED" },
+        { removal: "MISTAKE" },
       ])
         await refused(
           remove("mine", "PASSPORT", body),
@@ -258,8 +259,8 @@ test("Hard Copy: receiving and removing", async (t) => {
             dayFrom(-3),
             "admin",
             "admin",
-            "RETURNED",
-            "Needed at the bank",
+            "MISTAKE",
+            "Ticked for the wrong student",
           ],
         ],
       );
@@ -286,7 +287,7 @@ test("Hard Copy: receiving and removing", async (t) => {
         logged.every(
           ({ actorUserId, metadata }) =>
             actorUserId === users.admin.id &&
-            !JSON.stringify(metadata).includes("bank"),
+            !JSON.stringify(metadata).includes("wrong student"),
         ),
       );
     },
@@ -511,7 +512,7 @@ test("Hard Copy: receiving and removing", async (t) => {
   );
 
   await t.test(
-    "a cancelled student is only in the report while we have papers, and they can only go back",
+    "a cancelled student is only in the report while we have papers, and a mistake can still be removed",
     async () => {
       assert.deepEqual(await shown("admin", "&status=CANCELLED"), []);
       await refused(

@@ -138,6 +138,8 @@ export const CONSULTANCY_PERMISSIONS = [
 ] as const;
 /** The Hard Copy page of the CRM. Each of them also needs leads:read. INTERNAL workspaces only. */
 export const HARD_COPY_PERMISSIONS = ["hard-copies:read", "hard-copies:manage", "hard-copies:export"] as const;
+/** Giving paper documents back to the student. Each of them also needs leads:read. INTERNAL workspaces only. */
+export const DOCUMENT_HANDOVER_PERMISSIONS = ["document-handovers:read", "document-handovers:manage"] as const;
 /** Setting up dropdowns, custom fields, layouts and permissions. Only the Organization Admin holds them by role. INTERNAL workspaces only. */
 export const CONFIGURATION_PERMISSIONS = [
   "dropdowns:view",
@@ -201,6 +203,7 @@ export const CRM_PERMISSIONS = [
   "documents:view-hiv",
   "admission-cell:read",
   ...HARD_COPY_PERMISSIONS,
+  ...DOCUMENT_HANDOVER_PERMISSIONS,
   "batches:read",
   "batches:manage",
   ...BATCH_ACTION_PERMISSIONS,

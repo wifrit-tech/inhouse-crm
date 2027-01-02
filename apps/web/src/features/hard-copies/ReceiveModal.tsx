@@ -94,7 +94,7 @@ export function ReceiveModal({ studentId, name, onClose, onChanged }: { studentI
             <Detail label="Student Name" value={data.student.fullName} />
             <Detail label="Father Name" value={data.student.fatherName} />
           </div>
-          {data.student.cancelled && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">This registration is cancelled. No more documents can be received, but you can return the ones you have.</p>}
+          {data.student.cancelled && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">This registration is cancelled. No more documents can be received. Use Document Handover to give back the ones you have.</p>}
 
           {editable ? (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -164,7 +164,7 @@ export function ReceiveModal({ studentId, name, onClose, onChanged }: { studentI
               );
             })}
           </ul>
-          <p className="text-xs text-ink-muted">A student moves to Received when all {HARD_COPY_DOCUMENTS.length} documents are marked.</p>
+          <p className="text-xs text-ink-muted">A student moves to Received when all {HARD_COPY_DOCUMENTS.length} documents are marked. Remove is only for a mark made by mistake. To return documents, use Document Handover.</p>
 
           {data.history.length > 0 && (
             <section>

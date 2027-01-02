@@ -92,6 +92,7 @@ const { consultancyRouter } = await import("./consultancy/routes.js");
 const { documentRouter } = await import("./documents/routes.js");
 const { admissionCellRouter } = await import("./admission-cell/routes.js");
 const { hardCopyRouter } = await import("./hard-copies/routes.js");
+const { documentHandoverRouter } = await import("./document-handovers/routes.js");
 const { dropdownRouter } = await import("./dropdowns/routes.js");
 const { customFieldRouter } = await import("./custom-fields/routes.js");
 const { layoutRouter } = await import("./layouts/routes.js");
@@ -118,6 +119,7 @@ test("registered permission middleware is marked as using the shared resolver", 
     documentRouter,
     admissionCellRouter,
     hardCopyRouter,
+    documentHandoverRouter,
     dropdownRouter,
     customFieldRouter,
     layoutRouter,
@@ -517,6 +519,20 @@ test("the Hard Copy page exposes only its approved routes", () => {
       "GET /api/organization/hard-copies/summary",
       "POST /api/organization/hard-copies/students/:studentId/receive",
       "POST /api/organization/hard-copies/students/:studentId/remove",
+    ].sort(),
+  );
+});
+
+test("Document Handover exposes only its approved routes, none of which changes or deletes a handover", () => {
+  assert.deepEqual(
+    routeRegistry(documentHandoverRouter as unknown as RouterLike, "/api/organization/document-handovers"),
+    [
+      "GET /api/organization/document-handovers",
+      "GET /api/organization/document-handovers/:handoverId/receipt",
+      "GET /api/organization/document-handovers/history",
+      "GET /api/organization/document-handovers/reference-data",
+      "GET /api/organization/document-handovers/students/:studentId",
+      "POST /api/organization/document-handovers/students/:studentId",
     ].sort(),
   );
 });

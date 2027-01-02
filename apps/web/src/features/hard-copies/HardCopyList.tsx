@@ -25,6 +25,7 @@ function Progress({ row }: { row: HardCopyRow }) {
   return (
     <div className="min-w-32">
       <Badge tone={row.received >= TOTAL ? "emerald" : row.received ? "amber" : "slate"}>{row.received}/{TOTAL}</Badge>
+      {row.handedOverOn && <p className="mt-1 text-xs text-emerald-700">Handed over on {calendarDay(row.handedOverOn)}</p>}
       {missing.length > 0 && missing.length < TOTAL && <p className="mt-1 text-xs text-ink-muted">Missing: {missing.join(", ")}</p>}
     </div>
   );
@@ -79,7 +80,7 @@ export function HardCopyList({ list, status, report, failed, conditions, onOpen 
       key: "actions",
       header: "Actions",
       fixed: true,
-      render: (r) => <ActionsMenu label={`Actions for ${r.fullName}`} items={[{ label: !canManage ? "View Details" : r.cancelled ? "Return" : "Received", onSelect: () => onOpen(r) }]} />,
+      render: (r) => <ActionsMenu label={`Actions for ${r.fullName}`} items={[{ label: !canManage || r.cancelled ? "View Details" : "Received", onSelect: () => onOpen(r) }]} />,
     },
   ];
   return (

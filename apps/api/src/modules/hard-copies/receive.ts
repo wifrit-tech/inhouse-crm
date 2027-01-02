@@ -2,9 +2,9 @@ import { z } from "zod";
 import {
   HARD_COPY_DOCUMENTS,
   HARD_COPY_LABELS,
-  HARD_COPY_REMOVALS,
   istDay,
   type HardCopyDocument,
+  type HardCopyRemoval,
 } from "@crm/shared";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../lib/errors.js";
@@ -32,10 +32,10 @@ export const receiveSchema = z
   })
   .strict();
 export type Receive = z.infer<typeof receiveSchema>;
+/** Only for a mark that was made by mistake. Papers go back to the student in Document Handover, against signatures. */
 export const removeSchema = z
   .object({
     document: z.enum(HARD_COPY_DOCUMENTS),
-    removal: z.enum(HARD_COPY_REMOVALS),
     reason: z.string().trim().min(1).max(500),
   })
   .strict();
@@ -47,7 +47,7 @@ const names = (documents: readonly HardCopyDocument[]) =>
   documents.map((document) => HARD_COPY_LABELS[document]).join(", ");
 
 /** One save at a time for a student. Cancelling a registration waits for it too, so the state below is the one of now. */
-const lockStudent = async (
+export const lockStudent = async (
   tx: Tx,
   organizationId: string,
   studentId: string,
@@ -97,7 +97,7 @@ export const receiveHardCopies = (
       throw new ApiError(
         409,
         "REGISTRATION_CANCELLED",
-        "This registration is cancelled, so no more documents can be received. You can still return the ones you have.",
+        "This registration is cancelled, so no more documents can be received. Use Document Handover to give back the ones you have.",
       );
     if (!student.registrationCompletedAt)
       throw new ApiError(
@@ -179,25 +179,36 @@ export const receiveHardCopies = (
     };
   });
 
-/** Takes one mark away. The row stays as history. Also for cancelled registrations, whose papers go back to the student. */
+/** The only code that takes marks away. The rows stay as history. Call it after `lockStudent`. Returns how many were still active. */
+export const takeMarksAway = async (
+  tx: Tx,
+  { organizationId, userId }: HardCopyUser,
+  papers: Prisma.HardCopyReceiptWhereInput & { studentId: string },
+  why: { removal: HardCopyRemoval; removeReason: string; handoverId?: string },
+) =>
+  (
+    await tx.hardCopyReceipt.updateMany({
+      where: { ...papers, organizationId, removedAt: null },
+      data: { removedAt: new Date(), removedById: userId, ...why },
+    })
+  ).count;
+
+/** Takes away one mark that was made by mistake. */
 export const removeHardCopy = (
   user: HardCopyUser,
   studentId: string,
-  { document, removal, reason }: Remove,
+  { document, reason }: Remove,
 ) =>
   tenantTransaction(user.organizationId, async (tx) => {
-    const { organizationId, userId } = user;
+    const { organizationId } = user;
     await findStudent(tx, user, studentId);
     await lockStudent(tx, organizationId, studentId);
-    const { count } = await tx.hardCopyReceipt.updateMany({
-      where: { organizationId, studentId, document, removedAt: null },
-      data: {
-        removedAt: new Date(),
-        removedById: userId,
-        removal,
-        removeReason: reason,
-      },
-    });
+    const count = await takeMarksAway(
+      tx,
+      user,
+      { studentId, document },
+      { removal: "MISTAKE", removeReason: reason },
+    );
     if (count !== 1)
       throw new ApiError(
         409,
@@ -207,7 +218,7 @@ export const removeHardCopy = (
     // The reason stays in the history only, because staff can write anything there.
     await audit(tx, user, "hard_copy.removed", studentId, {
       document,
-      removal,
+      removal: "MISTAKE",
     });
     return {
       studentId,

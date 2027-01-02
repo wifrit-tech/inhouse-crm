@@ -130,8 +130,7 @@ export const remove = (
 ) =>
   call(who, "POST", `${ROOT}/students/${students[student]}/remove`, {
     document,
-    removal: "RETURNED",
-    reason: "Needed at the bank",
+    reason: "Ticked for the wrong student",
     ...extra,
   });
 export const ok = async (reply: Promise<{ status: number; json: any }>) => {

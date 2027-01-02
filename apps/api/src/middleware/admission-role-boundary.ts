@@ -70,6 +70,15 @@ const isAdmissionHardCopyApiAllowed = (method: string, path: string) => {
   return method === "POST" && /^\/api\/organization\/hard-copies\/students\/[^/]+\/(receive|remove)$/.test(path);
 };
 
+/** Document Handover, in the same way: passing here gives no access. */
+const isAdmissionHandoverApiAllowed = (method: string, path: string) => {
+  const base = "/api/organization/document-handovers";
+  const isStudent = /^\/api\/organization\/document-handovers\/students\/[^/]+$/.test(path);
+  if (method === "GET") return isStudent || [base, `${base}/history`, `${base}/reference-data`].includes(path)
+    || /^\/api\/organization\/document-handovers\/[^/]+\/receipt$/.test(path);
+  return method === "POST" && isStudent;
+};
+
 export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionRoleSecurityApiAllowed(method, path)) return true;
   if (method === "GET" && path === "/api/csrf") return true;
@@ -99,6 +108,7 @@ export const isAdmissionRoleApiAllowed = (method: string, path: string) => {
   if (isAdmissionDocumentApiAllowed(method, path)) return true;
   if (isAdmissionCellApiAllowed(method, path)) return true;
   if (isAdmissionHardCopyApiAllowed(method, path)) return true;
+  if (isAdmissionHandoverApiAllowed(method, path)) return true;
   return ["GET", "POST"].includes(method) && /^\/api\/organization\/admissions\/students\/[^/]+\/flight-ticket\/file$/.test(path);
 };
 

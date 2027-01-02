@@ -1,4 +1,4 @@
-import { HARD_COPY_DOCUMENTS, HARD_COPY_REMOVALS, HARD_COPY_STATUSES } from "@crm/shared";
+import { HARD_COPY_DOCUMENTS, HARD_COPY_STATUSES } from "@crm/shared";
 
 /** API documentation of the Hard Copy page. It is published together with the Documents module. */
 type Json = Record<string, unknown>;
@@ -85,18 +85,17 @@ export const hardCopyPaths: Record<string, Record<string, unknown>> = {
   },
   [`${base}/students/{studentId}/remove`]: {
     post: operation(
-      "Take the mark of one document away",
+      "Take away the mark of one document that was marked by mistake. Returning a document is done in Document Handover",
       MANAGE,
       {
         parameters: [studentId],
         ...body(
-          ["document", "removal", "reason"],
+          ["document", "reason"],
           {
             document: { type: "string", enum: HARD_COPY_DOCUMENTS },
-            removal: { type: "string", enum: HARD_COPY_REMOVALS },
             reason: { type: "string", minLength: 1, maxLength: 500 },
           },
-          { document: "PASSPORT", removal: "RETURNED", reason: "Needed for a bank account" },
+          { document: "PASSPORT", reason: "Marked for the wrong student" },
         ),
       },
       { ...NOT_FOUND, "409": { description: "The document is not marked as received any more." } },

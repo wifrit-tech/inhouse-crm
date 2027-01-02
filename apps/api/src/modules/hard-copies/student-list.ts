@@ -34,6 +34,8 @@ export interface HardCopyRow extends ConsultancyPerson {
   >;
   received: number;
   lastReceivedOn: string | null;
+  /** The day the papers went back to the student, while none of them is with us. */
+  handedOverOn: string | null;
 }
 
 /**
@@ -55,13 +57,16 @@ const COLUMNS = Prisma.sql`${COLLEGE} AS "college", s."cancelledAt" IS NOT NULL 
     AND h."rackCollegeId" NOT IN (SELECT racks."id" FROM (${RACK_COLLEGES}) racks)) AS "rackMatches",
   (SELECT coalesce(json_object_agg(h."document", json_build_object('receivedOn', to_char(h."receivedOn", 'YYYY-MM-DD'), 'by', u."name")), '{}'::json)
     FROM "HardCopyReceipt" h LEFT JOIN "User" u ON u."id" = h."receivedById" AND u."organizationId" = h."organizationId" WHERE ${WITH_US}) AS "documents",
-  ${RECEIVED_COUNT}::int AS "received", to_char(${LAST}, 'YYYY-MM-DD') AS "lastReceivedOn"`;
+  ${RECEIVED_COUNT}::int AS "received", to_char(${LAST}, 'YYYY-MM-DD') AS "lastReceivedOn",
+  CASE WHEN ${RECEIVED_COUNT} = 0 THEN (SELECT to_char(max(dh."handedOverOn"), 'YYYY-MM-DD') FROM "DocumentHandover" dh
+    WHERE dh."organizationId" = s."organizationId" AND dh."studentId" = s."id") END AS "handedOverOn"`;
 
-/** One page of a tab or of the report. */
+/** One page of a tab or of the report. Document Handover has its own `where`. */
 export const listHardCopies = (
   user: HardCopyUser,
   filters: HardCopyFilters,
   slice: Slice,
+  where = hardCopyWhere(user, filters),
 ) =>
   tenantTransaction(user.organizationId, (tx) =>
     readStudentPage<HardCopyRow>(
@@ -71,7 +76,7 @@ export const listHardCopies = (
       slice,
       {
         from: STUDENT_FROM,
-        where: hardCopyWhere(user, filters),
+        where,
         sort: {
           college: [COLLEGE],
           rack: [RACK],

@@ -83,6 +83,12 @@ test("Admission role boundary permits security, notifications, assigned applicat
     ["GET", "/api/organization/hard-copies/students/student-a"],
     ["POST", "/api/organization/hard-copies/students/student-a/receive"],
     ["POST", "/api/organization/hard-copies/students/student-a/remove"],
+    ["GET", "/api/organization/document-handovers"],
+    ["GET", "/api/organization/document-handovers/history"],
+    ["GET", "/api/organization/document-handovers/reference-data"],
+    ["GET", "/api/organization/document-handovers/students/student-a"],
+    ["POST", "/api/organization/document-handovers/students/student-a"],
+    ["GET", "/api/organization/document-handovers/handover-a/receipt"],
   ] as const) assert.equal(isAdmissionRoleApiAllowed(method, path), true, `${method} ${path}`);
 });
 
@@ -114,6 +120,11 @@ test("Admission role boundary rejects non-admission modules and assignment/admin
     ["GET", "/api/organization/hard-copies/students"],
     ["GET", "/api/organization/hard-copies/students/student-a/receive"],
     ["DELETE", "/api/organization/hard-copies/students/student-a"],
+    ["POST", "/api/organization/document-handovers"],
+    ["GET", "/api/organization/document-handovers/handover-a"],
+    ["PATCH", "/api/organization/document-handovers/handover-a"],
+    ["DELETE", "/api/organization/document-handovers/handover-a"],
+    ["POST", "/api/organization/document-handovers/handover-a/receipt"],
     ["POST", "/api/organization/admission-cell/applications"],
     ["GET", "/api/organization/admission-cell/applications/app-a"],
     ["PATCH", "/api/organization/documents/students/student-a"],

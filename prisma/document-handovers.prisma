@@ -1,0 +1,39 @@
+/// Who signed for the student's family. `HANDOVER_RELATIONS` in packages/shared/src/hard-copies.ts is the same list.
+enum HandoverRelation {
+  FATHER
+  MOTHER
+}
+
+/// Papers given back to a student, signed by the student and a parent. The rows of HardCopyReceipt with this `handoverId` are
+/// the papers. The app can only add a row: it has no right to change or delete one. The names are those of that day.
+model DocumentHandover {
+  id                   String            @id @default(cuid())
+  organizationId       String
+  studentId            String
+  receiptNo            String            @db.VarChar(20)
+  /// Sent by the form, so a repeated save finds the first one.
+  requestId            String            @db.Uuid
+  handedOverOn         DateTime          @db.Date
+  handedOverById       String
+  createdAt            DateTime          @default(now())
+  studentName          String
+  staffName            String
+  rackName             String?
+  parentName           String            @db.VarChar(100)
+  parentRelation       HandoverRelation
+  studentSignatureKey  String
+  /// SHA-256 of the file. The receipt is refused when the stored file does not match it any more.
+  studentSignatureHash String            @db.Char(64)
+  parentSignatureKey   String
+  parentSignatureHash  String            @db.Char(64)
+  organization         Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  student              Student           @relation(fields: [studentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  handedOverBy         User              @relation("DocumentHandoverBy", fields: [handedOverById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  papers               HardCopyReceipt[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, receiptNo])
+  @@unique([organizationId, requestId])
+  @@index([organizationId, studentId])
+  @@index([organizationId, createdAt])
+}
